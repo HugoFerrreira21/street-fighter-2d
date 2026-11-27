@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SF-PROTO 2D — Sonya (Love Song)</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <h1>SF-PROTO 2D</h1>
+        <span class="badge">Roster · Sonya</span>
+      </div>
+      <div class="controls-bar">
+        <button id="select-btn" type="button">Personnages</button>
+        <select id="mode-select" aria-label="Mode de jeu">
+          <option value="pve" selected>1P vs IA (PvE)</option>
+          <option value="local2p">2P Local</option>
+        </select>
+        <select id="difficulty-select" aria-label="Difficulté de l'IA">
+          <option value="easy">IA : Facile</option>
+          <option value="normal" selected>IA : Normal</option>
+          <option value="hard">IA : Difficile</option>
+        </select>
+        <button id="debug-btn" type="button" aria-pressed="false">Hitboxes: OFF (H)</button>
+        <button id="mute-btn" type="button" aria-pressed="false">Son: ON (M)</button>
+        <button id="pause-btn" type="button" aria-pressed="false">Pause (P)</button>
+        <button id="restart-btn" type="button">Recommencer (R)</button>
+      </div>
+    </header>
+
+    <main id="stage-wrap" class="stage-wrap">
+      <canvas id="game-canvas" width="960" height="540" aria-label="Arène de combat 2D"></canvas>
+
+      <div id="select-overlay" class="select-overlay" role="dialog" aria-modal="true" aria-label="Sélection des personnages">
+        <div class="select-card">
+          <div class="select-header">
+            <h2>SÉLECTION DES COMBATTANTS</h2>
+            <p>Choisis P1 et P2 puis lance le combat</p>
+          </div>
+
+          <div class="select-columns">
+            <div class="player-col">
+              <div class="col-title p1-title">JOUEUR 1</div>
+              <div id="p1-roster" class="roster-grid"></div>
+              <ul id="p1-summary" class="char-summary"></ul>
+            </div>
+
+            <div class="vs-divider">VS</div>
+
+            <div class="player-col">
+              <div class="col-title p2-title" id="p2-col-title">JOUEUR 2 (IA)</div>
+              <div id="p2-roster" class="roster-grid"></div>
+              <ul id="p2-summary" class="char-summary"></ul>
+            </div>
+          </div>
+
+          <div class="select-footer">
+            <button id="start-fight-btn" class="start-btn" type="button">COMBATTRE ! (Entrée)</button>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <section class="help-grid" aria-label="Commandes et mécaniques">
+      <div class="help-card">
+        <h2>Mouvements &amp; Défense</h2>
+        <p><strong>Course :</strong> <kbd>Q</kbd> / <kbd>D</kbd> · <strong>Saut :</strong> <kbd>Espace</kbd> · <strong>Viser Haut :</strong> <kbd>Z</kbd> · <strong>Bas :</strong> <kbd>S</kbd></p>
+        <p><strong>Bouclier :</strong> Maintenir <kbd>Shift</kbd> (bloque tout)</p>
+        <p><strong>Esquive :</strong> <kbd>Shift</kbd> + <kbd>Q</kbd>/<kbd>D</kbd> = Roulade · <kbd>Shift</kbd> en l'air = Air Dodge</p>
+      </div>
+      <div class="help-card">
+        <h2>4 Normaux Gatling (3 coups) &amp; 4 Spéciaux (Sonya)</h2>
+        <p><strong>Clic Gauche (Gatling 1→2→3) :</strong> Neutre = Mic Punch · <kbd>Q</kbd>/<kbd>D</kbd> = Mic Throw · <kbd>Z</kbd> = Arc Whip · <kbd>S</kbd> = Whip Trip</p>
+        <p><strong>Clic Droit (4 Spéciaux) :</strong> Neutre = Heart Lasso · <kbd>Q</kbd>/<kbd>D</kbd> = Vocal Wave (3 hits) · <kbd>S</kbd> = Nuage Rose 5s · <kbd>Z</kbd> = Spotlight Grapple</p>
+        <p><strong>Super Art (100%) :</strong> <kbd>Molette</kbd> / <kbd>F</kbd> = Love Song Finale (Stun 5s + 1er combo +25%)</p>
+      </div>
+      <div class="help-card">
+        <h2>Mode 2P Local &amp; Debug</h2>
+        <p><strong>P2 (2P Local) :</strong> Flèches + <kbd>1</kbd> Léger · <kbd>2</kbd> Lourd · <kbd>3</kbd> Spécial · <kbd>0</kbd>/<kbd>4</kbd> Super</p>
+        <p><strong>Debug Hitboxes :</strong> touche <kbd>H</kbd> (Vert = Hurtbox, Rouge = Hitbox, + Frame Advantage)</p>
+      </div>
+    </section>
+
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "./node_modules/three/build/three.module.js",
+          "three/addons/": "./node_modules/three/examples/jsm/",
+          "@pixiv/three-vrm": "./node_modules/@pixiv/three-vrm/lib/three-vrm.module.js"
+        }
+      }
+    </script>
+    <script type="module" src="src/vrm_stage.js"></script>
+    <script defer src="src/constants.js"></script>
+    <script defer src="src/moves.js"></script>
+    <script defer src="src/characters.js"></script>
+    <script defer src="assets/sprites/sonya_sheet.js"></script>
+    <script defer src="src/engine.js"></script>
+    <script defer src="src/ai.js"></script>
+    <script defer src="src/input.js"></script>
+    <script defer src="src/audio.js"></script>
+    <script defer src="src/renderer.js"></script>
+    <script defer src="src/main.js"></script>
+  </body>
+</html>

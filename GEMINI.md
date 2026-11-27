@@ -1,0 +1,7 @@
+# Règle d'animation Combat 2D & Blender
+
+Ces règles s'appliquent obligatoirement à tous les scripts Blender, au moteur de frame data et au rendu Canvas 2D de ce projet :
+
+- **Blender (`tools/*.py`)** : Utilise toujours des poses asymétriques (ligne d'action courbe sur la colonne vertébrale, épaules et hanches inclinées en opposition). Configure l'interpolation des keyframes sur `CONSTANT` pour un rendu 2D net. Inclus systématiquement une pose d'anticipation exagérée avant l'impact, une frame d'impact/smear explosive (avec étirement d'os ou du mesh de l'arme/câble), un follow-through avec léger rebond (overshoot), et fais tourner la simulation physique des Spring Bones VRM sur plusieurs frames via `scene.frame_set()` avant le rendu.
+- **Moteur (`src/moves.js`)** : Ne joue jamais une animation de façon linéaire. Mappe chaque frame logique du coup (`startup`, `active`, `recovery`) à des index de sprites spécifiques via `spriteTimeline` en privilégiant des transitions instantanées sur les frames actives.
+- **Canvas (`src/renderer.js`)** : Accompagne chaque changement d'état (saut, atterrissage, dash/roulade, attaque, hit) d'une transformation `ctx.scale` (squash & stretch autour du point d'ancrage au sol), d'un effet de traînée géométrique (ribbon) sur les armes suivant la hitbox active, d'after-images monochromes sur les roulades/spéciaux/super, et d'un micro-tremblement (`±3px` sur X) sur la cible pendant le hitstop.

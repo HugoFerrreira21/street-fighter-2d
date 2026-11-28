@@ -22,7 +22,8 @@
       name: 'Love Song Arena',
       character: 'Sonya · Aphrodite',
       subtitle: 'Scène Pop-Rock Y2K · Concert Nocturne',
-      bgSrc: 'assets/stage_bg.jpg',
+      bgSrc: 'assets/stage_bg.webp',
+      bgFallbackSrc: 'assets/stage_bg.jpg',
       accent: '#f472b6',
       previewColors: ['#251344', '#f472b6', '#38bdf8'],
       lighting3d: {
@@ -52,7 +53,8 @@
       name: "Clairière d'Artémis",
       character: 'Yù · Artémis',
       subtitle: 'Forêt Sacrée & Rivière des Quatre Masques',
-      bgSrc: 'assets/stage_yu_forest.jpg',
+      bgSrc: 'assets/stage_yu_forest.webp',
+      bgFallbackSrc: 'assets/stage_yu_forest.jpg',
       accent: '#34d399',
       previewColors: ['#071e26', '#10b981', '#fb923c'],
       lighting3d: {
@@ -82,7 +84,8 @@
       name: 'Sanctuaire de Poséidon',
       character: 'Alivia · Poséidon',
       subtitle: 'Temple Englouti & Lagon des Marées Mythiques',
-      bgSrc: 'assets/stage_alivia_sanctuary.jpg',
+      bgSrc: 'assets/stage_alivia_sanctuary.webp',
+      bgFallbackSrc: 'assets/stage_alivia_sanctuary.jpg',
       accent: '#22d3ee',
       previewColors: ['#082f49', '#06b6d4', '#fde047'],
       lighting3d: {
@@ -112,7 +115,8 @@
       name: "Studio Solaire d'Apollon",
       character: 'Charlotte · Apollon',
       subtitle: 'Terrasse K-Pop Dorée & Miroirs Synchronisés',
-      bgSrc: 'assets/stage_charlotte_studio.jpg',
+      bgSrc: 'assets/stage_charlotte_studio.webp',
+      bgFallbackSrc: 'assets/stage_charlotte_studio.jpg',
       accent: '#f59e0b',
       previewColors: ['#7c2d12', '#f59e0b', '#fef08a'],
       lighting3d: {
@@ -142,7 +146,8 @@
       name: "Faille d'Hadès",
       character: 'Damasus · Hadès',
       subtitle: 'Barrière Brisée & Nécropole des Spectres Blancs',
-      bgSrc: 'assets/stage_damasus_underworld.jpg',
+      bgSrc: 'assets/stage_damasus_underworld.webp',
+      bgFallbackSrc: 'assets/stage_damasus_underworld.jpg',
       accent: '#a78bfa',
       previewColors: ['#090714', '#4c1d95', '#e2e8f0'],
       lighting3d: {
@@ -318,8 +323,29 @@
     ctx.restore();
   }
 
+  const _rimGlowCache = new WeakMap();
+
+  function getCachedRimGlow(ctx, stageId, rimColor, groundY) {
+    let byStage = _rimGlowCache.get(ctx);
+    if (!byStage) {
+      byStage = Object.create(null);
+      _rimGlowCache.set(ctx, byStage);
+    }
+    let grad = byStage[stageId];
+    if (!grad) {
+      grad = ctx.createLinearGradient(0, groundY - 4, 0, groundY + 28);
+      grad.addColorStop(0, rimColor);
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      byStage[stageId] = grad;
+    }
+    return grad;
+  }
+
   function resolveStageImage(stageId, assets) {
     if (!assets) return null;
+    if (typeof assets.getStageImage === 'function') {
+      return assets.getStageImage(stageId);
+    }
     if (assets.stageBgs && assets.stageBgs[stageId]) {
       return assets.stageBgs[stageId];
     }
@@ -379,11 +405,8 @@
     // Particules d'ambiance discretes propres au personnage
     drawThemedMotes(ctx, fx.moteKind, b, frame);
 
-    // Reflet lumineux subtil sur la ligne du sol
-    const rimGlow = ctx.createLinearGradient(0, groundY - 4, 0, groundY + 28);
-    rimGlow.addColorStop(0, fx.rimGlow);
-    rimGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = rimGlow;
+    // Reflet lumineux subtil sur la ligne du sol (degrade mis en cache)
+    ctx.fillStyle = getCachedRimGlow(ctx, stage.id, fx.rimGlow, groundY);
     ctx.fillRect(worldX, groundY, worldW, 28);
 
     // Reperes discrets des limites gauche/droite de l'arene

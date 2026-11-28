@@ -104,6 +104,24 @@
       duoSyncHitDone: f.duoSyncHitDone,
       nextDuoHitFrame: f.nextDuoHitFrame,
       counterParriedThisMove: f.counterParriedThisMove,
+      yuMask: f.yuMask,
+      yuMaskTimer: f.yuMaskTimer,
+      yuMaskBroken: f.yuMaskBroken.slice(),
+      yuWheelHover: f.yuWheelHover,
+      yuWheelHoldFrames: f.yuWheelHoldFrames,
+      yuWheelDirKey: f.yuWheelDirKey,
+      yuWheelLock: f.yuWheelLock,
+      yuWheelRelease: f.yuWheelRelease,
+      yuHeavyCharge: f.yuHeavyCharge,
+      yuSuperTimer: f.yuSuperTimer,
+      yuGhostTimer: f.yuGhostTimer,
+      yuGhostShot: f.yuGhostShot,
+      yuDecoy: f.yuDecoy ? { x: f.yuDecoy.x, y: f.yuDecoy.y, framesLeft: f.yuDecoy.framesLeft } : null,
+      yuClone: f.yuClone
+        ? { x: f.yuClone.x, y: f.yuClone.y, framesLeft: f.yuClone.framesLeft, shotIn: f.yuClone.shotIn }
+        : null,
+      yuPassThrough: f.yuPassThrough,
+      yuSlowFrames: f.yuSlowFrames,
       currentMoveId: f.currentMove ? f.currentMove.id : null,
       gatlingChain: f.gatlingChain,
       moveHasHit: f.moveHasHit,
@@ -200,6 +218,26 @@
     target.duoSyncHitDone = snap.duoSyncHitDone;
     target.nextDuoHitFrame = snap.nextDuoHitFrame;
     target.counterParriedThisMove = snap.counterParriedThisMove;
+    target.yuMask = snap.yuMask === undefined ? -1 : snap.yuMask;
+    target.yuMaskTimer = snap.yuMaskTimer || 0;
+    target.yuMaskBroken = Array.isArray(snap.yuMaskBroken)
+      ? snap.yuMaskBroken.slice(0, 4)
+      : [false, false, false, false];
+    target.yuWheelHover = snap.yuWheelHover === undefined ? -1 : snap.yuWheelHover;
+    target.yuWheelHoldFrames = snap.yuWheelHoldFrames || 0;
+    target.yuWheelDirKey = snap.yuWheelDirKey || '';
+    target.yuWheelLock = snap.yuWheelLock || 0;
+    target.yuWheelRelease = snap.yuWheelRelease || '';
+    target.yuHeavyCharge = snap.yuHeavyCharge || 0;
+    target.yuSuperTimer = snap.yuSuperTimer || 0;
+    target.yuGhostTimer = snap.yuGhostTimer || 0;
+    target.yuGhostShot = snap.yuGhostShot || 0;
+    target.yuDecoy = snap.yuDecoy ? { x: snap.yuDecoy.x, y: snap.yuDecoy.y, framesLeft: snap.yuDecoy.framesLeft } : null;
+    target.yuClone = snap.yuClone
+      ? { x: snap.yuClone.x, y: snap.yuClone.y, framesLeft: snap.yuClone.framesLeft, shotIn: snap.yuClone.shotIn }
+      : null;
+    target.yuPassThrough = snap.yuPassThrough || 0;
+    target.yuSlowFrames = snap.yuSlowFrames || 0;
     target.currentMove = snap.currentMoveId ? (MOVES[snap.currentMoveId] || null) : null;
     target.gatlingChain = snap.gatlingChain;
     target.moveHasHit = snap.moveHasHit;
@@ -228,6 +266,11 @@
 
   function clamp(val, min, max) {
     return Math.max(min, Math.min(max, val));
+  }
+
+  /** Graine déterministe par masque (vagues du Super) : aucun Math.random dans la simulation. */
+  function hashMask(mask) {
+    return { bear: 1, wolf: 2, eagle: 3, fox: 4 }[mask] || 1;
   }
 
   /**
@@ -320,6 +363,24 @@
       nextDuoHitFrame: 0,
       counterParriedThisMove: false,
 
+      // Statuts speciaux Yu (Artémis · The Hunter — masques temporaires 5 s)
+      yuMask: -1, // index du masque porte (-1 = aucun)
+      yuMaskTimer: 0, // frames restantes avant bris (YU_MASK_DURATION_FRAMES)
+      yuMaskBroken: [false, false, false, false], // masques brises = indisponibles pour le round
+      yuWheelHover: -1, // masque survole dans la roue crantee
+      yuWheelHoldFrames: 0, // frames de maintien de la direction pointee
+      yuWheelDirKey: '', // direction actuellement pointee
+      yuWheelLock: 0, // frames d'entrees avalees apres validation
+      yuWheelRelease: '', // direction a relacher avant de reprendre le controle
+      yuHeavyCharge: 0, // recharge de la fleche lourde (masque Ours)
+      yuSuperTimer: 0, // Pluie des 4 Masques en cours
+      yuGhostTimer: 0, // double fantomatique (Renard haut)
+      yuGhostShot: 0,
+      yuDecoy: null, // clone leurre immobile (Renard bas)
+      yuClone: null, // clone de la feinte dans le dos (Renard cote)
+      yuPassThrough: 0, // frames de traversee de l'adversaire (cross-up)
+      yuSlowFrames: 0, // Ralentissement applique par le masque Loup
+
       currentMove: null,
       gatlingChain: 0,
       moveHasHit: false,
@@ -355,10 +416,18 @@
 
     _getMove(f, slot) {
       const moveId = f.moveMap && f.moveMap[slot];
+      if (!moveId) return null;
       if (Array.isArray(moveId)) {
         return MOVES[moveId[0]] || null;
       }
-      return moveId ? MOVES[moveId] : null;
+      // Coups dépendants du masque porté (Yu) : { byMask: [ours, loup, aigle, renard] }
+      if (typeof moveId === 'object' && Array.isArray(moveId.byMask)) {
+        const idx = f.yuMask;
+        if (idx === undefined || idx < 0) return null; // aucun masque porté : spécial indisponible
+        const id = moveId.byMask[idx];
+        return id ? MOVES[id] || null : null;
+      }
+      return MOVES[moveId] || null;
     }
 
     _getGatlingMove(f, dir, step) {
@@ -481,6 +550,9 @@
           spinAngle: p.spinAngle || 0,
           returnedHitDone: Boolean(p.returnedHitDone),
           duoBoosted: Boolean(p.duoBoosted),
+          yuMask: p.yuMask || null,
+          unblockable: Boolean(p.unblockable),
+          isIllusion: Boolean(p.isIllusion),
         };
       }
 
@@ -589,6 +661,9 @@
           spinAngle: p.spinAngle || 0,
           returnedHitDone: Boolean(p.returnedHitDone),
           duoBoosted: Boolean(p.duoBoosted),
+          yuMask: p.yuMask || null,
+          unblockable: Boolean(p.unblockable),
+          isIllusion: Boolean(p.isIllusion),
         };
       }
       this.projectiles = projectiles;
@@ -713,10 +788,16 @@
       ) {
         return false;
       }
+      // Flèche lourde de l'Ours : il faut que la recharge soit terminée
+      if (move.requiresHeavyArrow && (f.yuHeavyCharge || 0) < C.YU_HEAVY_ARROW_RECHARGE_FRAMES) {
+        return false;
+      }
       if (move.spawnsProjectile) {
         const kind = move.spawnsProjectile.kind;
         if (kind === 'blade_boomerang' || kind === 'blade_homing') {
           if (this.hasActiveProjectileKind(f.id, kind)) return false;
+        } else if (kind === 'arrow_thin' || kind === 'arrow_mirage' || kind === 'arrow_rain') {
+          // Volées multiples : on autorise plusieurs projectiles simultanés de Yu
         } else if (this.hasActiveProjectile(f.id)) {
           return false;
         }
@@ -791,6 +872,526 @@
           y: f.y - 80,
           oldX,
           oldY,
+        });
+      }
+    }
+
+    /**
+     * Equipe un masque de Yu (0=Ours, 1=Loup, 2=Aigle, 3=Renard).
+     * Un masque brisé est définitivement indisponible pour le round.
+     */
+    _equipYuMask(f, index) {
+      const masks = C.YU_MASKS || ['bear', 'wolf', 'eagle', 'fox'];
+      if (index < 0 || index >= masks.length) return false;
+      if (!f.yuMaskBroken) f.yuMaskBroken = [false, false, false, false];
+      if (f.yuMaskBroken[index]) {
+        this.events.push({
+          type: 'yu_mask_denied',
+          ownerId: f.id,
+          mask: masks[index],
+          index,
+          x: f.x,
+          y: f.y - 112,
+        });
+        return false;
+      }
+      f.yuMask = index;
+      f.yuMaskTimer = C.YU_MASK_DURATION_FRAMES || 300;
+      f.yuWheelHover = -1;
+      this.events.push({
+        type: 'yu_mask_change',
+        ownerId: f.id,
+        mask: masks[index],
+        maskName: (C.YU_MASK_NAMES || {})[masks[index]] || masks[index],
+        index,
+        duration: f.yuMaskTimer,
+        x: f.x,
+        y: f.y - 112,
+      });
+      return true;
+    }
+
+    /** Le masque porté se brise : il ne pourra plus être réutilisé dans ce round. */
+    _breakYuMask(f) {
+      const masks = C.YU_MASKS || ['bear', 'wolf', 'eagle', 'fox'];
+      const index = f.yuMask;
+      if (index < 0) return;
+      if (!f.yuMaskBroken) f.yuMaskBroken = [false, false, false, false];
+      f.yuMaskBroken[index] = true;
+      f.yuMask = -1;
+      f.yuMaskTimer = 0;
+      this.events.push({
+        type: 'yu_mask_break',
+        ownerId: f.id,
+        mask: masks[index],
+        maskName: (C.YU_MASK_NAMES || {})[masks[index]] || masks[index],
+        index,
+        x: f.x,
+        y: f.y - 112,
+      });
+    }
+
+    /** Spawn des volées de Yu (flèches simples, lourdes, guidées, mirage, pluie...). */
+    _spawnYuShots(f, m) {
+      const cfg = m.spawnsProjectile || {};
+      const masks = C.YU_MASKS || ['bear', 'wolf', 'eagle', 'fox'];
+      const maskColors = C.YU_MASK_COLORS || {};
+      const mask = f.yuMask >= 0 ? masks[f.yuMask] : cfg.mask || 'bear';
+      const shots = Array.isArray(cfg.shots) && cfg.shots.length ? cfg.shots : [{}];
+      let fired = 0;
+
+      for (let s = 0; s < shots.length; s++) {
+        const shot = shots[s];
+        const width = shot.width || cfg.width || 36;
+        const height = shot.height || cfg.height || 8;
+        const speed = shot.speed !== undefined ? shot.speed : cfg.speed || 12;
+        const offsetX = shot.offsetX !== undefined ? shot.offsetX : cfg.offsetX || 46;
+        const offsetY = shot.offsetY !== undefined ? shot.offsetY : cfg.offsetY || -88;
+        const spawnX = f.x + f.facing * offsetX;
+        const spawnY = f.y + offsetY;
+        const homing = shot.homing || cfg.homing || null;
+
+        const projectile = {
+          id: `${f.id}_${this.frame}_yu${s}`,
+          ownerId: f.id,
+          kind: shot.kind || cfg.kind || 'arrow_simple',
+          x: spawnX,
+          y: spawnY,
+          vx: f.facing * speed,
+          vy: shot.vy !== undefined ? shot.vy : cfg.vy || 0,
+          width,
+          height,
+          facing: f.facing,
+          move: m,
+          hitsRemaining: shot.hits || cfg.hits || 1,
+          hitCooldown: 0,
+          lifetime: (shot.lifetime || cfg.lifetime || 140) | 0,
+          isSuper: Boolean(cfg.isSuper),
+          unblockable: Boolean(shot.unblockable || cfg.unblockable),
+          yuMask: mask,
+          color: maskColors[mask] || f.color,
+          accent: '#ffffff',
+          phase: 'straight',
+          phaseTimer: 0,
+          originX: spawnX,
+          originY: spawnY,
+          maxDist: 0,
+          returnSpeed: 0,
+          diveSpeed: 0,
+          spinAngle: 0,
+          returnedHitDone: false,
+          duoBoosted: false,
+          isIllusion: Boolean(shot.illusion),
+          heavy: shot.heavy || cfg.heavy || 1,
+          gravity: shot.gravity !== undefined ? shot.gravity : cfg.gravity || 0,
+          gravityDelay: cfg.gravityDelay || 0,
+          vanishOnGround: Boolean(cfg.vanishOnGround),
+          homing: homing ? { x: homing.x || 0, y: homing.y || 0, frames: homing.frames || 0 } : null,
+          knockbackCorner: Boolean(cfg.knockbackCorner),
+          launchVy: cfg.launchVy || null,
+          slamDown: Boolean(cfg.slamDown),
+          groundBurst: cfg.groundBurst ? Object.assign({}, cfg.groundBurst) : null,
+          groundBurstDone: false,
+          antiair: Boolean(cfg.antiair),
+        };
+
+        if (projectile.isIllusion) {
+          // Flèche d'illusion (Renard) : traverse tout, ne touche jamais
+          projectile.hitsRemaining = 999;
+          projectile.width = Math.max(24, projectile.width - 4);
+          projectile.height = Math.max(6, projectile.height - 2);
+        }
+
+        this.projectiles.push(projectile);
+        fired++;
+      }
+
+      this.events.push({
+        type: 'arrow_shot',
+        ownerId: f.id,
+        kind: cfg.kind,
+        yuMask: mask,
+        count: fired,
+        x: f.x + f.facing * 44,
+        y: f.y - 88,
+      });
+    }
+
+    /** Flèche tirée par un clone / leurre / double de Yu (Renard). */
+    _spawnYuCloneShot(owner, from, target, damage = 0) {
+      const masks = C.YU_MASKS || ['bear', 'wolf', 'eagle', 'fox'];
+      const maskColors = C.YU_MASK_COLORS || {};
+      const dir = target && target.x < from.x ? -1 : 1;
+      const move = MOVES['yu_fox_side'] || MOVES['yu_fox_neutral'];
+      const projectile = {
+        id: `${owner.id}_${this.frame}_clone`,
+        ownerId: owner.id,
+        kind: 'arrow_mirage',
+        x: from.x,
+        y: from.y - 92,
+        vx: dir * 17,
+        vy: 0,
+        width: 34,
+        height: 8,
+        facing: dir,
+        move,
+        hitsRemaining: 1,
+        hitCooldown: 0,
+        lifetime: 46,
+        isSuper: false,
+        unblockable: false,
+        yuMask: 'fox',
+        color: maskColors.fox || '#f97316',
+        accent: '#ffffff',
+        phase: 'straight',
+        phaseTimer: 0,
+        originX: from.x,
+        originY: from.y - 92,
+        maxDist: 0,
+        returnSpeed: 0,
+        diveSpeed: 0,
+        spinAngle: 0,
+        returnedHitDone: false,
+        duoBoosted: false,
+        isIllusion: false,
+        heavy: 1,
+        gravity: 0,
+        gravityDelay: 0,
+        vanishOnGround: true,
+        homing: null,
+        knockbackCorner: false,
+        launchVy: null,
+        slamDown: false,
+        groundBurst: null,
+        groundBurstDone: false,
+      };
+      this.projectiles.push(projectile);
+      this.events.push({
+        type: 'arrow_shot',
+        ownerId: owner.id,
+        kind: 'arrow_mirage',
+        yuMask: 'fox',
+        count: 1,
+        fromClone: true,
+        x: from.x,
+        y: from.y - 92,
+      });
+      return projectile;
+    }
+
+    /** Salve du double fantomatique (Renard Haut). */
+    _spawnYuGhostShot(owner, target) {
+      const maskColors = C.YU_MASK_COLORS || {};
+      const dir = target && target.x < owner.x ? -1 : 1;
+      const ghostX = owner.x - owner.facing * 54;
+      const move = MOVES['yu_fox_up'] || MOVES['yu_fox_neutral'];
+      const dx = target ? target.x - ghostX : dir * 200;
+      const dy = target ? target.y - 96 - (owner.y - 150) : 0;
+      const len = Math.hypot(dx, dy) || 1;
+      const speed = 15;
+      this.projectiles.push({
+        id: `${owner.id}_${this.frame}_ghost`,
+        ownerId: owner.id,
+        kind: 'arrow_mirage',
+        x: ghostX,
+        y: owner.y - 150,
+        vx: (dx / len) * speed,
+        vy: (dy / len) * speed,
+        width: 32,
+        height: 8,
+        facing: dx >= 0 ? 1 : -1,
+        move,
+        hitsRemaining: 1,
+        hitCooldown: 0,
+        lifetime: 90,
+        isSuper: false,
+        unblockable: false,
+        yuMask: 'fox',
+        color: maskColors.fox || '#f97316',
+        accent: '#ffffff',
+        phase: 'straight',
+        phaseTimer: 0,
+        originX: ghostX,
+        originY: owner.y - 150,
+        maxDist: 0,
+        returnSpeed: 0,
+        diveSpeed: 0,
+        spinAngle: 0,
+        returnedHitDone: false,
+        duoBoosted: false,
+        isIllusion: false,
+        heavy: 1,
+        gravity: 0,
+        gravityDelay: 0,
+        vanishOnGround: true,
+        homing: null,
+        knockbackCorner: false,
+        launchVy: null,
+        slamDown: false,
+        groundBurst: null,
+        groundBurstDone: false,
+      });
+      this.events.push({
+        type: 'arrow_shot',
+        ownerId: owner.id,
+        kind: 'arrow_mirage',
+        yuMask: 'fox',
+        count: 1,
+        fromGhost: true,
+        x: ghostX,
+        y: owner.y - 150,
+      });
+    }
+
+    /**
+     * Entités de Yu : clone de la feinte dans le dos (Renard côté),
+     * clone leurre réactif (Renard bas) et double fantomatique (Renard haut).
+     */
+    _updateYuEntities(owner, target) {
+      if (!owner || owner.charId !== 'yu') return;
+
+      if (owner.yuClone) {
+        const clone = owner.yuClone;
+        clone.framesLeft--;
+        if (clone.shotIn > 0) {
+          clone.shotIn--;
+          if (clone.shotIn === 0) this._spawnYuCloneShot(owner, clone, target);
+        }
+        if (clone.framesLeft <= 0) {
+          owner.yuClone = null;
+          this.events.push({ type: 'yu_clone_end', ownerId: owner.id, x: clone.x, y: clone.y - 90 });
+        }
+      }
+
+      if (owner.yuDecoy) {
+        const decoy = owner.yuDecoy;
+        decoy.framesLeft--;
+
+        const decoyBox = { x: decoy.x - 22, y: decoy.y - 124, width: 44, height: 124 };
+        const hitbox = target ? this.getActiveHitbox(target) : null;
+        const meleeHit = Boolean(hitbox && rectsOverlap(hitbox, decoyBox));
+        let projectileHit = false;
+        if (target) {
+          for (const proj of this.projectiles) {
+            if (proj.ownerId !== target.id || proj.isIllusion) continue;
+            const projBox = {
+              x: proj.x - proj.width / 2,
+              y: proj.y - proj.height / 2,
+              width: proj.width,
+              height: proj.height,
+            };
+            if (rectsOverlap(projBox, decoyBox)) {
+              projectileHit = true;
+              break;
+            }
+          }
+        }
+
+        if (meleeHit || projectileHit) {
+          this._spawnYuCloneShot(owner, decoy, target);
+          owner.yuDecoy = null;
+          this.events.push({
+            type: 'yu_decoy_burst',
+            ownerId: owner.id,
+            x: decoy.x,
+            y: decoy.y - 60,
+          });
+        } else if (decoy.framesLeft <= 0) {
+          owner.yuDecoy = null;
+          this.events.push({ type: 'yu_decoy_end', ownerId: owner.id, x: decoy.x, y: decoy.y - 60 });
+        }
+      }
+
+      if (owner.yuGhostTimer > 0) {
+        owner.yuGhostShot--;
+        if (owner.yuGhostShot <= 0) {
+          owner.yuGhostShot = C.YU_FOX_GHOST_INTERVAL || 20;
+          this._spawnYuGhostShot(owner, target);
+        }
+      }
+    }
+
+    /** Une vague du Super Pluie des 4 Masques. */
+    _spawnYuSuperWave(owner, target, wave) {
+      const mask = wave.mask;
+      const maskColors = C.YU_MASK_COLORS || {};
+      const move = MOVES[`yu_super_wave_${mask}`] || MOVES.yu_super_wave_fox;
+
+      // Positions déterministes (rollback-safe) : motif pseudo-aléatoire basé sur la frame
+      const span = C.STAGE_RIGHT - C.STAGE_LEFT - 120;
+      const seed = (this.frame * 137 + hashMask(mask) * 97) % 1000;
+      const x = C.STAGE_LEFT + 60 + ((seed / 1000) * span);
+      const isBear = mask === 'bear';
+      const isEagle = mask === 'eagle';
+      const isWolf = mask === 'wolf';
+
+      this.projectiles.push({
+        id: `${owner.id}_${this.frame}_wave_${mask}`,
+        ownerId: owner.id,
+        kind: 'arrow_super_wave',
+        x,
+        y: -70,
+        vx: 0,
+        vy: isBear ? 9.5 : 11.5,
+        width: isBear ? 62 : 26,
+        height: isBear ? 22 : 8,
+        facing: target && target.x < x ? -1 : 1,
+        move,
+        hitsRemaining: 1,
+        hitCooldown: 0,
+        lifetime: 200,
+        isSuper: true,
+        unblockable: isWolf,
+        yuMask: mask,
+        color: maskColors[mask] || '#ffffff',
+        accent: '#ffffff',
+        phase: 'straight',
+        phaseTimer: 0,
+        originX: x,
+        originY: -70,
+        maxDist: 0,
+        returnSpeed: 0,
+        diveSpeed: 0,
+        spinAngle: 0,
+        returnedHitDone: false,
+        duoBoosted: false,
+        isIllusion: false,
+        heavy: isBear ? 1.7 : 1,
+        gravity: 0.06,
+        gravityDelay: 0,
+        vanishOnGround: true,
+        homing: isEagle ? { x: 0.18, y: 0.05, frames: 120 } : null,
+        knockbackCorner: false,
+        launchVy: isBear ? -7 : null,
+        slamDown: isBear,
+        groundBurst: null,
+        groundBurstDone: false,
+      });
+
+      if (wave.illusion) {
+        this.projectiles.push({
+          id: `${owner.id}_${this.frame}_wave_${mask}_ill`,
+          ownerId: owner.id,
+          kind: 'arrow_super_wave',
+          x: C.STAGE_LEFT + 40 + (((seed + 430) % 1000) / 1000) * span,
+          y: -70,
+          vx: 0,
+          vy: 11.5,
+          width: 24,
+          height: 8,
+          facing: 1,
+          move,
+          hitsRemaining: 999,
+          hitCooldown: 0,
+          lifetime: 200,
+          isSuper: true,
+          unblockable: false,
+          yuMask: mask,
+          color: maskColors[mask] || '#ffffff',
+          accent: '#ffffff',
+          phase: 'straight',
+          phaseTimer: 0,
+          originX: x,
+          originY: -70,
+          maxDist: 0,
+          returnSpeed: 0,
+          diveSpeed: 0,
+          spinAngle: 0,
+          returnedHitDone: false,
+          duoBoosted: false,
+          isIllusion: true,
+          heavy: 1,
+          gravity: 0.06,
+          gravityDelay: 0,
+          vanishOnGround: true,
+          homing: null,
+          knockbackCorner: false,
+          launchVy: null,
+          slamDown: false,
+          groundBurst: null,
+          groundBurstDone: false,
+        });
+      }
+
+      this.events.push({
+        type: 'yu_super_wave',
+        ownerId: owner.id,
+        mask,
+        x,
+        y: 20,
+      });
+    }
+
+    /** Pluie des 4 Masques : 4 vagues successives pendant 4,5 s, Yu conserve le contrôle. */
+    _updateYuSuper(owner, target) {
+      if (!owner || owner.charId !== 'yu' || owner.yuSuperTimer <= 0) return;
+      const total = C.YU_SUPER_DURATION_FRAMES || 270;
+      const elapsed = total - owner.yuSuperTimer;
+      const waves = C.YU_SUPER_WAVES || [];
+      for (let i = 0; i < waves.length; i++) {
+        const wave = waves[i];
+        if (elapsed < wave.start || elapsed >= wave.end) continue;
+        const every = wave.every || 8;
+        if ((elapsed - wave.start) % every !== 0) continue;
+        this._spawnYuSuperWave(owner, target, wave);
+      }
+      if (elapsed === total - 1) {
+        this.events.push({ type: 'yu_super_end', ownerId: owner.id, x: owner.x, y: owner.y - 110 });
+      }
+    }
+
+    /** Comportement générique des flèches de Yu (chute, guidage, onde de choc, disparition au sol). */
+    _updateYuArrow(p) {
+      const opp = p.ownerId === 'p1' ? this.p2 : this.p1;
+
+      if (p.gravityDelay > 0) p.gravityDelay--;
+      else if (p.gravity) p.vy += p.gravity;
+
+      if (p.homing && p.homing.frames > 0 && opp) {
+        p.homing.frames--;
+        const tx = opp.x;
+        const ty = opp.y - 92;
+        const dx = tx - p.x;
+        const dy = ty - p.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const speed = Math.max(6, Math.hypot(p.vx, p.vy));
+        p.vx += (dx / len) * speed * (p.homing.x || 0);
+        p.vy += (dy / len) * speed * (p.homing.y || 0);
+        const norm = Math.hypot(p.vx, p.vy) || 1;
+        p.vx = (p.vx / norm) * speed;
+        p.vy = (p.vy / norm) * speed;
+      }
+
+      p.x += p.vx;
+      p.y += p.vy;
+
+      if (p.groundBurst && !p.groundBurstDone && p.y >= C.GROUND_Y - 12) {
+        p.groundBurstDone = true;
+        p.kind = 'arrow_shockwave';
+        p.y = C.GROUND_Y - 34;
+        p.vx = 0;
+        p.vy = 0;
+        p.width = p.groundBurst.width || 156;
+        p.height = p.groundBurst.height || 74;
+        p.lifetime = p.groundBurst.life || 9;
+        p.hitsRemaining = Math.max(1, p.hitsRemaining);
+        this.hitstopFrames = Math.max(this.hitstopFrames, 4);
+        this.events.push({
+          type: 'yu_ground_burst',
+          ownerId: p.ownerId,
+          x: p.x,
+          y: C.GROUND_Y,
+        });
+        return;
+      }
+
+      if (p.vanishOnGround && p.y >= C.GROUND_Y - 2) {
+        p.dead = true;
+        this.events.push({
+          type: 'yu_arrow_ground',
+          ownerId: p.ownerId,
+          x: p.x,
+          y: C.GROUND_Y,
         });
       }
     }
@@ -898,6 +1499,11 @@
       this._resolvePushboxes();
       this._updateDouble(this.p1, this.p2);
       this._updateDouble(this.p2, this.p1);
+      // Yu : clone de la feinte, clone leurre, double fantomatique puis vagues du Super
+      this._updateYuEntities(this.p1, this.p2);
+      this._updateYuEntities(this.p2, this.p1);
+      this._updateYuSuper(this.p1, this.p2);
+      this._updateYuSuper(this.p2, this.p1);
       this._updateProjectiles();
       this._updatePinkClouds();
 
@@ -957,6 +1563,16 @@
     }
 
     _updateFighter(f, opp, input) {
+      // Roue des masques de Yu : quelques frames d'entrées avalées après validation,
+      // pour ne pas sauter (Haut) ni marcher (côtés) en relâchant la direction choisie.
+      if (f.yuWheelLock > 0) {
+        // Tant que la direction qui a servi à choisir reste enfoncée, on garde le
+        // contrôle avalé : impossible de sauter (Haut) ou d'avancer par accident.
+        const heldDir = f.yuWheelRelease;
+        if (heldDir && input[heldDir]) f.yuWheelLock = 1;
+        else f.yuWheelLock--;
+        input = emptyInput();
+      }
       const dodgeHeld = Boolean(input.dodge || input.shield);
       const prevDodgeHeld = Boolean(f.prevInput.dodge || f.prevInput.shield);
       const justPressed = {
@@ -986,6 +1602,16 @@
           this._returnControlToCharlotte(f, false);
         }
       }
+      // Yu : recharge de la flèche lourde, durée de vie du masque, super, double fantomatique
+      if (f.yuHeavyCharge < C.YU_HEAVY_ARROW_RECHARGE_FRAMES) f.yuHeavyCharge++;
+      if (f.yuMask >= 0) {
+        f.yuMaskTimer--;
+        if (f.yuMaskTimer <= 0) this._breakYuMask(f);
+      }
+      if (f.yuSuperTimer > 0) f.yuSuperTimer--;
+      if (f.yuGhostTimer > 0) f.yuGhostTimer--;
+      if (f.yuPassThrough > 0) f.yuPassThrough--;
+      if (f.yuSlowFrames > 0) f.yuSlowFrames--;
       if (f.spotlightAnchor) {
         f.spotlightAnchor.life--;
         if (f.spotlightAnchor.life <= 0) f.spotlightAnchor = null;
@@ -1038,6 +1664,93 @@
         if (f.grounded || f.stateFrame >= C.AIR_DODGE_FRAMES) {
           f.state = f.grounded ? STATE.IDLE : STATE.JUMP;
           f.stateFrame = 0;
+        }
+        this._updatePhysics(f);
+        return;
+      }
+
+      // --- ROUE CRANTÉE DES MASQUES (Normal Bas de Yu) ---
+      // La roue reste ouverte ~2,5 s : Haut = Ours, Droite = Loup, Bas = Aigle, Gauche = Renard.
+      // On peut changer de masque même lorsqu'on en porte déjà un (il est simplement remplacé).
+      if (f.state === STATE.MASK_WHEEL) {
+        const slots = C.YU_MASK_WHEEL_SLOTS || { up: 0, right: 1, down: 2, left: 3 };
+        const holdFrame = C.YU_MASK_WHEEL_HOLD_FRAME || 12;
+        const heldFrames = f.yuWheelHoldFrames || 0;
+
+        // Le masque survolé suit ce que le joueur pointe (même sans valider)
+        if (input.up) f.yuWheelHover = slots.up;
+        else if (input.left) f.yuWheelHover = slots.left;
+        else if (input.right) f.yuWheelHover = slots.right;
+        else if (input.down) f.yuWheelHover = slots.down;
+
+        // Validation : appui net (edge) OU maintien 0,2 s de la direction.
+        // Le Bas servait à ouvrir la roue : il est donc validé par maintien.
+        const edgeUp = input.up && !f.prevInput.up;
+        const edgeLeft = input.left && !f.prevInput.left;
+        const edgeRight = input.right && !f.prevInput.right;
+        const edgeDown = input.down && !f.prevInput.down;
+        const holdValid = heldFrames >= holdFrame;
+
+        let picked = -1;
+        if (edgeUp) picked = slots.up;
+        else if (edgeRight) picked = slots.right;
+        else if (edgeLeft) picked = slots.left;
+        else if (edgeDown) picked = slots.down;
+        else if (holdValid) {
+          if (input.up) picked = slots.up;
+          else if (input.right) picked = slots.right;
+          else if (input.left) picked = slots.left;
+          else if (input.down) picked = slots.down;
+        }
+
+        // Une direction pointée depuis au moins 0,2 s arme le suivant des frames
+        const dirKey = input.up ? 'up' : input.right ? 'right' : input.left ? 'left' : input.down ? 'down' : '';
+        if (dirKey === f.yuWheelDirKey) f.yuWheelHoldFrames = heldFrames + 1;
+        else {
+          f.yuWheelDirKey = dirKey;
+          f.yuWheelHoldFrames = 0;
+        }
+
+        if (picked >= 0) {
+          f.yuWheelHover = picked;
+          const equipped = this._equipYuMask(f, picked);
+          if (equipped) {
+            // On avale les entrées quelques frames : pas de saut/marche involontaire
+            f.yuWheelLock = C.YU_MASK_WHEEL_LOCK_FRAMES || 8;
+            f.yuWheelRelease = dirKey || '';
+            // La direction utilisée pour viser a pu être mise en buffer (saut, attaque) :
+            // on vide le buffer pour qu'elle ne se déclenche pas après la validation.
+            this._consumeInputBuffer(f, ['light', 'heavy', 'special', 'super', 'jump', 'dodge', 'attackA']);
+            f.state = STATE.IDLE;
+            f.stateFrame = 0;
+            f.currentMove = null;
+            f.yuWheelHover = -1;
+            f.yuWheelHoldFrames = 0;
+            f.yuWheelDirKey = '';
+            this._updatePhysics(f);
+            return;
+          }
+        }
+
+        // Annulation : esquive/roulade referme la roue sans rien changer
+        if (input.dodge || input.shield) {
+          f.state = STATE.IDLE;
+          f.stateFrame = 0;
+          f.currentMove = null;
+          f.yuWheelHover = -1;
+          f.yuWheelHoldFrames = 0;
+          f.yuWheelDirKey = '';
+          this._updatePhysics(f);
+          return;
+        }
+
+        if (f.stateFrame >= (C.YU_MASK_WHEEL_FRAMES || 150)) {
+          f.state = STATE.IDLE;
+          f.stateFrame = 0;
+          f.currentMove = null;
+          f.yuWheelHover = -1;
+          f.yuWheelHoldFrames = 0;
+          f.yuWheelDirKey = '';
         }
         this._updatePhysics(f);
         return;
@@ -1151,6 +1864,11 @@
           f.grounded = false;
         }
 
+        // Cross-up du Renard : ruée au sol qui traverse l'adversaire
+        if (m.groundDash && f.stateFrame <= m.startup + m.active) {
+          f.vx = f.facing * (m.selfVelX || 17);
+        }
+
         if (m.moveVelX && f.stateFrame >= m.startup && f.stateFrame < m.startup + m.active) {
           f.vx = f.facing * m.moveVelX;
         }
@@ -1214,7 +1932,11 @@
         if (m.spawnsProjectile && !f.projectileSpawned && f.stateFrame === m.startup) {
           f.projectileSpawned = true;
           const pDef = m.spawnsProjectile;
-          const kind = pDef.kind || 'fireball';
+          if (pDef.yu) {
+            // Yu : chemin dédié (volées multiples, masques, guidage, chute, ondes de choc)
+            this._spawnYuShots(f, m);
+          } else {
+          let kind = pDef.kind || 'fireball';
           const isBlade = kind === 'blade_boomerang' || kind === 'blade_homing';
           const duoBoosted = isBlade && f.doubleTimer > 0;
           const speedMult = duoBoosted ? 1.18 : 1.0;
@@ -1222,10 +1944,17 @@
           const spawnY = f.y + pDef.offsetY;
 
           let vx = f.facing * (pDef.speed || 0) * speedMult;
-          let vy = 0;
+          let vy = pDef.vy || 0;
           let phase = 'straight';
           let phaseTimer = 0;
           let lifetime = pDef.lifetime || null;
+          let hitsRemaining = pDef.hits;
+          let projWidth = pDef.width;
+          let projHeight = pDef.height;
+          let projUnblockable = Boolean(pDef.unblockable);
+          let projColor = f.color;
+          let projAccent = f.accent;
+          let projMask = null;
 
           if (kind === 'blade_boomerang') {
             phase = 'out';
@@ -1236,6 +1965,53 @@
             vx = f.facing * 1.2 * speedMult;
             vy = (pDef.riseSpeedY || -13.5) * speedMult;
             lifetime = 120;
+          } else if (kind === 'arrow_masked' && f.charId === 'yu') {
+            // Flèche masquée de Yu : le type dépend du masque actuel (ou super = tous)
+            const maskIdx = (f.yuSuperMaskTimer > 0) ? ((this.frame / 30 | 0) % 4) : (f.yuMask || 0);
+            const masks = C.YU_MASKS || ['bear', 'wolf', 'eagle', 'fox'];
+            const mask = masks[maskIdx] || 'bear';
+            projMask = mask;
+            const maskColors = C.YU_MASK_COLORS || { bear: '#d4a24e', wolf: '#94a3b8', eagle: '#fbbf24', fox: '#f472b6' };
+            projColor = maskColors[mask] || f.color;
+            projAccent = '#ffffff';
+
+            if (mask === 'bear') {
+              // Ours : flèche rapide, dégâts élevés
+              kind = 'arrow_bear';
+              vx = f.facing * 16.5;
+              projWidth = 46; projHeight = 12;
+              hitsRemaining = 1;
+              lifetime = 200;
+            } else if (mask === 'wolf') {
+              // Loup : perforant (unblockable), ralentit
+              kind = 'arrow_wolf';
+              vx = f.facing * 14.0;
+              projWidth = 48; projHeight = 12;
+              hitsRemaining = 2;
+              projUnblockable = true;
+              lifetime = 220;
+            } else if (mask === 'eagle') {
+              // Aigle : 3 flèches en éventail (spawn géré séparément ci-dessous)
+              kind = 'arrow_eagle';
+              vx = f.facing * 15.0;
+              vy = -2.5;
+              projWidth = 38; projHeight = 9;
+              hitsRemaining = 1;
+              lifetime = 180;
+            } else {
+              // Renard : illusion (1 hit réel, les autres sont visuels)
+              kind = 'arrow_fox';
+              vx = f.facing * 13.0;
+              projWidth = 42; projHeight = 10;
+              hitsRemaining = 1;
+              lifetime = 190;
+            }
+          } else if (kind === 'arrow_rain') {
+            vy = pDef.vy || -8.0;
+            lifetime = 120;
+          } else if (kind === 'arrow_sky') {
+            vy = pDef.vy || -14.0;
+            lifetime = 100;
           }
 
           this.projectiles.push({
@@ -1246,16 +2022,18 @@
             y: spawnY,
             vx,
             vy,
-            width: pDef.width,
-            height: pDef.height,
+            width: projWidth,
+            height: projHeight,
             facing: f.facing,
             move: m,
-            hitsRemaining: pDef.hits,
+            hitsRemaining,
             hitCooldown: 0,
             lifetime,
             isSuper: Boolean(pDef.isSuper),
-            color: f.color,
-            accent: f.accent,
+            unblockable: projUnblockable,
+            yuMask: projMask,
+            color: projColor,
+            accent: projAccent,
             phase,
             phaseTimer,
             originX: spawnX,
@@ -1276,12 +2054,152 @@
               x: spawnX,
               y: spawnY,
             });
+          } else if (kind.startsWith('arrow')) {
+            this.events.push({
+              type: 'arrow_shot',
+              kind,
+              yuMask: projMask,
+              ownerId: f.id,
+              x: spawnX,
+              y: spawnY,
+            });
+            // Masque Aigle : spawn 2 flèches supplémentaires en éventail
+            if (kind === 'arrow_eagle') {
+              for (const spread of [-0.18, 0.18]) {
+                this.projectiles.push({
+                  id: `${f.id}_${this.frame}_e${spread}`,
+                  ownerId: f.id,
+                  kind: 'arrow_eagle_spread',
+                  x: spawnX,
+                  y: spawnY,
+                  vx: f.facing * 15.0 * Math.cos(spread) + f.facing * 15.0 * Math.sin(spread) * 0.3,
+                  vy: -2.5 + Math.sin(spread) * 3.5,
+                  width: 38,
+                  height: 9,
+                  facing: f.facing,
+                  move: m,
+                  hitsRemaining: 1,
+                  hitCooldown: 0,
+                  lifetime: 180,
+                  isSuper: false,
+                  yuMask: 'eagle',
+                  color: projColor,
+                  accent: projAccent,
+                  phase: 'straight',
+                  phaseTimer: 0,
+                  originX: spawnX,
+                  originY: spawnY,
+                  maxDist: 0,
+                  returnSpeed: 0,
+                  diveSpeed: 0,
+                  spinAngle: 0,
+                  returnedHitDone: false,
+                  duoBoosted: false,
+                });
+              }
+            }
+            // Masque Renard : spawn 2 flèches d'illusion visuelles (pas de hitbox réelle)
+            if (kind === 'arrow_fox') {
+              for (const spread of [-0.12, 0.12]) {
+                this.projectiles.push({
+                  id: `${f.id}_${this.frame}_f${spread}`,
+                  ownerId: f.id,
+                  kind: 'arrow_fox_illusion',
+                  x: spawnX,
+                  y: spawnY,
+                  vx: f.facing * 13.0 * Math.cos(spread),
+                  vy: Math.sin(spread) * 4.0,
+                  width: 42,
+                  height: 10,
+                  facing: f.facing,
+                  move: m,
+                  hitsRemaining: 999, // Illusion : ne touche pas (skip dans _checkProjectileHits)
+                  hitCooldown: 0,
+                  lifetime: 190,
+                  isSuper: false,
+                  isIllusion: true,
+                  yuMask: 'fox',
+                  color: projColor,
+                  accent: projAccent,
+                  phase: 'straight',
+                  phaseTimer: 0,
+                  originX: spawnX,
+                  originY: spawnY,
+                  maxDist: 0,
+                  returnSpeed: 0,
+                  diveSpeed: 0,
+                  spinAngle: 0,
+                  returnedHitDone: false,
+                  duoBoosted: false,
+                });
+              }
+            }
           } else {
             this.events.push({
               type: kind === 'pink_mist' ? 'pink_mist' : pDef.isSuper ? 'super_fireball' : 'fireball',
               ownerId: f.id,
               x: spawnX,
               y: spawnY,
+            });
+          }
+          } // fin du chemin legacy : les flèches de Yu passent par _spawnYuShots()
+        }
+
+        // --- Mécaniques spéciales Yu : entités (clone / leurre / double) & super ---
+        if (f.charId === 'yu' && f.stateFrame === m.startup) {
+          // Feinte dans le dos : clone laissé sur place qui tire après quelques frames
+          if (m.spawnsClone) {
+            f.yuClone = {
+              x: f.x,
+              y: f.y,
+              framesLeft: m.spawnsClone.frames || C.YU_FOX_CLONE_FRAMES || 42,
+              shotIn: m.spawnsClone.shotAt || 12,
+            };
+            this.events.push({
+              type: 'yu_clone_spawn',
+              ownerId: f.id,
+              x: f.x,
+              y: f.y - 90,
+              facing: f.facing,
+            });
+          }
+          // Clone leurre immobile (~3 s) qui riposte s'il est frappé
+          if (m.placesDecoy) {
+            f.yuDecoy = {
+              x: clamp(f.x + f.facing * (m.placesDecoy.offsetX || 74), C.STAGE_LEFT, C.STAGE_RIGHT),
+              y: C.GROUND_Y,
+              framesLeft: m.placesDecoy.frames || C.YU_FOX_DECOY_FRAMES || 180,
+            };
+            this.events.push({
+              type: 'yu_decoy_spawn',
+              ownerId: f.id,
+              x: f.yuDecoy.x,
+              y: f.yuDecoy.y - 90,
+              facing: f.facing,
+            });
+          }
+          // Double fantomatique : rafales pendant 5 s + stun de 1,5 s
+          if (m.spawnsGhost) {
+            f.yuGhostTimer = m.spawnsGhost.frames || C.YU_FOX_GHOST_FRAMES || 300;
+            f.yuGhostShot = m.spawnsGhost.interval || C.YU_FOX_GHOST_INTERVAL || 20;
+            this.events.push({
+              type: 'yu_ghost_spawn',
+              ownerId: f.id,
+              x: f.x - f.facing * 54,
+              y: f.y - 150,
+              duration: f.yuGhostTimer,
+            });
+          }
+          // Super : Pluie des 4 Masques (Yu garde le contrôle pendant 4,5 s)
+          if (m.yuSuper) {
+            f.yuSuperTimer = m.yuSuper.duration || C.YU_SUPER_DURATION_FRAMES || 270;
+            f.invulnFrames = Math.max(f.invulnFrames, C.YU_SUPER_INVULN_FRAMES || 34);
+            this.events.push({
+              type: 'yu_super_masks',
+              ownerId: f.id,
+              duration: f.yuSuperTimer,
+              x: f.x,
+              y: f.y - 120,
             });
           }
         }
@@ -1395,7 +2313,9 @@
         }
 
         // Course fluide avec acceleration, inertie et derapage (skid) + buff vitesse Charles (+20%)
-        const speedMult = f.charId === 'charlotte' && f.doubleTimer > 0 ? (C.CHARLOTTE_BUFF_SPEED_MULT || 1.2) : 1.0;
+        let speedMult = f.charId === 'charlotte' && f.doubleTimer > 0 ? (C.CHARLOTTE_BUFF_SPEED_MULT || 1.2) : 1.0;
+        // Ralentissement Masque Loup de Yu (-50% vitesse)
+        if (f.yuSlowFrames > 0) speedMult *= 0.5;
         const forward = f.facing === 1 ? input.right : input.left;
         const back = f.facing === 1 ? input.left : input.right;
         if (forward && !back) {
@@ -1563,6 +2483,28 @@
 
     _startMove(f, move, gatlingStep = 0) {
       if (!move) return;
+
+      // Roue crantée des masques (Normal Bas de Yu) : état dédié, aucune frame active
+      if (move.maskWheel) {
+        this._consumeInputBuffer(f, ['light', 'heavy', 'special', 'super', 'attackA']);
+        f.state = STATE.MASK_WHEEL;
+        f.currentMove = move;
+        f.gatlingChain = 0;
+        f.stateFrame = 0;
+        f.yuWheelHover = -1;
+        f.lastMoveName = move.name;
+        if (f.grounded) f.vx *= 0.2;
+        this.events.push({
+          type: 'yu_wheel_open',
+          ownerId: f.id,
+          x: f.x,
+          y: f.y - 112,
+          masks: (C.YU_MASKS || []).slice(),
+          broken: (f.yuMaskBroken || []).slice(),
+        });
+        return;
+      }
+
       this._consumeInputBuffer(f, ['light', 'heavy', 'special', 'super', 'attackA']);
       f.state = STATE.ATTACK;
       f.currentMove = move;
@@ -1583,6 +2525,15 @@
         f.invulnFrames = Math.max(f.invulnFrames, move.invulnFrames);
       }
       f.meter = clamp(f.meter + (move.meterGainWhiff || 0), 0, C.MAX_METER);
+
+      // Flèche lourde de l'Ours : consommée au tir, puis rechargée avec le temps
+      if (move.requiresHeavyArrow) {
+        f.yuHeavyCharge = 0;
+        this.events.push({ type: 'yu_heavy_fired', ownerId: f.id, x: f.x, y: f.y - 100 });
+      }
+      // Cross-up du Renard : traverse l'adversaire pendant quelques frames
+      if (move.passThroughFrames) f.yuPassThrough = move.passThroughFrames;
+
       this.events.push({ type: 'whiff', ownerId: f.id, moveId: move.id });
     }
 
@@ -1627,12 +2578,14 @@
     }
 
     _resolvePushboxes() {
-      // Ne pas bloquer pendant une roulade / esquive aerienne (traverse l'adversaire)
+      // Ne pas bloquer pendant une roulade / esquive aerienne / cross-up (traverse l'adversaire)
       if (
         this.p1.state === STATE.ROLL ||
         this.p2.state === STATE.ROLL ||
         this.p1.state === STATE.AIR_DODGE ||
-        this.p2.state === STATE.AIR_DODGE
+        this.p2.state === STATE.AIR_DODGE ||
+        this.p1.yuPassThrough > 0 ||
+        this.p2.yuPassThrough > 0
       ) {
         return;
       }
@@ -1723,6 +2676,13 @@
               this.projectiles.splice(i, 1);
               continue;
             }
+          }
+        } else if (typeof p.kind === 'string' && p.kind.indexOf('arrow') === 0) {
+          // Flèches de Yu : chute, guidage, onde de choc au sol et disparition au contact
+          this._updateYuArrow(p);
+          if (p.dead) {
+            this.projectiles.splice(i, 1);
+            continue;
           }
         } else {
           p.x += p.vx;
@@ -1891,6 +2851,7 @@
       for (let i = this.projectiles.length - 1; i >= 0; i--) {
         const p = this.projectiles[i];
         if (p.hitCooldown > 0) continue;
+        if (p.isIllusion) continue; // Flèches d'illusion (Renard) ne touchent pas
         if (p.kind === 'blade_boomerang' && p.phase === 'return' && p.returnedHitDone) continue;
 
         const attacker = p.ownerId === 'p1' ? this.p1 : this.p2;
@@ -1934,12 +2895,30 @@
             continue;
           }
 
-          const hitMove = p.duoBoosted
+          let hitMove = p.duoBoosted
             ? Object.assign({}, p.move, {
                 damage: Math.round(p.move.damage * (C.CHARLOTTE_BUFF_DAMAGE_MULT || 1.25)),
                 chipDamage: Math.round((p.move.chipDamage || 0) * (C.CHARLOTTE_BUFF_DAMAGE_MULT || 1.25)),
               })
             : p.move;
+          // Flèche Loup de Yu : unblockable (perfore la garde)
+          if (p.unblockable) {
+            hitMove = Object.assign({}, hitMove, { unblockable: true });
+          }
+          // Modificateurs portés par la flèche elle-même (lancer, plaquage, brise-élan, anti-air)
+          if (p.launchVy) hitMove = Object.assign({}, hitMove, { launchVy: p.launchVy });
+          if (p.slamDown) {
+            hitMove = Object.assign({}, hitMove, { slamDown: true, knockdown: true, launchVy: -4.5 });
+          }
+          if (p.knockbackCorner) {
+            hitMove = Object.assign({}, hitMove, {
+              knockbackCorner: true,
+              pushbackHit: Math.max(hitMove.pushbackHit || 0, 30),
+            });
+          }
+          if (p.antiair && !defender.grounded) {
+            hitMove = Object.assign({}, hitMove, { knockdown: true, slamDown: true, launchVy: -5 });
+          }
 
           if (hitsCharlotteAnchor) {
             this._returnControlToCharlotte(defender, true);
@@ -1953,6 +2932,17 @@
             this._applyHit(attacker, defender, hitMove, emptyInput(), p.x, p.y, true);
           } else {
             this._applyHit(attacker, defender, hitMove, defInput, p.x, p.y, true);
+          }
+
+          // Masque Loup de Yu : applique un ralentissement à la cible (même si bloqué = chip damage)
+          if (p.yuMask === 'wolf') {
+            defender.yuSlowFrames = C.YU_WOLF_SLOW_FRAMES || 90;
+            this.events.push({
+              type: 'yu_slow',
+              x: defender.x,
+              y: defender.y - 100,
+              defenderId: defender.id,
+            });
           }
 
           p.hitsRemaining--;
@@ -2184,6 +3174,11 @@
           });
         }
 
+        // Effet Masque Loup de Yu : ralentissement 1.5s (90 frames)
+        if (isProjectile && move.id === 'yu_special_arrow') {
+          // Le masque est déterminé par le projectile, pas le move
+        }
+
         const triggerKnockdown =
           !isMultiHitIntermediate &&
           (move.knockdown || isCharlesShockwave || (!defender.grounded && !move.charmStunFrames));
@@ -2208,6 +3203,25 @@
             defender.stunFrames =
               move.requiresNose && !defender.hasNose ? 14 : move.hitstun;
           }
+        }
+
+        // Modificateurs Yu : projection jusqu'au coin, lancement en l'air (launcher), plaquage au sol
+        if (move.knockbackCorner) {
+          defender.vx = pushDir * Math.max(24, move.pushbackHit || 0);
+        }
+        if (move.launchVy && !triggerKnockdown) {
+          defender.vy = move.launchVy;
+          defender.grounded = false;
+          defender.state = STATE.HITSTUN;
+          defender.stateFrame = 0;
+          defender.stunFrames = Math.max(defender.stunFrames || 0, move.hitstun || 16);
+        }
+        if (move.slamDown) {
+          defender.state = STATE.KNOCKDOWN;
+          defender.stateFrame = 0;
+          defender.vy = -4.5;
+          defender.grounded = false;
+          defender.tripKnockdownTimer = 0;
         }
 
         if (move.damage >= 80 || isCharlesShockwave) {

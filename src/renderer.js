@@ -13,6 +13,7 @@
       this._has3DFighter = true;
       this._sonyaInMatch = true;
       this._charlotteInMatch = false;
+      this._yuInMatch = false;
       this._lastVrmComposited = false;
       this._pendingLighting = null;
       this._appliedLightingStage = null;
@@ -26,25 +27,19 @@
       this.camY = 300;
       this.camZoom = 1.0;
 
-      // Chargement des sprites illustres 2D, sprite sheet Blender & decors des 5 arenes
-      const stageSonya = this._loadImage('assets/stage_bg.jpg');
-      const stageYu = this._loadImage('assets/stage_yu_forest.jpg');
-      const stageAlivia = this._loadImage('assets/stage_alivia_sanctuary.jpg');
-      const stageCharlotte = this._loadImage('assets/stage_charlotte_studio.jpg');
-      const stageDamasus = this._loadImage('assets/stage_damasus_underworld.jpg');
+      // Chargement paresseux des decors (WebP + repli JPG) & spritesheet 2D (chargee uniquement si 3D indisponible)
+      this._stageImages = Object.create(null);
+      this._sonyaSheetLoaded = false;
+      const self = this;
       this.assets = {
-        stageBg: stageSonya,
-        stageBgs: {
-          sonya_concert: stageSonya,
-          yu_forest: stageYu,
-          alivia_sanctuary: stageAlivia,
-          charlotte_studio: stageCharlotte,
-          damasus_underworld: stageDamasus,
-        },
-        sonyaSheet: this._loadImage('assets/sprites/sonya_sheet.png'),
-        sonya: this._loadImage('assets/sprites/sonya_idle.png'),
-        charlotte: this._loadImage('assets/sprites/charlotte_idle.png'),
-        ryu: this._loadImage('assets/sprites/ryu_idle.png'),
+        stageBg: null,
+        stageBgs: this._stageImages,
+        getStageImage: (id) => self.getStageImage(id),
+        sonyaSheet: null,
+        yuSheet: null,
+        sonya: this._loadImage('assets/sprites/sonya_idle.webp', 'assets/sprites/sonya_idle.png'),
+        charlotte: this._loadImage('assets/sprites/charlotte_idle.webp', 'assets/sprites/charlotte_idle.png'),
+        ryu: this._loadImage('assets/sprites/ryu_idle.webp', 'assets/sprites/ryu_idle.png'),
       };
 
       this.setStage(this.stageId);
@@ -66,14 +61,49 @@
       return this.vfx.floatingTexts;
     }
 
-    _loadImage(src) {
+    _loadImage(src, fallbackSrc = null) {
       const img = new Image();
       img.ready = false;
+      img.decoding = 'async';
       img.onload = () => {
         img.ready = true;
       };
+      if (fallbackSrc) {
+        img.onerror = () => {
+          img.onerror = null;
+          img.src = fallbackSrc;
+        };
+      }
       img.src = src;
       return img;
+    }
+
+    getStageImage(stageId) {
+      const id = stageId || 'sonya_concert';
+      if (this._stageImages[id]) return this._stageImages[id];
+      const meta = this._resolveStageMeta(id);
+      const primary = (meta && meta.bgSrc) || 'assets/stage_bg.webp';
+      const fallback = (meta && meta.bgFallbackSrc) || 'assets/stage_bg.jpg';
+      const img = this._loadImage(primary, fallback);
+      this._stageImages[id] = img;
+      if (id === 'sonya_concert' || !this.assets.stageBg) {
+        this.assets.stageBg = img;
+      }
+      return img;
+    }
+
+    _ensureSonyaSheet() {
+      if (this._sonyaSheetLoaded) return this.assets.sonyaSheet;
+      this._sonyaSheetLoaded = true;
+      this.assets.sonyaSheet = this._loadImage('assets/sprites/sonya_sheet.png');
+      return this.assets.sonyaSheet;
+    }
+
+    _ensureYuSheet() {
+      if (this._yuSheetLoaded) return this.assets.yuSheet;
+      this._yuSheetLoaded = true;
+      this.assets.yuSheet = this._loadImage('assets/sprites/yu_sheet.png');
+      return this.assets.yuSheet;
     }
 
     _resolveStageMeta(stageId) {
@@ -92,6 +122,7 @@
       const lighting = stage && stage.lighting3d ? stage.lighting3d : null;
       this._pendingLighting = lighting;
       this._appliedLightingStage = null;
+      this.getStageImage(this.stageId);
       this._syncStageLighting3D();
     }
 
@@ -117,6 +148,7 @@
         return Boolean(vrmStage.has3DFXFor(charId));
       }
       if (charId === 'charlotte') return Boolean(vrmStage.charlotteFxReady);
+      if (charId === 'yu') return Boolean(vrmStage.yuFxReady);
       if (charId === 'sonya') {
         return Boolean(
           vrmStage.sonyaFxReady !== undefined ? vrmStage.sonyaFxReady : vrmStage.fxReady
@@ -130,7 +162,10 @@
       const vrmStage = root.SF && root.SF.vrmStage;
       const sonya3D = this._sonyaInMatch && this._has3DFXFor(vrmStage, 'sonya');
       const charlotte3D = this._charlotteInMatch && this._has3DFXFor(vrmStage, 'charlotte');
-      const use3DFX = Boolean(vrmStage && vrmStage.ready && this._has3DFighter && (sonya3D || charlotte3D));
+      const yu3D = this._yuInMatch && this._has3DFXFor(vrmStage, 'yu');
+      const use3DFX = Boolean(
+        vrmStage && vrmStage.ready && this._has3DFighter && (sonya3D || charlotte3D || yu3D)
+      );
       if (use3DFX) {
         vrmStage.ingestEvents(events, C);
       }
@@ -265,7 +300,8 @@
 
       this._sonyaInMatch = engine.p1.charId === 'sonya' || engine.p2.charId === 'sonya';
       this._charlotteInMatch = engine.p1.charId === 'charlotte' || engine.p2.charId === 'charlotte';
-      this._has3DFighter = this._sonyaInMatch || this._charlotteInMatch;
+      this._yuInMatch = engine.p1.charId === 'yu' || engine.p2.charId === 'yu';
+      this._has3DFighter = this._sonyaInMatch || this._charlotteInMatch || this._yuInMatch;
       this._syncStageLighting3D();
 
       const sonyaFxReady = this._has3DFXFor(vrmStage, 'sonya');
@@ -328,22 +364,19 @@
 
       const sonyaFx3D = Boolean(vrmComposited && sonyaFxReady);
       const charlotteFx3D = Boolean(vrmComposited && this._has3DFXFor(vrmStage, 'charlotte'));
-      const p1Covered3D = Boolean(
-        vrmComposited &&
-          (engine.p1.charId === 'charlotte'
-            ? charlotteFx3D
-            : engine.p1.charId === 'sonya'
-              ? sonyaFx3D
-              : sonyaFx3D)
-      );
-      const p2Covered3D = Boolean(
-        vrmComposited &&
-          (engine.p2.charId === 'charlotte'
-            ? charlotteFx3D
-            : engine.p2.charId === 'sonya'
-              ? sonyaFx3D
-              : sonyaFx3D)
-      );
+      const yuFx3D = Boolean(vrmComposited && this._has3DFXFor(vrmStage, 'yu'));
+
+      // Un combattant est "couvert" par la 3D quand son acteur VRM + ses FX 3D sont prets :
+      // dans ce cas, aucun dessin 2D (sprite/cartoon/arme) n'est superpose par-dessus.
+      const isCovered3D = (charId) => {
+        if (!vrmComposited) return false;
+        if (charId === 'charlotte') return charlotteFx3D;
+        if (charId === 'yu') return yuFx3D;
+        return sonyaFx3D;
+      };
+
+      const p1Covered3D = isCovered3D(engine.p1.charId);
+      const p2Covered3D = isCovered3D(engine.p2.charId);
 
       ctx.save();
       ctx.translate(W / 2 + shakeX, H / 2 + shakeY);
@@ -364,14 +397,18 @@
       }
 
       if (!vrmRendered.p1 && !p1Hidden) {
+        if (engine.p1.charId === 'sonya') this._ensureSonyaSheet();
+        if (engine.p1.charId === 'yu') this._ensureYuSheet();
         Fighters2D.drawFighter(ctx, engine.p1, engine, this.assets, this.vfx, p1Covered3D);
       }
       if (!vrmRendered.p2 && !p2Hidden) {
+        if (engine.p2.charId === 'sonya') this._ensureSonyaSheet();
+        if (engine.p2.charId === 'yu') this._ensureYuSheet();
         Fighters2D.drawFighter(ctx, engine.p2, engine, this.assets, this.vfx, p2Covered3D);
       }
       ctx.restore();
 
-      // 3b. Composite 3D temps reel Three.js + @pixiv/three-vrm (Sonya / Charlotte 2.5D + after-images)
+      // 3b. Composite 3D temps reel Three.js + @pixiv/three-vrm (Hit flash & invuln geres par acteur en 3D — zero ctx.filter/shadowBlur !)
       if (vrmComposited) {
         this.vfx.updateAndDrawVRMAfterImages(
           ctx,
@@ -383,26 +420,7 @@
           paused
         );
 
-        const anyVrmHitFlash =
-          (vrmRendered.p1 && !p1Hidden && engine.p1.state === STATE.HITSTUN && engine.frame % 4 < 2) ||
-          (vrmRendered.p2 && !p2Hidden && engine.p2.state === STATE.HITSTUN && engine.frame % 4 < 2);
-        const p1VrmInvuln = vrmRendered.p1 && !p1Hidden && engine.p1.invulnFrames > 0;
-        const p2VrmInvuln = vrmRendered.p2 && !p2Hidden && engine.p2.invulnFrames > 0;
-        const anyVrmInvuln = p1VrmInvuln || p2VrmInvuln;
-        const charlotteInvuln =
-          (p1VrmInvuln && engine.p1.charId === 'charlotte') ||
-          (p2VrmInvuln && engine.p2.charId === 'charlotte');
-
-        ctx.save();
-        if (anyVrmInvuln) {
-          ctx.shadowColor = charlotteInvuln ? '#60a5fa' : '#f472b6';
-          ctx.shadowBlur = 18;
-        }
-        if (anyVrmHitFlash) {
-          ctx.filter = 'brightness(2.2)';
-        }
         ctx.drawImage(vrmStage.domElement, 0, 0, W, H);
-        ctx.restore();
       }
 
       // 3c. Overlays 2D (fallback si FX 3D pas prets) + statuts texte + projectiles + VFX + Debug
@@ -429,11 +447,21 @@
         Fighters2D.drawFighterStatuses(ctx, engine.p2, engine.frame, p2Covered3D);
       }
 
+      // Entités de Yu (clone de feinte, clone leurre, double fantomatique) : illusions stylisées
+      if (typeof Fighters2D.drawYuEntities === 'function') {
+        Fighters2D.drawYuEntities(ctx, engine);
+      }
+
       for (const proj of engine.projectiles) {
         if (
           charlotteFx3D &&
           (proj.kind === 'blade_boomerang' || proj.kind === 'blade_homing')
         ) {
+          continue;
+        }
+        // Yu : les fleches sont des meshes 3D des que le moteur FX 3D est composite
+        // (evite tout doublon fleche 2D + fleche 3D, meme pendant le chargement du VRM).
+        if (yuFx3D && typeof proj.kind === 'string' && proj.kind.startsWith('arrow')) {
           continue;
         }
         Fighters2D.drawProjectile(ctx, proj, engine.frame);

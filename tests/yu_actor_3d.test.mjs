@@ -1,0 +1,222 @@
+/**
+ * Test d'integration headless de l'acteur VRM 3D de Yu.
+ *
+ * On instancie le vrai VRMFighterActor sur un squelette UAL (ual_combat.glb, sans texture
+ * ni materiau -> parfaitement parsable en Node), avec un faux humanoid VRM 1.0 mappe sur
+ * les os DEF-*. On pilote ensuite le vrai FightEngine sur les 33 coups de Yu et on verifie
+ * a chaque frame que l'arc reste solidaire de la main gauche (aucune exception, aucune
+ * derive de prop, changement de masque effectif).
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(import.meta.url);
+
+// vrm_stage.mjs expose une instance partagee sur window (script navigateur) : on fournit le global.
+globalThis.window = globalThis.window || {};
+
+const stage = await import('../src/vrm_stage.mjs');
+const { YuFX3DManager } = await import('../src/yu_fx3d.mjs');
+
+const C = require('../src/constants');
+const MOVES = require('../src/moves');
+const CHARACTERS = require('../src/characters');
+const { FightEngine } = require('../src/engine');
+
+const { VRMFighterActor, UAL_TO_VRM_BONES, MOVE_MOCAP_MAP } = stage;
+
+function loadUalCombat() {
+  const buf = fs.readFileSync(path.join(ROOT, 'assets/animations/ual_combat.glb'));
+  const arrayBuffer = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+  return new GLTFLoader().parseAsync(arrayBuffer, '');
+}
+
+const VRM_TO_UAL = Object.create(null);
+for (const [ualName, vrmName] of Object.entries(UAL_TO_VRM_BONES)) {
+  if (!VRM_TO_UAL[vrmName]) VRM_TO_UAL[vrmName] = ualName;
+}
+
+/** Faux VRM 1.0 adosse au squelette UAL : assez fidele pour le mixer, les os et le lookAt. */
+function createStubVrm(ualGltf) {
+  const scene = ualGltf.scene;
+  // GLTFLoader assainit les noms de noeuds comme PropertyBinding ('DEF-hand.L' -> 'DEF-handL')
+  const boneOf = (vrmName) => {
+    const ualName = VRM_TO_UAL[vrmName];
+    if (!ualName) return null;
+    return scene.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(ualName)) || null;
+  };
+  return {
+    scene,
+    lookAt: null,
+    expressionManager: null,
+    humanoid: {
+      getNormalizedBoneNode: boneOf,
+      getRawBoneNode: boneOf,
+    },
+    update() {},
+  };
+}
+
+function makeActor(yuFx3d) {
+  return loadUalCombat().then((ual) => {
+    const vrm = createStubVrm(ual);
+    const actor = new VRMFighterActor('yu', vrm, ual, { yuFx3d });
+    new THREE.Scene().add(actor.root);
+    return actor;
+  });
+}
+
+function startFight() {
+  const engine = new FightEngine({ p1Char: 'yu', p2Char: 'ryu' });
+  engine.phase = C.PHASE.FIGHT;
+  engine.phaseFrame = 0;
+  engine.roundTimerFrames = 60 * 99;
+  return engine;
+}
+
+const fx = { scaleX: 1, scaleY: 1 };
+
+test('Acteur VRM de Yu : les 8 clips d\'arc sont enregistres dans le mixer', async () => {
+  const actor = await makeActor(new YuFX3DManager(new THREE.Scene()));
+  const yuClips = Object.keys(actor.actions).filter((name) => name.startsWith('Yu_'));
+  assert.deepEqual(
+    yuClips.sort(),
+    [
+      'Yu_Bow_Point_Blank',
+      'Yu_Bow_Shoot',
+      'Yu_Bow_Shoot_Low',
+      'Yu_Bow_Shoot_Up',
+      'Yu_Bow_Swing',
+      'Yu_Mask_Switch',
+      'Yu_Super_Masks',
+      'Yu_Trap',
+    ].sort()
+  );
+  assert.ok(actor.bowProp, 'arc attache a l\'acteur');
+  assert.equal(actor.bowProp.userData.yuMask, 'bear');
+});
+
+test('L\'arc reste solidaire de la main gauche pendant les 33 coups de Yu', async () => {
+  const actor = await makeActor(new YuFX3DManager(new THREE.Scene()));
+  const engine = startFight();
+  const sceneRoot = actor.root;
+  const hand = actor.vrm.humanoid.getRawBoneNode('leftHand');
+  const handWorld = new THREE.Vector3();
+  const bowWorld = new THREE.Vector3();
+  let worstGap = 0;
+
+  for (const [moveId, move] of Object.entries(MOVES)) {
+    if (!moveId.startsWith('yu_')) continue;
+    assert.ok(MOVE_MOCAP_MAP[moveId], `${moveId} doit avoir une config mocap`);
+
+    actor.update(engine.p1, engine.p2, engine, fx, 0, 1 / 60, C);
+    engine.p1.currentMove = move;
+    engine.p1.state = C.STATE.ATTACK;
+    engine.p1.stateFrame = 0;
+    engine.p1.moveHasHit = false;
+    engine.p1.projectileSpawned = false;
+
+    const total = move.startup + move.active + move.recovery;
+    for (let frame = 0; frame < total; frame++) {
+      engine.p1.stateFrame = frame;
+      actor.update(engine.p1, engine.p2, engine, fx, 0, 1 / 60, C);
+
+      sceneRoot.updateMatrixWorld(true);
+      hand.getWorldPosition(handWorld);
+      actor.bowProp.getWorldPosition(bowWorld);
+      const gap = handWorld.distanceTo(bowWorld);
+      if (gap > worstGap) worstGap = gap;
+      assert.ok(
+        Number.isFinite(bowWorld.x) && Number.isFinite(bowWorld.y),
+        `${moveId} frame ${frame} : position d'arc invalide`
+      );
+    }
+  }
+
+  // La poignee est posee sur la main : l'ecart reste de l'ordre de la paume (< 25 cm)
+  assert.ok(worstGap < 0.25, `ecart main/arc trop grand (${worstGap.toFixed(3)} m)`);
+});
+
+test('Changement de masque en combat : la geometrie de l\'arc suit yuMask', async () => {
+  const bowBuf = fs.readFileSync(path.join(ROOT, 'assets/models/yu_bow.glb'));
+  const bowGltf = await new GLTFLoader().parseAsync(
+    bowBuf.buffer.slice(bowBuf.byteOffset, bowBuf.byteOffset + bowBuf.byteLength),
+    ''
+  );
+  const yuFx = new YuFX3DManager(new THREE.Scene(), bowGltf, null);
+  const actor = await makeActor(yuFx);
+  const engine = startFight();
+  const meshes = () => actor.bowProp.children[0].children[0].children[0].children.length;
+
+  const bearCount = meshes();
+  engine.p1.yuMask = 2; // Aigle
+  actor.update(engine.p1, engine.p2, engine, fx, 0, 1 / 60, C);
+  const eagleCount = meshes();
+  assert.equal(actor.bowProp.userData.yuMask, 'eagle');
+  assert.notEqual(bearCount, eagleCount, 'le masque Aigle change bien le mesh de l\'arc');
+
+  engine.p1.yuMask = 3; // Renard
+  actor.update(engine.p1, engine.p2, engine, fx, 0, 1 / 60, C);
+  assert.equal(actor.bowProp.userData.yuMask, 'fox');
+});
+
+test('Etats non offensifs de Yu : idle, marche, saut, hitstun, KO, victoire', async () => {
+  const actor = await makeActor(new YuFX3DManager(new THREE.Scene()));
+  const engine = startFight();
+  const states = [
+    C.STATE.IDLE,
+    C.STATE.WALK_FWD,
+    C.STATE.WALK_BACK,
+    C.STATE.CROUCH,
+    C.STATE.JUMP,
+    C.STATE.ROLL,
+    C.STATE.HITSTUN,
+    C.STATE.KNOCKDOWN,
+    C.STATE.KO,
+    C.STATE.VICTORY,
+  ];
+
+  for (const state of states) {
+    engine.p1.state = state;
+    engine.p1.stateFrame = 0;
+    engine.p1.stunFrames = state === C.STATE.HITSTUN ? 12 : 0;
+    engine.p1.grounded = state !== C.STATE.JUMP;
+    for (let i = 0; i < 4; i++) {
+      engine.p1.stateFrame = i * 2;
+      assert.doesNotThrow(
+        () => actor.update(engine.p1, engine.p2, engine, fx, 0, 1 / 60, C),
+        `etat ${state} frame ${i}`
+      );
+    }
+  }
+});
+
+test('Miroir : Yu P1 et Yu P2 partagent le meme modele mais des arcs independants', async () => {
+  const yuFx = new YuFX3DManager(new THREE.Scene());
+  const [a1, a2] = await Promise.all([makeActor(yuFx), makeActor(yuFx)]);
+  const engine = new FightEngine({ p1Char: 'yu', p2Char: 'yu' });
+  engine.phase = C.PHASE.FIGHT;
+
+  a1.setMirrorTint(false);
+  a2.setMirrorTint(true);
+  assert.notEqual(a1.bowProp, a2.bowProp, 'chaque acteur possede son propre arc');
+
+  a1.update(engine.p1, engine.p2, engine, fx, 0, 1 / 60, C);
+  a2.update(engine.p2, engine.p1, engine, fx, 0, 1 / 60, C);
+  assert.equal(a1.bowProp.userData.yuMask, 'bear');
+  assert.equal(a2.bowProp.userData.yuMask, 'bear');
+});
+
+test('Le roster de Yu reste coherent avec le moteur', () => {
+  assert.equal(CHARACTERS.yu.id, 'yu');
+  assert.equal(CHARACTERS.yu.maxHealth, 880);
+  assert.equal(C.YU_MASKS.length, 4);
+});

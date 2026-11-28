@@ -37,6 +37,25 @@
     counter_jab: 'CONTRE-ATTAQUE',
   };
 
+  const _gradCache = new WeakMap();
+
+  function getCachedLinearGradient(ctx, key, x0, y0, x1, y1, stops) {
+    let map = _gradCache.get(ctx);
+    if (!map) {
+      map = Object.create(null);
+      _gradCache.set(ctx, map);
+    }
+    let g = map[key];
+    if (!g) {
+      g = ctx.createLinearGradient(x0, y0, x1, y1);
+      for (let i = 0; i < stops.length; i++) {
+        g.addColorStop(stops[i][0], stops[i][1]);
+      }
+      map[key] = g;
+    }
+    return g;
+  }
+
   function drawSlantedBar(ctx, x, y, w, h, skew) {
     ctx.beginPath();
     ctx.moveTo(x + skew, y);
@@ -102,14 +121,18 @@
       ctx.fill();
       ctx.clip();
 
-      const fillGrad = ctx.createLinearGradient(
+      const fillGrad = getCachedLinearGradient(
+        ctx,
+        `duo:${rightAligned ? 1 : 0}:${pulse ? 1 : 0}:${x}:${duoY}:${w}`,
         rightAligned ? x + w : x,
         duoY,
         rightAligned ? x : x + w,
-        duoY
+        duoY,
+        [
+          [0, pulse ? '#e0f2fe' : '#38bdf8'],
+          [1, '#e0f2fe'],
+        ]
       );
-      fillGrad.addColorStop(0, pulse ? '#e0f2fe' : '#38bdf8');
-      fillGrad.addColorStop(1, '#e0f2fe');
       ctx.fillStyle = fillGrad;
       if (rightAligned) {
         ctx.fillRect(x - 10 + (w + 20) * (1 - duoRatio), duoY, (w + 20) * duoRatio, duoH);
@@ -145,6 +168,84 @@
       ctx.restore();
 
       metaOffsetY = duoH + 4;
+    }
+
+    // --- Statut des masques de Yu : chips, minuterie 5 s et flèche lourde (Ours) ---
+    if (f.charId === 'yu') {
+      const masks = C.YU_MASKS || ['bear', 'wolf', 'eagle', 'fox'];
+      const names = C.YU_MASK_NAMES || {};
+      const colors = C.YU_MASK_COLORS || {};
+      const broken = f.yuMaskBroken || [];
+      const active = typeof f.yuMask === 'number' ? f.yuMask : -1;
+      const dur = C.YU_MASK_DURATION_FRAMES || 300;
+      const rowY = y + h + 4;
+      const chipW = 15;
+      const chipH = 12;
+      const gap = 3;
+
+      for (let i = 0; i < masks.length; i++) {
+        const cx = rightAligned ? x + w - chipW - i * (chipW + gap) : x + i * (chipW + gap);
+        ctx.save();
+        ctx.globalAlpha = broken[i] ? 0.28 : 1;
+        ctx.fillStyle = colors[masks[i]] || '#94a3b8';
+        drawSlantedBar(ctx, cx, rowY, chipW, chipH, rightAligned ? -3 : 3);
+        ctx.fill();
+        ctx.strokeStyle = active === i ? '#ffffff' : 'rgba(255,255,255,0.35)';
+        ctx.lineWidth = active === i ? 2 : 1;
+        ctx.stroke();
+        if (broken[i]) {
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = '#f87171';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(cx + 3, rowY + 2);
+          ctx.lineTo(cx + chipW - 3, rowY + chipH - 2);
+          ctx.moveTo(cx + chipW - 3, rowY + 2);
+          ctx.lineTo(cx + 3, rowY + chipH - 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      const labelY = rowY + chipH + 9;
+      const maskName = active >= 0 ? (names[masks[active]] || masks[active]).toUpperCase() : '';
+      const maskSec = active >= 0 ? (Math.max(0, f.yuMaskTimer || 0) / C.FPS).toFixed(1) : '0.0';
+      // Hint compact : la touche qui ouvre la roue (aucun masque porté)
+      const label = active >= 0 ? `🏹 ${maskName} · ${maskSec}s` : '🏹 BAS + ATTAQUE : ROUE';
+      ctx.save();
+      ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = rightAligned ? 'left' : 'right';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 3;
+      ctx.strokeText(label, rightAligned ? x : x + w, labelY);
+      ctx.fillStyle = active >= 0 ? '#ffffff' : '#fca5a5';
+      ctx.fillText(label, rightAligned ? x : x + w, labelY);
+
+      if (active >= 0) {
+        const barW = 74;
+        const bx = rightAligned ? x : x + w - barW;
+        ctx.fillStyle = 'rgba(0,0,0,0.55)';
+        ctx.fillRect(bx, labelY + 3, barW, 3);
+        ctx.fillStyle = colors[masks[active]] || '#ffffff';
+        ctx.fillRect(bx, labelY + 3, barW * Math.max(0, Math.min(1, (f.yuMaskTimer || 0) / dur)), 3);
+      }
+
+      const heavyMax = C.YU_HEAVY_ARROW_RECHARGE_FRAMES || 540;
+      const heavyRatio = Math.max(0, Math.min(1, (f.yuHeavyCharge || 0) / heavyMax));
+      const charged = heavyRatio >= 1;
+      const heavyLabel = charged
+        ? '⚡ FLÈCHE LOURDE PRÊTE'
+        : `⚡ FLÈCHE LOURDE ${Math.round(heavyRatio * 100)}%`;
+      ctx.font = 'bold 9px sans-serif';
+      ctx.fillStyle = charged ? '#fbbf24' : '#94a3b8';
+      ctx.fillText(
+        heavyLabel,
+        rightAligned ? x : x + w - 78,
+        labelY + 16
+      );
+      ctx.restore();
+
+      metaOffsetY = 34;
     }
 
     // Nom & Points de round (bascule dynamiquement sur CHARLES (BUFF) pendant les 10s)
@@ -310,11 +411,11 @@
 
     ctx.save();
     if (isCharlotte) {
-      const bGrad = ctx.createLinearGradient(0, bannerY, W, bannerY);
-      bGrad.addColorStop(0, '#2563eb');
-      bGrad.addColorStop(0.5, '#60a5fa');
-      bGrad.addColorStop(1, '#2563eb');
-      ctx.fillStyle = bGrad;
+      ctx.fillStyle = getCachedLinearGradient(ctx, `superBanner:${W}:${bannerY}`, 0, bannerY, W, bannerY, [
+        [0, '#2563eb'],
+        [0.5, '#60a5fa'],
+        [1, '#2563eb'],
+      ]);
     } else {
       ctx.fillStyle = isSonya ? '#ec4899' : '#facc15';
     }

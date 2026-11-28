@@ -134,6 +134,61 @@
         'Clic Droit (ou E/L) : Hadouken · Z+Spécial : Shoryuken · S+Spécial : Tatsumaki · Molette / F : Super',
       ],
     },
+
+    yu: {
+      id: 'yu',
+      name: 'YÙ',
+      subtitle: 'Artémis · The Huntress',
+      archetype: 'Archer Zoner',
+      maxHealth: 880,
+      walkForwardSpeed: 6.8,
+      walkBackwardSpeed: 5.4,
+      jumpVelocity: -18.5,
+      jumpForwardSpeed: 5.6,
+      jumpBackwardSpeed: 4.6,
+      hasNose: true,
+      color: '#34d399',
+      accent: '#a7f3d0',
+      secondary: '#064e3b',
+      hairColor: '#3d2817',
+      skinColor: '#d4a574',
+      moves: {
+        // 4 Normaux à chaîne libre (3 coups max, chacun avec son animation)
+        normal_neutral: ['yu_neutral_1', 'yu_neutral_2', 'yu_neutral_3'], // flèche simple qui retombe
+        normal_side: ['yu_side_1', 'yu_side_2', 'yu_side_3'], // corps à corps à l'arc puis bout portant
+        normal_up: ['yu_up_1', 'yu_up_2', 'yu_up_3'], // pluie de flèches
+        normal_down: ['yu_down'], // roue crantée des 4 masques (choix directionnel)
+        // Compatibilite touches classiques J/K et IA
+        stand_light: 'yu_neutral_1',
+        stand_heavy: 'yu_side_1',
+        crouch_light: 'yu_neutral_1',
+        crouch_heavy: 'yu_side_1',
+        jump_light: 'yu_jump_light',
+        jump_heavy: 'yu_jump_heavy',
+        // 4 Spéciaux par masque : le masque porté décide du coup exécuté
+        special_neutral: {
+          byMask: ['yu_bear_neutral', 'yu_wolf_neutral', 'yu_eagle_neutral', 'yu_fox_neutral'],
+        },
+        special_side: {
+          byMask: ['yu_bear_side', 'yu_wolf_side', 'yu_eagle_side', 'yu_fox_side'],
+        },
+        special_down: {
+          byMask: ['yu_bear_down', 'yu_wolf_down', 'yu_eagle_down', 'yu_fox_down'],
+        },
+        special_up: {
+          byMask: ['yu_bear_up', 'yu_wolf_up', 'yu_eagle_up', 'yu_fox_up'],
+        },
+        // Super Art (100% jauge) — Pluie des 4 Masques, 4 vagues sur 4,5 s
+        super: 'yu_super_four_masks',
+      },
+      summary: [
+        '880 PV · Archère · Chaîne Gatling 3 coups sur 4 Normaux (Flèche / Arc au corps à corps / Pluie / Roue des masques)',
+        'Normal Bas = roue crantée : choisis Ours (Haut), Loup (Droite), Aigle (Bas) ou Renard (Gauche). Un masque tient 5 s puis se brise pour le round',
+        'Chaque masque change les 4 Spéciaux : Ours = flèche lourde rechargeable (dos) & impact brise-élan · Loup = double tir rapide & perce-bouclier',
+        'Aigle = flèches guidées, volée chercheuse & cloche · Renard = mirage, feinte dans le dos, clone leurre & double fantomatique',
+        'Molette / F (100%) : Pluie des 4 Masques — invincibilité au démarrage puis 4 vagues (Renard → Loup → Aigle → Ours)',
+      ],
+    },
   };
 
   if (typeof module !== 'undefined' && module.exports) {

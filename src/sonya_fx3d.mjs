@@ -26,23 +26,24 @@ class DynamicWhipCable3D {
     const matOuter = new THREE.MeshBasicMaterial({ color: 0x161026 });
     const matInner = new THREE.MeshBasicMaterial({ color: 0xf472b6 });
 
-    this.outerSegs = [];
-    this.innerSegs = [];
-    for (let i = 0; i < segments; i++) {
-      const o = new THREE.Mesh(outerGeo, matOuter);
-      const inn = new THREE.Mesh(innerGeo, matInner);
-      this.group.add(o);
-      this.group.add(inn);
-      this.outerSegs.push(o);
-      this.innerSegs.push(inn);
-    }
+    // 2 InstancedMesh (2 draw calls au lieu de 28 Mesh individuels !)
+    this.outerInst = new THREE.InstancedMesh(outerGeo, matOuter, segments);
+    this.innerInst = new THREE.InstancedMesh(innerGeo, matInner, segments);
+    this.outerInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.innerInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.outerInst.frustumCulled = false;
+    this.innerInst.frustumCulled = false;
+    this.group.add(this.outerInst, this.innerInst);
 
     this._up = new THREE.Vector3(0, 1, 0);
     this._pA = new THREE.Vector3();
     this._pB = new THREE.Vector3();
     this._mid = new THREE.Vector3();
+    this._innerPos = new THREE.Vector3();
     this._dir = new THREE.Vector3();
     this._quat = new THREE.Quaternion();
+    this._scale = new THREE.Vector3();
+    this._mat4 = new THREE.Matrix4();
   }
 
   updateCurve(start, ctrl, end, thicknessScale = 1.0) {
@@ -59,18 +60,18 @@ class DynamicWhipCable3D {
       const len = Math.max(0.001, this._dir.length());
       this._dir.divideScalar(len);
       this._quat.setFromUnitVectors(this._up, this._dir);
+      this._scale.set(thicknessScale, len * 1.06, thicknessScale);
 
-      const segOuter = this.outerSegs[i];
-      segOuter.position.copy(this._mid);
-      segOuter.quaternion.copy(this._quat);
-      segOuter.scale.set(thicknessScale, len * 1.06, thicknessScale);
+      this._mat4.compose(this._mid, this._quat, this._scale);
+      this.outerInst.setMatrixAt(i, this._mat4);
 
-      const segInner = this.innerSegs[i];
-      segInner.position.copy(this._mid);
-      segInner.position.z += 0.012;
-      segInner.quaternion.copy(this._quat);
-      segInner.scale.set(thicknessScale, len * 1.06, thicknessScale);
+      this._innerPos.copy(this._mid);
+      this._innerPos.z += 0.012;
+      this._mat4.compose(this._innerPos, this._quat, this._scale);
+      this.innerInst.setMatrixAt(i, this._mat4);
     }
+    this.outerInst.instanceMatrix.needsUpdate = true;
+    this.innerInst.instanceMatrix.needsUpdate = true;
   }
 
   _evalQuad(p0, p1, p2, t, out) {
@@ -135,8 +136,16 @@ export class SonyaFX3DManager {
       p2: this._createTargetStatusRig(),
     };
 
-    // Particules / explosions 3D transitoires (impacts, etincelles 3D, coeurs 3D)
+    // Pool pre-alloue de particules / explosions 3D transitoires (zero clone/add/remove en combat !)
     this.bursts = [];
+    this._burstPools = Object.create(null);
+    this._initBurstPools({
+      FX_ImpactBurst: 6,
+      FX_Star4: 16,
+      FX_SonicRing: 4,
+      FX_CharmHeart: 8,
+      FX_MusicNote: 6,
+    });
     this._tmpStart = new THREE.Vector3();
     this._tmpCtrl = new THREE.Vector3();
     this._tmpEnd = new THREE.Vector3();
@@ -415,16 +424,64 @@ export class SonyaFX3DManager {
     }
   }
 
+  _initBurstPools(capacities) {
+    for (const [tplName, count] of Object.entries(capacities)) {
+      const pool = [];
+      for (let i = 0; i < count; i++) {
+        const mesh = this._clone(tplName);
+        mesh.visible = false;
+        this.root.add(mesh);
+        pool.push({ mesh, tplName, inUse: false });
+      }
+      this._burstPools[tplName] = pool;
+    }
+  }
+
+  _acquireBurstSlot(tplName) {
+    let pool = this._burstPools[tplName];
+    if (!pool) {
+      pool = [];
+      this._burstPools[tplName] = pool;
+    }
+    for (let i = 0; i < pool.length; i++) {
+      if (!pool[i].inUse) {
+        pool[i].inUse = true;
+        return pool[i];
+      }
+    }
+    // Recyclage du plus ancien burst de ce meme template si le pool est plein
+    for (let i = 0; i < this.bursts.length; i++) {
+      if (this.bursts[i].slot.tplName === tplName) {
+        const recycled = this.bursts.splice(i, 1)[0];
+        return recycled.slot;
+      }
+    }
+    const mesh = this._clone(tplName);
+    mesh.visible = false;
+    this.root.add(mesh);
+    const slot = { mesh, tplName, inUse: true };
+    pool.push(slot);
+    return slot;
+  }
+
+  _releaseBurstSlot(slot) {
+    slot.inUse = false;
+    slot.mesh.visible = false;
+  }
+
   _spawnBurst(tplName, x, y, z, scale, maxLife, vel = {}) {
     if (this.bursts.length >= 28) {
       const old = this.bursts.shift();
-      this.root.remove(old.mesh);
+      this._releaseBurstSlot(old.slot);
     }
-    const mesh = this._clone(tplName);
+    const slot = this._acquireBurstSlot(tplName);
+    const mesh = slot.mesh;
+    mesh.visible = true;
     mesh.position.set(x, y, z);
+    mesh.rotation.set(0, 0, 0);
     mesh.scale.setScalar(scale * 0.4);
-    this.root.add(mesh);
     this.bursts.push({
+      slot,
       mesh,
       baseScale: scale,
       life: maxLife,
@@ -894,7 +951,7 @@ export class SonyaFX3DManager {
         b.mesh.rotation.y += b.spin * 0.6 * dt;
       }
       if (b.life <= 0) {
-        this.root.remove(b.mesh);
+        this._releaseBurstSlot(b.slot);
         this.bursts.splice(i, 1);
         continue;
       }

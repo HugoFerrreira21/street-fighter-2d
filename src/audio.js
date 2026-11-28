@@ -215,6 +215,18 @@
           this.ctx.currentTime
         );
 
+        // Filtres BGM partages par piste (evite de creer un BiquadFilterNode a chaque snare / hi-hat)
+        this._bgmSnareFilter = this.ctx.createBiquadFilter();
+        this._bgmSnareFilter.type = 'bandpass';
+        this._bgmSnareFilter.frequency.setValueAtTime(1900, this.ctx.currentTime);
+        this._bgmSnareFilter.Q.setValueAtTime(0.8, this.ctx.currentTime);
+        this._bgmSnareFilter.connect(this.bgmFilter);
+
+        this._bgmHatFilter = this.ctx.createBiquadFilter();
+        this._bgmHatFilter.type = 'highpass';
+        this._bgmHatFilter.frequency.setValueAtTime(7400, this.ctx.currentTime);
+        this._bgmHatFilter.connect(this.bgmFilter);
+
         this.sfxGain.connect(this.masterGain);
         this.bgmFilter.connect(this.bgmGain);
         this.bgmGain.connect(this.masterGain);
@@ -355,7 +367,7 @@
           engine.roundTimerFrames > 0 &&
           engine.roundTimerFrames < 15 * 60;
 
-        if (engine.phase === 'match_end') {
+        if (engine.phase === 'MATCH_END' || engine.phase === 'match_end') {
           nextMode = 'menu';
           nextBpm = 130;
         } else if (lowHp || finalRound || lowTimer) {
@@ -516,18 +528,13 @@
       if (this._noiseBuffer) {
         const noise = ctx.createBufferSource();
         noise.buffer = this._noiseBuffer;
-        const hp = ctx.createBiquadFilter();
-        hp.type = 'bandpass';
-        hp.frequency.setValueAtTime(1900, time);
-        hp.Q.setValueAtTime(0.8, time);
 
         const nGain = ctx.createGain();
         nGain.gain.setValueAtTime(vol, time);
         nGain.gain.exponentialRampToValueAtTime(0.001, time + 0.11);
 
-        noise.connect(hp);
-        hp.connect(nGain);
-        nGain.connect(this.bgmFilter);
+        noise.connect(nGain);
+        nGain.connect(this._bgmSnareFilter || this.bgmFilter);
         noise.start(time);
         noise.stop(time + 0.12);
       }
@@ -552,18 +559,13 @@
       const src = ctx.createBufferSource();
       src.buffer = this._noiseBuffer;
 
-      const hp = ctx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.setValueAtTime(7400, time);
-
       const dur = isOpen ? 0.095 : 0.028;
       const gain = ctx.createGain();
       gain.gain.setValueAtTime(vol, time);
       gain.gain.exponentialRampToValueAtTime(0.001, time + dur);
 
-      src.connect(hp);
-      hp.connect(gain);
-      gain.connect(this.bgmFilter);
+      src.connect(gain);
+      gain.connect(this._bgmHatFilter || this.bgmFilter);
       src.start(time);
       src.stop(time + dur + 0.01);
     }
@@ -719,6 +721,36 @@
             break;
           case 'immune':
             this._playImmune();
+            break;
+          // --- Yù (Artemis · The Huntress) : roue des masques, fleche lourde, illusions ---
+          case 'yu_wheel_open':
+            this._playYuWheel();
+            break;
+          case 'yu_mask_change':
+            this._playYuMaskChange();
+            break;
+          case 'yu_mask_denied':
+            this._playYuMaskDenied();
+            break;
+          case 'yu_mask_break':
+            this._playYuMaskBreak();
+            break;
+          case 'yu_heavy_fired':
+            this._playYuHeavyShot();
+            break;
+          case 'yu_ground_burst':
+            this._playYuGroundBurst();
+            break;
+          case 'yu_clone_spawn':
+          case 'yu_decoy_spawn':
+          case 'yu_decoy_burst':
+            this._playYuClone();
+            break;
+          case 'yu_ghost_spawn':
+            this._playYuGhost();
+            break;
+          case 'yu_super_masks':
+            this._playYuSuperMasks();
             break;
           case 'dodge':
             this._playDodge();
@@ -1020,6 +1052,99 @@
       if (isProjectile) {
         this._tone(2200, 3120, 0.12, 'sine', 0.11, now + 0.032);
       }
+    }
+
+    /** Roue crantée des masques : cliquetis mécanique (Normal Bas de Yù). */
+    _playYuWheel() {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      for (let i = 0; i < 4; i++) {
+        this._noiseBurst(0.035, 0.06, 'bandpass', 2600 + i * 240, 1400, 3.2, now + i * 0.045);
+        this._tone(520 + i * 90, 420 + i * 70, 0.05, 'square', 0.03, now + i * 0.045);
+      }
+    }
+
+    /** Masque enfilé : claquement de bois + scintillement du masque animal. */
+    _playYuMaskChange() {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      this._noiseBurst(0.09, 0.12, 'bandpass', 1500, 620, 1.6, now);
+      this._tone(360, 300, 0.1, 'triangle', 0.07, now);
+      this._tone(880, 1320, 0.18, 'sine', 0.05, now + 0.05);
+    }
+
+    /** Masque brisé : bois qui craque puis tombée de plumes. */
+    _playYuMaskBreak() {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      this._noiseBurst(0.16, 0.16, 'highpass', 3400, 900, 0.9, now);
+      this._noiseBurst(0.1, 0.1, 'bandpass', 1200, 500, 2.4, now + 0.03);
+      this._tone(220, 120, 0.16, 'sine', 0.07, now);
+    }
+
+    /** Masque déjà brisé : refus sourd de la roue. */
+    _playYuMaskDenied() {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      this._tone(180, 140, 0.14, 'sine', 0.07, now);
+      this._noiseBurst(0.07, 0.05, 'lowpass', 700, 380, 1.2, now);
+    }
+
+    /** Flèche lourde de l'Ours : départ grave et puissant. */
+    _playYuHeavyShot() {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      this._noiseBurst(0.2, 0.14, 'lowpass', 900, 260, 1.1, now);
+      this._tone(220, 90, 0.24, 'triangle', 0.12, now);
+      this._noiseBurst(0.12, 0.08, 'bandpass', 2200, 900, 2.0, now + 0.05);
+    }
+
+    /** Onde d'impact au sol (tir au sol de l'Ours). */
+    _playYuGroundBurst() {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      this._noiseBurst(0.22, 0.13, 'lowpass', 700, 180, 1.0, now);
+      this._tone(110, 62, 0.26, 'sine', 0.13, now);
+    }
+
+    /** Illusions du Renard : clone / leurre qui apparaît ou se dissipe. */
+    _playYuClone() {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      this._noiseBurst(0.14, 0.06, 'highpass', 3200, 6200, 0.8, now);
+      this._tone(1180, 1560, 0.12, 'sine', 0.045, now);
+      this._tone(1560, 1040, 0.14, 'sine', 0.035, now + 0.06);
+    }
+
+    /** Double fantomatique du Renard : montée spectrale + stun. */
+    _playYuGhost() {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      this._tone(330, 990, 0.42, 'sine', 0.07, now);
+      this._tone(660, 1980, 0.3, 'triangle', 0.04, now + 0.04);
+      this._noiseBurst(0.3, 0.05, 'bandpass', 1800, 5200, 2.6, now + 0.06);
+    }
+
+    /** Pluie des 4 Masques : montée orchestrale puis cloche des 4 masques. */
+    _playYuSuperMasks() {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      this._playSuperFlash();
+      const chord = [196.0, 261.63, 329.63, 392.0, 523.25];
+      chord.forEach((f, i) => {
+        this._tone(f, f * 1.01, 0.8, 'triangle', 0.075, now + 0.03 + i * 0.035);
+      });
+      this._noiseBurst(0.5, 0.07, 'bandpass', 2400, 5200, 1.8, now + 0.12);
+      this._tone(1318.5, 1046.5, 0.5, 'sine', 0.05, now + 0.4);
     }
 
     _playBladeThrow() {

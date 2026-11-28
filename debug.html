@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"><title>Debug SF-2D</title></head>
+<body>
+<pre id="log">Chargement...</pre>
+<script>
+  const log = (msg) => {
+    const el = document.getElementById('log');
+    el.textContent += '\n' + msg;
+  };
+  window.addEventListener('error', (e) => log('ERREUR JS: ' + e.message + ' @ ' + e.filename + ':' + e.lineno));
+  window.addEventListener('unhandledrejection', (e) => log('PROMISE REJECT: ' + e.reason));
+
+  log('SF=' + (window.SF ? 'OK' : 'MANQUANT'));
+  log('YU_SHEET=' + (window.SF && window.SF.YU_SHEET ? JSON.stringify({frames: window.SF.YU_SHEET.totalFrames, anims: Object.keys(window.SF.YU_SHEET.animations||{})}) : 'MANQUANT'));
+</script>
+<script defer src="src/constants.js?v=2"></script>
+<script defer src="src/moves.js?v=2"></script>
+<script defer src="src/characters.js?v=2"></script>
+<script defer src="assets/sprites/yu_sheet.js?v=2"></script>
+<script defer src="assets/sprites/sonya_sheet.js?v=2"></script>
+<script defer src="src/stages.js?v=2"></script>
+<script defer src="src/engine.js?v=2"></script>
+<script defer src="src/vfx2d.js?v=2"></script>
+<script defer src="src/fighters2d.js?v=2"></script>
+<script>
+  window.addEventListener('load', () => {
+    setTimeout(() => {
+      log('--- APRES LOAD ---');
+      log('CONSTANTS=' + (window.SF?.CONSTANTS ? 'OK' : 'NON'));
+      log('MOVES=' + (window.SF?.MOVES ? Object.keys(window.SF.MOVES).length + ' coups' : 'NON'));
+      log('CHARACTERS=' + (window.SF?.CHARACTERS ? Object.keys(window.SF.CHARACTERS).join(',') : 'NON'));
+      log('YU dans CHARACTERS=' + (window.SF?.CHARACTERS?.yu ? 'OUI' : 'NON'));
+      log('YU_SHEET=' + (window.SF?.YU_SHEET ? 'OUI (' + window.SF.YU_SHEET.totalFrames + ' frames)' : 'NON'));
+      log('Fighters2D=' + (window.SF?.Fighters2D ? Object.keys(window.SF.Fighters2D).join(',') : 'NON'));
+      log('drawYuSpriteSheet=' + (window.SF?.Fighters2D?.drawYuSpriteSheet ? 'OUI' : 'NON'));
+      log('Engine=' + (window.SF?.Engine?.FightEngine ? 'OK' : 'NON'));
+      if (window.SF?.Engine?.FightEngine && window.SF?.CHARACTERS?.yu) {
+        const eng = new window.SF.Engine.FightEngine({ p1Char: 'yu', p2Char: 'ryu' });
+        log('Engine Yu test: P1=' + eng.p1.charId + ' PV=' + eng.p1.maxHealth + ' mask=' + eng.p1.yuMask);
+      }
+      log('=== FIN ===');
+      document.title = 'DEBUG_DONE';
+    }, 500);
+  });
+</script>
+</body>
+</html>

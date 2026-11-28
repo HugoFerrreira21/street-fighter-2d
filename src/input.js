@@ -29,6 +29,7 @@
 
   const STICK_DEADZONE = 0.28;
   const TRIGGER_THRESHOLD = 0.35;
+  const EMPTY_GAMEPADS = Object.freeze([]);
 
   function isEditableTarget(target) {
     if (!target || typeof target !== 'object') return false;
@@ -151,7 +152,8 @@
       this.keybinds = cloneKeybinds(DEFAULT_KEYBINDS);
 
       this._attached = false;
-      this._pollRafId = null;
+      this._hasGamepads = false;
+      this._gamepadProbeTick = 0;
       this._prevStartByIndex = Object.create(null);
       this._prevMenuBtns = { confirm: false, back: false };
       this._menuDirState = { dir: null, nextRepeatAt: 0 };
@@ -165,7 +167,6 @@
       this._onWheel = this._onWheel.bind(this);
       this._onBlur = this._onBlur.bind(this);
       this._onGamepadEvent = this._onGamepadEvent.bind(this);
-      this._pollLoop = this._pollLoop.bind(this);
     }
 
     attach(canvas = null) {
@@ -187,17 +188,10 @@
       }
 
       this._checkGamepadChange();
-      if (typeof requestAnimationFrame === 'function') {
-        this._pollRafId = requestAnimationFrame(this._pollLoop);
-      }
     }
 
     detach() {
       this._attached = false;
-      if (this._pollRafId !== null && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(this._pollRafId);
-        this._pollRafId = null;
-      }
 
       window.removeEventListener('keydown', this._onKeyDown);
       window.removeEventListener('keyup', this._onKeyUp);
@@ -232,22 +226,34 @@
       return this.getKeybinds();
     }
 
-    _pollLoop() {
+    /**
+     * Appele une fois par frame depuis la boucle rAF principale (zero 2e rAF independant).
+     * Court-circuite immediatement quand aucune manette n'est connectee.
+     */
+    poll() {
       if (!this._attached) return;
-      this._pollGamepadHotkeys();
+      if (!this._hasGamepads) {
+        this._gamepadProbeTick = (this._gamepadProbeTick + 1) % 30;
+        if (this._gamepadProbeTick !== 0) return;
+        this._checkGamepadChange(false);
+        if (!this._hasGamepads) return;
+      }
+
+      const active = this._getRawConnectedGamepads();
+      this._hasGamepads = active.length > 0;
+      this._pollGamepadHotkeys(active);
       if (this.menuMode && typeof this.onMenuNav === 'function') {
-        this._pollGamepadMenuNav();
+        this._pollGamepadMenuNav(active);
       } else {
         this._prevMenuBtns.confirm = false;
         this._prevMenuBtns.back = false;
         this._menuDirState.dir = null;
       }
-      this._checkGamepadChange();
-      this._pollRafId = requestAnimationFrame(this._pollLoop);
+      this._checkGamepadChange(false, active);
     }
 
-    _pollGamepadMenuNav() {
-      const active = this._getRawConnectedGamepads();
+    _pollGamepadMenuNav(activeList = null) {
+      const active = activeList || this._getRawConnectedGamepads();
       const gp = active[0];
       if (!gp) {
         this._prevMenuBtns.confirm = false;
@@ -292,7 +298,10 @@
       this._prevMenuBtns.back = backDown;
     }
 
-    _onGamepadEvent() {
+    _onGamepadEvent(e) {
+      if (e && e.type === 'gamepadconnected') {
+        this._hasGamepads = true;
+      }
       this._checkGamepadChange(true);
     }
 
@@ -301,28 +310,32 @@
         typeof navigator === 'undefined' ||
         typeof navigator.getGamepads !== 'function'
       ) {
-        return [];
+        return EMPTY_GAMEPADS;
       }
       let list;
       try {
         list = navigator.getGamepads();
       } catch (_) {
-        return [];
+        return EMPTY_GAMEPADS;
       }
-      if (!list) return [];
-      const active = [];
+      if (!list) return EMPTY_GAMEPADS;
+      let active = null;
       for (let i = 0; i < list.length; i++) {
         const gp = list[i];
         if (gp && gp.connected) {
+          if (!active) active = [];
           active.push(gp);
         }
       }
-      active.sort((a, b) => a.index - b.index);
+      if (!active) return EMPTY_GAMEPADS;
+      if (active.length > 1) {
+        active.sort((a, b) => a.index - b.index);
+      }
       return active;
     }
 
-    getConnectedGamepads() {
-      const active = this._getRawConnectedGamepads();
+    getConnectedGamepads(activeList = null) {
+      const active = activeList || this._getRawConnectedGamepads();
       return {
         p1: active[0] ? formatGamepadName(active[0].id) : null,
         p2: active[1] ? formatGamepadName(active[1].id) : null,
@@ -330,8 +343,10 @@
       };
     }
 
-    _checkGamepadChange(forceEmit = false) {
-      const info = this.getConnectedGamepads();
+    _checkGamepadChange(forceEmit = false, activeList = null) {
+      const active = activeList || this._getRawConnectedGamepads();
+      this._hasGamepads = active.length > 0;
+      const info = this.getConnectedGamepads(active);
       const sig = `${info.count}|${info.p1 || ''}|${info.p2 || ''}`;
       if (forceEmit || sig !== this._lastGamepadSig) {
         this._lastGamepadSig = sig;
@@ -341,8 +356,8 @@
       }
     }
 
-    _pollGamepadHotkeys() {
-      const active = this._getRawConnectedGamepads();
+    _pollGamepadHotkeys(activeList = null) {
+      const active = activeList || this._getRawConnectedGamepads();
       const seen = Object.create(null);
 
       for (const gp of active) {

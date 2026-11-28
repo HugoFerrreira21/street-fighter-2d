@@ -37,13 +37,63 @@
     return mask;
   }
 
-  function decodeInput(mask) {
-    const out = emptyInput();
+  function decodeInputInto(mask, out) {
     const m = mask | 0;
     for (let i = 0; i < INPUT_BITS.length; i++) {
-      if (m & INPUT_BITS[i][1]) out[INPUT_BITS[i][0]] = true;
+      out[INPUT_BITS[i][0]] = Boolean(m & INPUT_BITS[i][1]);
     }
     return out;
+  }
+
+  function decodeInput(mask) {
+    return decodeInputInto(mask, emptyInput());
+  }
+
+  // Encodage binaire ultra-compact des paquets d'inputs 'in' (~26 octets vs ~100 octets JSON)
+  // Layout: [0]=0x53 ('S'), [1]=count (uint8), [2..5]=f (int32 LE), [6..9]=ack (int32 LE),
+  //         [10..13]=lf (int32 LE), [14..]=masks (uint16 LE * count)
+  const BIN_MAGIC_INPUT = 0x53;
+
+  function encodeInputPacketBinary(pkt) {
+    if (!pkt || pkt.t !== 'in' || !Array.isArray(pkt.m)) return null;
+    const count = Math.min(32, pkt.m.length);
+    const buf = new ArrayBuffer(14 + count * 2);
+    const dv = new DataView(buf);
+    dv.setUint8(0, BIN_MAGIC_INPUT);
+    dv.setUint8(1, count);
+    dv.setInt32(2, pkt.f | 0, true);
+    dv.setInt32(6, (pkt.ack ?? -1) | 0, true);
+    dv.setInt32(10, (pkt.lf ?? 0) | 0, true);
+    for (let i = 0; i < count; i++) {
+      dv.setUint16(14 + i * 2, pkt.m[i] & 0xffff, true);
+    }
+    return new Uint8Array(buf);
+  }
+
+  function decodeInputPacketBinary(raw) {
+    let bytes;
+    if (raw instanceof ArrayBuffer) {
+      bytes = new Uint8Array(raw);
+    } else if (ArrayBuffer.isView(raw)) {
+      bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+    } else {
+      return null;
+    }
+    if (bytes.byteLength < 14 || bytes[0] !== BIN_MAGIC_INPUT) return null;
+    const count = bytes[1];
+    if (bytes.byteLength < 14 + count * 2) return null;
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const masks = new Array(count);
+    for (let i = 0; i < count; i++) {
+      masks[i] = dv.getUint16(14 + i * 2, true);
+    }
+    return {
+      t: 'in',
+      f: dv.getInt32(2, true),
+      m: masks,
+      ack: dv.getInt32(6, true),
+      lf: dv.getInt32(10, true),
+    };
   }
 
   function clampInt(val, min, max) {
@@ -83,6 +133,8 @@
       this.onRollback = typeof options.onRollback === 'function' ? options.onRollback : null;
 
       this._ringSize = Math.max(16, this.maxRollback + 6);
+      this._p1InputBuf = emptyInput();
+      this._p2InputBuf = emptyInput();
       this.reset(false);
     }
 
@@ -171,9 +223,11 @@
       const remoteMask = this._predictRemoteMask(frame);
       this._usedRemote.set(frame, remoteMask);
 
-      const p1Input = this.localPlayer === 'p1' ? decodeInput(localMask) : decodeInput(remoteMask);
-      const p2Input = this.localPlayer === 'p2' ? decodeInput(localMask) : decodeInput(remoteMask);
-      return this.engine.step(p1Input, p2Input);
+      const p1Mask = this.localPlayer === 'p1' ? localMask : remoteMask;
+      const p2Mask = this.localPlayer === 'p2' ? localMask : remoteMask;
+      decodeInputInto(p1Mask, this._p1InputBuf);
+      decodeInputInto(p2Mask, this._p2InputBuf);
+      return this.engine.step(this._p1InputBuf, this._p2InputBuf);
     }
 
     _pruneOldData() {
@@ -250,7 +304,9 @@
      */
     receivePacket(rawPacket) {
       let pkt = rawPacket;
-      if (typeof pkt === 'string') {
+      if (pkt instanceof ArrayBuffer || ArrayBuffer.isView(pkt)) {
+        pkt = decodeInputPacketBinary(pkt);
+      } else if (typeof pkt === 'string') {
         try {
           pkt = JSON.parse(pkt);
         } catch (_) {
@@ -606,6 +662,9 @@
 
     _bindDataChannel(channel) {
       this.channel = channel;
+      try {
+        channel.binaryType = 'arraybuffer';
+      } catch (_) {}
       channel.onopen = () => {
         this._setState('connected');
         this.onOpen();
@@ -619,7 +678,10 @@
       };
       channel.onmessage = (ev) => {
         let data = ev.data;
-        if (typeof data === 'string') {
+        if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+          const decoded = decodeInputPacketBinary(data);
+          if (decoded) data = decoded;
+        } else if (typeof data === 'string') {
           try {
             data = JSON.parse(data);
           } catch (_) {
@@ -829,6 +891,13 @@
     send(packet) {
       if (!this.isOpen()) return false;
       try {
+        if (packet && typeof packet === 'object' && packet.t === 'in') {
+          const bin = encodeInputPacketBinary(packet);
+          if (bin) {
+            this.channel.send(bin);
+            return true;
+          }
+        }
         const payload = typeof packet === 'string' ? packet : JSON.stringify(packet);
         this.channel.send(payload);
         return true;
@@ -870,6 +939,9 @@
     SignalingClient,
     encodeInput,
     decodeInput,
+    decodeInputInto,
+    encodeInputPacketBinary,
+    decodeInputPacketBinary,
   };
 
   if (typeof module !== 'undefined' && module.exports) {

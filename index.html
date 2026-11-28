@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>SF-PROTO 2D — Love Song</title>
-    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="style.css?v=2" />
   </head>
   <body>
     <main id="stage-wrap" class="app-shell">
@@ -136,7 +136,7 @@
 
           <div class="home-showcase" aria-hidden="true">
             <div class="showcase-glow"></div>
-            <img class="showcase-art" src="assets/sprites/sonya_idle.png" alt="" />
+            <img class="showcase-art" src="assets/sprites/sonya_idle.webp" alt="" width="440" height="520" fetchpriority="high" decoding="async" />
             <div class="showcase-plate">
               <span class="plate-name">SONYA</span>
               <span class="plate-role">Aphrodite · Whip Zoner</span>
@@ -225,7 +225,7 @@
 
         <div class="flow-body stage-flow-body">
           <div class="stage-hero-preview">
-            <img id="stage-hero-img" class="stage-hero-img" src="assets/stage_bg.jpg" alt="Aperçu de l'arène sélectionnée" />
+            <img id="stage-hero-img" class="stage-hero-img" src="assets/stage_bg.webp" alt="Aperçu de l'arène sélectionnée" width="960" height="540" fetchpriority="low" loading="lazy" decoding="async" />
             <div class="stage-hero-overlay">
               <span id="stage-hero-char" class="stage-hero-char">Sonya · Aphrodite</span>
               <h2 id="stage-hero-name">Love Song Arena</h2>
@@ -465,22 +465,24 @@
         }
       }
     </script>
-    <script type="module" src="src/vrm_stage.js"></script>
-    <script defer src="src/constants.js"></script>
-    <script defer src="src/moves.js"></script>
-    <script defer src="src/characters.js"></script>
-    <script defer src="assets/sprites/sonya_sheet.js"></script>
-    <script defer src="src/stages.js"></script>
-    <script defer src="src/engine.js"></script>
-    <script defer src="src/netcode.js"></script>
-    <script defer src="src/training.js"></script>
-    <script defer src="src/ai.js"></script>
-    <script defer src="src/input.js"></script>
-    <script defer src="src/audio.js"></script>
-    <script defer src="src/vfx2d.js"></script>
-    <script defer src="src/fighters2d.js"></script>
-    <script defer src="src/hud.js"></script>
-    <script defer src="src/renderer.js"></script>
-    <script defer src="src/main.js"></script>
+    <script type="module" src="src/vrm_stage.mjs?v=8"></script>
+    <script defer src="src/constants.js?v=4"></script>
+    <script defer src="src/moves_yu.js?v=2"></script>
+    <script defer src="src/moves.js?v=4"></script>
+    <script defer src="src/characters.js?v=3"></script>
+    <script defer src="assets/sprites/sonya_sheet.js?v=2"></script>
+    <script defer src="assets/sprites/yu_sheet.js?v=2"></script>
+    <script defer src="src/stages.js?v=2"></script>
+    <script defer src="src/engine.js?v=4"></script>
+    <script defer src="src/netcode.js?v=2"></script>
+    <script defer src="src/training.js?v=2"></script>
+    <script defer src="src/ai.js?v=3"></script>
+    <script defer src="src/input.js?v=2"></script>
+    <script defer src="src/audio.js?v=3"></script>
+    <script defer src="src/vfx2d.js?v=4"></script>
+    <script defer src="src/fighters2d.js?v=5"></script>
+    <script defer src="src/hud.js?v=4"></script>
+    <script defer src="src/renderer.js?v=4"></script>
+    <script defer src="src/main.js?v=2"></script>
   </body>
 </html>

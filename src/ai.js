@@ -78,6 +78,7 @@
       this.blockLow = false;
       this.cooldown = 0;
       this.gatlingPlan = null;
+      this.yuMaskPlan = null;
     }
 
     setDifficulty(level) {
@@ -99,6 +100,9 @@
       const away = self.facing === 1 ? 'left' : 'right';
       const isSonya = self.charId === 'sonya';
       const isCharlotte = self.charId === 'charlotte';
+      const isYu = self.charId === 'yu';
+      const yuHeavyReady =
+        isYu && (self.yuHeavyCharge || 0) >= (C.YU_HEAVY_ARROW_RECHARGE_FRAMES || 540);
       const hasBoomerang =
         isCharlotte &&
         typeof engine.hasActiveProjectileKind === 'function' &&
@@ -652,6 +656,32 @@
         return input;
       }
 
+      // 11-ter. Yù : roue crantée des 4 masques puis Spéciaux du masque porté
+      if (isYu) {
+        const wheelInput = this._yuMaskWheelInput(self, prev);
+        if (wheelInput) return wheelInput;
+
+        if (isFreeGround && this.cooldown === 0) {
+          // Aucun masque utilisable : ouvrir la roue et viser le masque adapté à la distance
+          if ((self.yuMask === undefined || self.yuMask < 0) && !prev.attackA && !prev.down) {
+            const index = this._yuPickMask(self, dist);
+            if (index >= 0 && Math.random() < 0.72) {
+              this.yuMaskPlan = { index, phase: 'open' };
+              const open = this._yuMaskWheelInput(self, prev);
+              if (open) return open;
+            }
+          }
+          // Masque porté : Spécial du masque selon la distance, la garde et l'état adverse
+          if (self.yuMask >= 0) {
+            const special = this._yuPickSpecial(self, opp, dist, prev, yuHeavyReady);
+            if (special) {
+              this.cooldown = this.difficulty === 'hard' ? 12 : 20;
+              return special;
+            }
+          }
+        }
+      }
+
       // 12. Decision tactique periodique (deplacements / footsies / okizeme)
       if (this.intentFrames > 0) {
         this.intentFrames--;
@@ -759,6 +789,19 @@
               input.noUpJump = true;
               input.attackA = true;
             }
+          } else if (isYu) {
+            if (!prev.attackA) {
+              input.noUpJump = true;
+              if (r < 0.4) {
+                input.attackA = true; // Flèche simple à bout portant
+              } else if (r < 0.76) {
+                input[towards] = true;
+                input.attackA = true; // Chaîne corps à corps à l'arc
+              } else {
+                input.up = true;
+                input.attackA = true; // Pluie de flèches
+              }
+            }
           } else {
             if (r < 0.36) {
               input.light = true;
@@ -834,6 +877,19 @@
               input.attackA = true;
               input.noUpJump = true;
             }
+          } else if (isYu) {
+            if (!prev.attackA) {
+              input.noUpJump = true;
+              if (r < 0.55) {
+                input[towards] = true;
+                input.attackA = true; // Chaîne corps à corps à l'arc
+              } else if (r < 0.8) {
+                input.attackA = true; // Flèche simple
+              } else {
+                input.up = true;
+                input.attackA = true; // Pluie de flèches
+              }
+            }
           } else if (r < 0.55) {
             input.down = true;
             input.heavy = true; // Balayette
@@ -873,6 +929,11 @@
               this.cooldown = 30;
               return input;
             }
+          } else if (isYu && !prev.attackA) {
+            input.noUpJump = true;
+            input.attackA = true; // Flèche simple de zoning
+            this.cooldown = 26;
+            return input;
           } else if (!engine.hasActiveProjectile(self.id) && !prev.special) {
             input.special = true; // Hadouken zoning
             this.cooldown = 32;
@@ -882,6 +943,102 @@
       }
 
       return input;
+    }
+
+    // =======================================================================
+    // Yù (Artemis · The Huntress) : roue crantée des 4 masques + 16 Spéciaux
+    // =======================================================================
+
+    /**
+     * Pilote la roue crantée du Normal Bas en deux temps :
+     *   1) Bas + attaque (le personnage ouvre la roue),
+     *   2) relâchement puis appui sur la direction du masque voulu.
+     * Renvoie null quand aucun plan n'est en cours.
+     */
+    _yuMaskWheelInput(self, prev) {
+      const dirs = ['up', 'right', 'down', 'left']; // index de masque -> direction
+      const plan = this.yuMaskPlan;
+      if (!plan) return null;
+
+      if (self.state === STATE.MASK_WHEEL) {
+        if (plan.phase === 'open') {
+          plan.phase = 'pick';
+          return emptyInput(); // relâche Bas pour que la visée soit un appui net
+        }
+        const input = emptyInput();
+        input[dirs[plan.index]] = true;
+        input.noUpJump = true;
+        this.yuMaskPlan = null;
+        return input;
+      }
+
+      if (plan.phase === 'pick') {
+        // La roue s'est refermée sans succès (masque brisé / délai écoulé)
+        this.yuMaskPlan = null;
+        return null;
+      }
+
+      if (prev.attackA) return emptyInput(); // on attend le relâchement de la touche
+      const input = emptyInput();
+      input.down = true;
+      input.attackA = true;
+      input.noUpJump = true;
+      return input;
+    }
+
+    /** Choisit le masque le plus utile selon la distance (les masques brisés sont exclus). */
+    _yuPickMask(self, dist) {
+      const broken = self.yuMaskBroken || [false, false, false, false];
+      const available = [0, 1, 2, 3].filter((i) => !broken[i]);
+      if (!available.length) return -1;
+      const preference = dist < 140 ? [0, 3, 1, 2] : dist < 300 ? [1, 3, 2, 0] : [2, 0, 3, 1];
+      for (const index of preference) {
+        if (available.indexOf(index) >= 0) return index;
+      }
+      return available[0];
+    }
+
+    /** Spécial du masque porté, choisi selon la distance, la garde et l'état adverse. */
+    _yuPickSpecial(self, opp, dist, prev, heavyReady) {
+      if (prev.special) return null;
+      const special = (dir) => {
+        const input = emptyInput();
+        input.special = true;
+        input.noUpJump = true;
+        if (dir) input[dir] = true;
+        return input;
+      };
+      const oppAir = !opp.grounded;
+      const oppGuarding =
+        opp.state === STATE.BLOCKSTUN ||
+        opp.state === STATE.WALK_BACK ||
+        opp.state === STATE.CROUCH;
+      const rand = Math.random();
+
+      switch (self.yuMask) {
+        case 0: // Ours : lourd, courte portée, gros recul (flèche lourde rechargeable)
+          if (oppAir && dist < 240) return special('up'); // anti-air qui plaque au sol
+          if (heavyReady && dist >= 170) return special(); // grosse flèche lourde
+          if (dist < 150) return rand < 0.5 ? special('side') : special('down'); // brise-élan / launcher
+          return heavyReady ? special() : dist < 210 ? special('side') : null;
+        case 1: // Loup : fin, très rapide, perce-garde
+          if (oppAir && dist < 220) return special('up'); // anti-air quasi instantané
+          if (oppGuarding && dist < 320) return special('down'); // perce-bouclier
+          if (dist < 120) return rand < 0.5 ? special('side') : special(); // bond + tir
+          return special(); // double tir rapide
+        case 2: // Aigle : tête chercheuse, contrôle des sauts
+          if (oppAir) return special('up'); // tir sauté en piqué
+          if (oppGuarding && dist > 140) return special('down'); // cloche par-dessus la garde
+          if (dist > 240) return rand < 0.55 ? special('side') : special(); // volée chercheuse
+          return special('side');
+        case 3: // Renard : vitesse, illusions, mix-up, stun
+          if (oppAir) return special('up'); // double fantomatique + stun
+          if (dist < 150) return rand < 0.5 ? special('side') : special('down'); // feinte / leurre
+          if (dist > 250) return rand < 0.5 ? special() : special('down'); // mirage / leurre
+          return special('up'); // illusion qui tire en rafale
+        default:
+          return null;
+      }
     }
 
     _pickSonyaGatlingPlan(move, dist, self, opp, p) {

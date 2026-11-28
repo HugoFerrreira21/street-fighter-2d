@@ -908,6 +908,12 @@
   }
 
   function drawFighterStatuses(ctx, f, frame, skip3DCovered = false) {
+    // Roue crantée des masques (Normal Bas de Yu) : rendue en 3D quand Yù est
+    // couverte par son moteur FX, sinon en 2D (jamais les deux à la fois).
+    if (f.charId === 'yu' && f.state === STATE.MASK_WHEEL && !skip3DCovered) {
+      drawYuMaskWheel(ctx, f, frame);
+    }
+
     // Halo translucide d'esquive (Roll / Air Dodge) — aucun bouclier statique
     if (!skip3DCovered && (f.state === STATE.ROLL || f.state === STATE.AIR_DODGE)) {
       ctx.save();
@@ -1888,6 +1894,417 @@
     ctx.restore();
   }
 
+  // ============================================================
+  // YU (ARTÉMIS · THE HUNTRESS) — Rendu vectoriel chasseresse
+  // Cheveux longs bruns, vêtements vert forêt, arc en main,
+  // masque animal coloré sur le visage selon yuMask actuel.
+  // ============================================================
+  // YU (ARTEMIS . THE HUNTRESS) - Rendu vectoriel chasseresse
+  // Arc anime avec corde qui se tend, poses de tir (aim/draw/release),
+  // 4 masques qui changent la couleur/decoration de l'arc.
+
+  // ============================================================
+  // YU SPRITE SHEET (rendu Blender depuis VRM + arc 3D)
+  // 43 frames, 10 animations definies dans YU_SHEET.animations
+  // ============================================================
+  function selectYuFrame(f, engine, meta, animFrame) {
+    const anims = meta.animations || {};
+    let name = 'idle';
+    const st = f.state;
+    const STATE = root.SF.CONSTANTS.STATE;
+
+    if (st === STATE.ATTACK && f.currentMove) {
+      const id = f.currentMove.id || '';
+      if (id.includes('mask_switch')) name = 'mask_switch';
+      else if (id.includes('trap')) name = 'trap';
+      else if (id.includes('antiair') || id.includes('up')) name = 'shoot_up';
+      else if (id.includes('down')) name = 'shoot_down';
+      else if (id.includes('side') || id.includes('heavy')) name = 'shoot_heavy';
+      else name = 'shoot_light';
+    } else if (st === STATE.HITSTUN || st === STATE.BLOCKSTUN) {
+      name = 'hit';
+    } else if (st === STATE.JUMP || st === STATE.AIR_DODGE) {
+      name = 'jump';
+    } else if (st === STATE.WALK_FWD || st === STATE.WALK_BACK) {
+      name = 'walk';
+    } else if (st === STATE.CROUCH) {
+      name = 'trap';
+    } else if (st === STATE.KNOCKDOWN || st === STATE.KO) {
+      name = 'hit';
+    }
+
+    const a = anims[name] || anims.idle;
+    if (!a) return 0;
+    const start = a[0], count = a[1];
+    // Boucle l'animation selon la frame du state
+    const local = f.stateFrame !== undefined ? f.stateFrame : animFrame;
+    const idx = start + (local % count);
+    return idx;
+  }
+
+  function drawYuSpriteSheet(ctx, f, engine, sheetImg, meta, vfx) {
+    const C = root.SF.CONSTANTS;
+    const STATE = C.STATE;
+    const fx = _getFx(vfx, f.id);
+    const animFrame = vfx && typeof vfx.getAnimFrame === 'function' ? vfx.getAnimFrame() : engine.frame;
+    const frameIdx = selectYuFrame(f, engine, meta, animFrame);
+
+    const frameSize = meta.frameSize || 288;
+    const cols = meta.cols || 10;
+    const col = frameIdx % cols;
+    const row = Math.floor(frameIdx / cols);
+    const sx = col * frameSize;
+    const sy = row * frameSize;
+
+    const drawSize = 260;
+    const footOffset = 20;
+    const hitFlash = f.state === STATE.HITSTUN && engine.frame % 4 < 2;
+    const invulnGlow = f.invulnFrames > 0;
+    const isMirrorP2 = f.id === 'p2' && engine.p1CharId === engine.p2CharId;
+
+    // Couleur du masque pour le flash
+    const maskColors = C.YU_MASK_COLORS || { bear: '#d4a24e', wolf: '#94a3b8', eagle: '#fbbf24', fox: '#f472b6' };
+    const masks = C.YU_MASKS || ['bear', 'wolf', 'eagle', 'fox'];
+    const maskColor = maskColors[masks[f.yuMask || 0]] || '#34d399';
+
+    const hitJitterX = _getJitter(vfx, f, engine);
+
+    ctx.save();
+    ctx.translate(f.x + hitJitterX, f.y);
+    ctx.scale(f.facing * fx.scaleX, fx.scaleY);
+
+    if (invulnGlow) {
+      ctx.shadowColor = maskColor;
+      ctx.shadowBlur = 22;
+    }
+    const filters = [];
+    if (hitFlash) filters.push('brightness(2.2)');
+    if (isMirrorP2) filters.push('hue-rotate(40deg)');
+    if (filters.length > 0) ctx.filter = filters.join(' ');
+
+    ctx.drawImage(
+      sheetImg,
+      sx, sy, frameSize, frameSize,
+      -drawSize / 2, -drawSize + footOffset,
+      drawSize, drawSize
+    );
+    ctx.restore();
+
+    // Indicateur de masque au-dessus (drawn in world space)
+    ctx.save();
+    ctx.translate(f.x + hitJitterX, f.y);
+    const isSuper = (f.yuSuperMaskTimer || 0) > 0;
+    const mi = isSuper ? ((engine.frame / 15 | 0) % 4) : (f.yuMask || 0);
+    const mc = maskColors[masks[mi]] || '#34d399';
+    ctx.fillStyle = mc;
+    ctx.beginPath();
+    ctx.arc(0, -175, 6 + (isSuper ? Math.sin(engine.frame * 0.3) * 2 : 0), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // ============================================================
+  function drawYuCartoon(ctx, f, engine, vfx) {
+    const C = root.SF.CONSTANTS;
+    const STATE = C.STATE;
+    const fx = _getFx(vfx, f.id);
+    const hitJitterX = _getJitter(vfx, f, engine);
+    ctx.save();
+    ctx.translate(f.x + hitJitterX, f.y);
+    ctx.scale(f.facing * fx.scaleX, fx.scaleY);
+
+    const isCrouching =
+      f.state === STATE.CROUCH ||
+      (f.state === STATE.ATTACK && f.currentMove && f.currentMove.normalDir === 'down') ||
+      (f.state === STATE.BLOCKSTUN && f.prevInput.down);
+    const isDown = f.state === STATE.KNOCKDOWN || f.state === STATE.KO;
+    const invulnGlow = f.invulnFrames > 0;
+    const hitFlash = f.state === STATE.HITSTUN && engine.frame % 4 < 2;
+    const slowed = (f.yuSlowFrames || 0) > 0;
+
+    ctx.strokeStyle = INK;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    if (isDown) {
+      ctx.lineWidth = 2.8;
+      ctx.fillStyle = '#064e3b';
+      ctx.beginPath();
+      ctx.roundRect(-52, -26, 84, 24, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = f.skinColor;
+      ctx.beginPath();
+      ctx.arc(-58, -15, 13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = f.hairColor;
+      ctx.beginPath();
+      ctx.ellipse(-40, -18, 30, 10, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    const breath = f.state === STATE.IDLE ? Math.sin(engine.frame * 0.1) * 2 : 0;
+    const walkSwing =
+      f.state === STATE.WALK_FWD || f.state === STATE.WALK_BACK
+        ? Math.sin(engine.frame * 0.25) * 12
+        : 0;
+
+    const hipY = isCrouching ? -38 : -60 + breath;
+    const shoulderY = isCrouching ? -74 : -106 + breath;
+    const headY = shoulderY - 22;
+
+    if (invulnGlow) { ctx.shadowColor = '#34d399'; ctx.shadowBlur = 18; }
+    if (slowed) { ctx.shadowColor = '#94a3b8'; ctx.shadowBlur = 12; }
+
+    // --- Masque actuel ---
+    const maskColors = C.YU_MASK_COLORS || { bear: '#d4a24e', wolf: '#94a3b8', eagle: '#fbbf24', fox: '#f472b6' };
+    const masks = C.YU_MASKS || ['bear', 'wolf', 'eagle', 'fox'];
+    const isSuper = (f.yuSuperMaskTimer || 0) > 0;
+    const maskIdx = isSuper ? ((engine.frame / 15 | 0) % 4) : (f.yuMask || 0);
+    const maskColor = maskColors[masks[maskIdx]] || '#d4a24e';
+
+    // --- Jambes ---
+    let frontFootX = 15 + walkSwing, frontFootY = -6;
+    let backFootX = -16 - walkSwing, backFootY = -6;
+    for (const [hx, fxPos, fyPos, col] of [
+      [-6, backFootX, backFootY, '#052e22'],
+      [6, frontFootX, frontFootY, '#064e3b'],
+    ]) {
+      ctx.strokeStyle = INK; ctx.lineWidth = 15;
+      ctx.beginPath(); ctx.moveTo(hx, hipY); ctx.lineTo(fxPos, fyPos); ctx.stroke();
+      ctx.strokeStyle = col; ctx.lineWidth = 10;
+      ctx.beginPath(); ctx.moveTo(hx, hipY); ctx.lineTo(fxPos, fyPos); ctx.stroke();
+    }
+
+    // --- Cape de chasseresse ---
+    const capeSwing = Math.sin(engine.frame * 0.15) * 4 + (Math.abs(f.vx) > 1 ? f.vx * 2 : 0);
+    ctx.fillStyle = '#022c22';
+    ctx.beginPath();
+    ctx.moveTo(-12, shoulderY + 2);
+    ctx.quadraticCurveTo(-24 - capeSwing, shoulderY + 30, -20 - capeSwing, hipY + 20);
+    ctx.lineTo(-8, hipY + 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
+
+    // --- Torse ---
+    ctx.strokeStyle = INK; ctx.lineWidth = 2.6;
+    const torsoColor = hitFlash ? '#ffffff' : f.state === STATE.BLOCKSTUN ? '#6ee7b7' : '#059669';
+    ctx.fillStyle = torsoColor;
+    ctx.beginPath();
+    ctx.moveTo(-14, shoulderY);
+    ctx.quadraticCurveTo(0, shoulderY - 8, 14, shoulderY);
+    ctx.lineTo(18, hipY + 4);
+    ctx.quadraticCurveTo(0, hipY + 10, -18, hipY + 4);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = '#3d2817'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(-16, hipY + 2); ctx.lineTo(16, hipY + 2); ctx.stroke();
+    ctx.fillStyle = maskColor;
+    ctx.fillRect(-3, hipY - 1, 6, 6);
+
+    // --- Phase d'attaque pour l'arc ---
+    const isAttacking = f.state === STATE.ATTACK && f.currentMove;
+    const m = isAttacking ? f.currentMove : null;
+    const bowV = m && m.bowVisual ? m.bowVisual : null;
+    let drawPhase = 0; // 0=idle 1=anticipation 2=draw 3=release 4=follow
+    if (isAttacking && m) {
+      const sf = f.stateFrame;
+      if (sf < m.startup * 0.5) drawPhase = 1;
+      else if (sf < m.startup) drawPhase = 2;
+      else if (sf < m.startup + m.active) drawPhase = 3;
+      else drawPhase = 4;
+    }
+    const aimUp = bowV && bowV.aimUp;
+    const aimDown = bowV && bowV.aimDown;
+
+    const bowBaseX = 10;
+    const bowBaseY = shoulderY + (drawPhase >= 2 ? (aimUp ? -14 : aimDown ? 12 : 4) : 14);
+    const bowAngle = drawPhase >= 2 ? (aimUp ? -0.5 : aimDown ? 0.4 : -0.05) : 0.3;
+    const stringPull = drawPhase === 2 ? 18 : drawPhase === 3 ? 4 : 0;
+
+    // --- Bras arriere (tient l'arc) ---
+    const bowHandX = bowBaseX + (drawPhase >= 2 ? 6 : 0);
+    const bowHandY = bowBaseY;
+    ctx.strokeStyle = INK; ctx.lineWidth = 12;
+    ctx.beginPath(); ctx.moveTo(-6, shoulderY + 2); ctx.lineTo(bowHandX - 4, bowHandY); ctx.stroke();
+    ctx.strokeStyle = hitFlash ? '#ffffff' : f.skinColor; ctx.lineWidth = 8;
+    ctx.beginPath(); ctx.moveTo(-6, shoulderY + 2); ctx.lineTo(bowHandX - 4, bowHandY); ctx.stroke();
+
+    // --- Bras avant (tend la corde) ---
+    const stringHandX = bowHandX + 14 + stringPull;
+    const stringHandY = bowHandY + (drawPhase === 2 ? 2 : 0);
+    ctx.strokeStyle = INK; ctx.lineWidth = 12;
+    ctx.beginPath(); ctx.moveTo(8, shoulderY + 2); ctx.lineTo(stringHandX, stringHandY); ctx.stroke();
+    ctx.strokeStyle = hitFlash ? '#ffffff' : f.skinColor; ctx.lineWidth = 8;
+    ctx.beginPath(); ctx.moveTo(8, shoulderY + 2); ctx.lineTo(stringHandX, stringHandY); ctx.stroke();
+
+    // --- ARC ANIME ---
+    ctx.save();
+    ctx.translate(bowHandX, bowHandY);
+    ctx.rotate(bowAngle);
+    const bowH = 68;
+    const bowCurve = 12 + (drawPhase >= 2 ? 3 : 0);
+    // Limbe
+    ctx.strokeStyle = '#5c3a1e'; ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(0, -bowH / 2);
+    ctx.quadraticCurveTo(bowCurve, 0, 0, bowH / 2);
+    ctx.stroke();
+    // Cerclage colore selon masque
+    ctx.strokeStyle = maskColor; ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(bowCurve * 0.7, -6);
+    ctx.lineTo(bowCurve * 0.7, 6);
+    ctx.stroke();
+    // Pointes
+    ctx.fillStyle = '#94a3b8';
+    ctx.beginPath(); ctx.arc(0, -bowH / 2, 3, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(0, bowH / 2, 3, 0, Math.PI * 2); ctx.fill();
+    // Corde
+    ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, -bowH / 2);
+    ctx.lineTo(stringPull, 0);
+    ctx.lineTo(0, bowH / 2);
+    ctx.stroke();
+    // Fleche sur la corde
+    if (drawPhase === 2 || drawPhase === 3) {
+      ctx.strokeStyle = '#6b4423'; ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(stringPull - 2, 0);
+      ctx.lineTo(bowCurve + 22, 0);
+      ctx.stroke();
+      ctx.fillStyle = maskColor;
+      ctx.beginPath();
+      ctx.moveTo(bowCurve + 22, 0);
+      ctx.lineTo(bowCurve + 16, -3);
+      ctx.lineTo(bowCurve + 16, 3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(stringPull - 2, 0);
+      ctx.lineTo(stringPull - 8, -4);
+      ctx.lineTo(stringPull - 8, 4);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // Decorations masque sur l'arc
+    if (masks[maskIdx] === 'bear') {
+      ctx.fillStyle = maskColor;
+      ctx.beginPath(); ctx.arc(bowCurve + 3, 10, 5, 0, Math.PI * 2); ctx.fill();
+    } else if (masks[maskIdx] === 'wolf') {
+      ctx.fillStyle = '#e2e8f0';
+      for (let i = 0; i < 2; i++) {
+        ctx.beginPath();
+        ctx.moveTo(bowCurve + 2, 8 + i * 5);
+        ctx.lineTo(bowCurve + 6, 8 + i * 5);
+        ctx.lineTo(bowCurve + 4, 12 + i * 5);
+        ctx.closePath(); ctx.fill();
+      }
+    } else if (masks[maskIdx] === 'eagle') {
+      for (let i = 0; i < 3; i++) {
+        const py = -bowH / 2 + 15 + i * 18;
+        ctx.fillStyle = maskColor;
+        ctx.beginPath();
+        ctx.ellipse(bowCurve * 0.5 + 3, py, 3, 8, 0.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (masks[maskIdx] === 'fox') {
+      ctx.strokeStyle = maskColor; ctx.lineWidth = 2;
+      for (let i = 0; i < 2; i++) {
+        const ry = -10 + i * 20 + Math.sin(engine.frame * 0.2 + i) * 3;
+        ctx.beginPath();
+        ctx.moveTo(bowCurve + 2, ry);
+        ctx.quadraticCurveTo(bowCurve + 8, ry + 4, bowCurve + 12, ry + Math.sin(engine.frame * 0.3 + i) * 5);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+
+    // --- Tete + cheveux + MASQUE ---
+    const hairSwing = Math.sin(engine.frame * 0.12) * 3 + (Math.abs(f.vx) > 1 ? -f.vx * 1.5 : 0);
+    ctx.fillStyle = f.hairColor;
+    ctx.beginPath();
+    ctx.ellipse(-2 + hairSwing * 0.3, headY - 4, 16, 20, 0.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(-10 + hairSwing, headY + 18, 8, 22, 0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(-16 + hairSwing * 1.5, headY + 30, 4, 14, 0.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Visage
+    ctx.fillStyle = hitFlash ? '#ffffff' : f.skinColor;
+    ctx.beginPath(); ctx.arc(2, headY, 13, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = INK; ctx.lineWidth = 2.2; ctx.stroke();
+
+    // MASQUE
+    ctx.fillStyle = maskColor; ctx.globalAlpha = 0.9;
+    ctx.beginPath(); ctx.ellipse(6, headY - 2, 9, 7, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = INK; ctx.lineWidth = 1.8; ctx.stroke();
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath(); ctx.ellipse(3, headY - 4, 2.2, 1.5, -0.2, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(9, headY - 4, 2.2, 1.5, 0.2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = INK;
+    ctx.beginPath(); ctx.arc(6, headY + 1, 2, 0, Math.PI * 2); ctx.fill();
+    // Oreilles/deco du masque
+    if (masks[maskIdx] === 'bear') {
+      ctx.fillStyle = maskColor;
+      ctx.beginPath(); ctx.arc(0, headY - 12, 4, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(8, headY - 13, 4, 0, Math.PI * 2); ctx.fill();
+    } else if (masks[maskIdx] === 'wolf') {
+      ctx.fillStyle = maskColor;
+      ctx.beginPath(); ctx.moveTo(-2, headY - 10); ctx.lineTo(0, headY - 18); ctx.lineTo(3, headY - 11); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(6, headY - 11); ctx.lineTo(9, headY - 18); ctx.lineTo(11, headY - 9); ctx.closePath(); ctx.fill();
+    } else if (masks[maskIdx] === 'eagle') {
+      ctx.fillStyle = maskColor;
+      ctx.beginPath(); ctx.moveTo(2, headY - 12); ctx.lineTo(6, headY - 16); ctx.lineTo(10, headY - 12); ctx.closePath(); ctx.fill();
+    } else if (masks[maskIdx] === 'fox') {
+      ctx.fillStyle = maskColor;
+      ctx.beginPath(); ctx.moveTo(-2, headY - 10); ctx.lineTo(-4, headY - 19); ctx.lineTo(2, headY - 13); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(10, headY - 10); ctx.lineTo(12, headY - 19); ctx.lineTo(6, headY - 13); ctx.closePath(); ctx.fill();
+    }
+
+    // Bandeau
+    ctx.fillStyle = '#3d2817';
+    ctx.beginPath(); ctx.ellipse(0, headY - 10, 14, 5, 0, Math.PI, Math.PI * 2); ctx.fill();
+    ctx.stroke();
+
+    // Carquois avec fleches
+    ctx.strokeStyle = '#5c3a1e'; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(-14, shoulderY - 6); ctx.lineTo(-22, shoulderY - 42); ctx.stroke();
+    for (let i = 0; i < 3; i++) {
+      ctx.strokeStyle = '#6b4423'; ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-20 + i * 3, shoulderY - 40);
+      ctx.lineTo(-18 + i * 3, shoulderY - 50 - i * 2);
+      ctx.stroke();
+      ctx.fillStyle = maskColor;
+      ctx.beginPath();
+      ctx.arc(-18 + i * 3, shoulderY - 50 - i * 2, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Indicateur masque au-dessus de la tete
+    if (f.charId === 'yu') {
+      ctx.fillStyle = maskColor;
+      ctx.beginPath(); ctx.arc(0, headY - 24, 5 + (isSuper ? Math.sin(engine.frame * 0.3) * 1.5 : 0), 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
   function drawFighter(ctx, f, engine, assets, vfx, use3DFX = false) {
     if (f.charId === 'sonya' && assets && assets.sonyaSheet && assets.sonyaSheet.ready && root.SF.SONYA_SHEET) {
       drawSonyaSpriteSheet(ctx, f, engine, assets.sonyaSheet, root.SF.SONYA_SHEET, vfx);
@@ -1920,6 +2337,13 @@
       } else {
         drawCharlotteCartoon(ctx, f, engine, vfx);
       }
+    } else if (f.charId === 'yu') {
+      // Sprite sheet Blender (43 frames avec arc 3D) si disponible, sinon fallback vectoriel
+      if (assets && assets.yuSheet && assets.yuSheet.ready && root.SF.YU_SHEET) {
+        drawYuSpriteSheet(ctx, f, engine, assets.yuSheet, root.SF.YU_SHEET, vfx);
+      } else {
+        drawYuCartoon(ctx, f, engine, vfx);
+      }
     } else {
       const sprite = assets ? (f.charId === 'sonya' ? assets.sonya : assets.ryu) : null;
       if (sprite && sprite.ready) {
@@ -1935,6 +2359,133 @@
   }
 
   function drawProjectile(ctx, p, frame) {
+    // Projectiles flèches de Yu (Artémis · The Huntress) — rendu réaliste
+    if (p.kind && p.kind.startsWith('arrow')) {
+      const isIllusion = Boolean(p.isIllusion);
+      const maskColor = p.color || '#34d399';
+      const angle = Math.atan2(p.vy || 0, p.vx || 1);
+      const wobble = Math.sin(frame * 0.6) * 0.5; // vibration de la flèche en vol
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(angle);
+      ctx.globalAlpha = isIllusion ? 0.4 : 1.0;
+
+      const len = p.width;
+      const half = len / 2;
+
+      // --- Traînée de mouvement (motion blur) ---
+      const speed = Math.hypot(p.vx || 0, p.vy || 0);
+      const trailLen = Math.min(40, speed * 3.5);
+      const trailGrad = ctx.createLinearGradient(-half, 0, -half - trailLen, 0);
+      trailGrad.addColorStop(0, maskColor + '88');
+      trailGrad.addColorStop(0.5, maskColor + '33');
+      trailGrad.addColorStop(1, maskColor + '00');
+      ctx.fillStyle = trailGrad;
+      ctx.beginPath();
+      ctx.moveTo(-half + 4, -wobble * 0.5);
+      ctx.lineTo(-half - trailLen, -3 - wobble);
+      ctx.lineTo(-half - trailLen, 3 - wobble);
+      ctx.lineTo(-half + 4, wobble * 0.5);
+      ctx.closePath();
+      ctx.fill();
+
+      // --- Tige de la flèche (bois avec dégradé) ---
+      const shaftGrad = ctx.createLinearGradient(0, -3, 0, 3);
+      shaftGrad.addColorStop(0, '#a0724a');
+      shaftGrad.addColorStop(0.5, '#6b4423');
+      shaftGrad.addColorStop(1, '#4a2d15');
+      ctx.strokeStyle = shaftGrad;
+      ctx.lineWidth = 3.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-half, wobble * 0.3);
+      ctx.lineTo(half - 6, 0);
+      ctx.stroke();
+
+      // --- Pointe métallique (triangulaire brillante) ---
+      const tipGrad = ctx.createLinearGradient(half - 10, 0, half + 4, 0);
+      tipGrad.addColorStop(0, '#94a3b8');
+      tipGrad.addColorStop(0.5, '#e2e8f0');
+      tipGrad.addColorStop(1, maskColor);
+      ctx.fillStyle = tipGrad;
+      ctx.beginPath();
+      ctx.moveTo(half - 8, -3.5);
+      ctx.lineTo(half + 5, 0);
+      ctx.lineTo(half - 8, 3.5);
+      ctx.closePath();
+      ctx.fill();
+      // Reflet sur la pointe
+      ctx.fillStyle = 'rgba(255,255,255,0.7)';
+      ctx.beginPath();
+      ctx.moveTo(half - 4, -1.5);
+      ctx.lineTo(half + 2, 0);
+      ctx.lineTo(half - 4, 0.5);
+      ctx.closePath();
+      ctx.fill();
+
+      // --- 3 plumes (fletching) en éventail à l'arrière ---
+      const fletchColor = isIllusion ? '#f9a8d4' : maskColor;
+      for (let i = -1; i <= 1; i++) {
+        const fy = i * 4;
+        const fLen = 12;
+        ctx.fillStyle = fletchColor;
+        ctx.globalAlpha = (isIllusion ? 0.4 : 1.0) * (i === 0 ? 1 : 0.75);
+        ctx.beginPath();
+        ctx.moveTo(-half, 0);
+        ctx.quadraticCurveTo(-half - fLen * 0.6, fy * 0.3, -half - fLen, fy);
+        ctx.quadraticCurveTo(-half - fLen * 0.5, fy * 0.6, -half, fy * 0.5);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.globalAlpha = isIllusion ? 0.4 : 1.0;
+
+      // --- Encoche ---
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(-half, 0);
+      ctx.lineTo(-half + 3, 0);
+      ctx.stroke();
+
+      // --- Effets spéciaux selon le masque ---
+      if (p.yuMask === 'wolf') {
+        // Aura perforante : éclats autour de la pointe
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.8)';
+        ctx.lineWidth = 1.5;
+        for (let i = 0; i < 3; i++) {
+          const a = (frame * 0.3 + i * 2.1);
+          const ex = half + 6 + Math.cos(a) * 4;
+          const ey = Math.sin(a) * 4;
+          ctx.beginPath();
+          ctx.moveTo(half + 2, 0);
+          ctx.lineTo(ex, ey);
+          ctx.stroke();
+        }
+      } else if (p.yuMask === 'eagle' || p.kind === 'arrow_eagle_spread') {
+        // Éclats dorés
+        drawFourPointStar(ctx, half + 3, -2, 3 + Math.sin(frame * 0.5) * 1.2, '#fbbf24');
+        drawFourPointStar(ctx, half + 5, 2, 2.5 + Math.cos(frame * 0.4) * 1, '#fef08a');
+      } else if (p.yuMask === 'fox') {
+        // Anneaux d'illusion
+        ctx.strokeStyle = 'rgba(244, 114, 182, 0.5)';
+        ctx.lineWidth = 1.5;
+        for (let r = 0; r < 2; r++) {
+          ctx.beginPath();
+          ctx.arc(-half + r * 8, 0, 6 + r * 4 + Math.sin(frame * 0.3 + r) * 2, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      } else if (p.yuMask === 'bear') {
+        // Aura puissante
+        ctx.fillStyle = 'rgba(212, 162, 78, 0.25)';
+        ctx.beginPath();
+        ctx.arc(0, 0, len * 0.35 + Math.sin(frame * 0.2) * 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+      return;
+    }
+
     // Projectiles lames de Charlotte (Boomerang & Lame Celeste) en rendu 2D anime
     if (p.kind === 'blade_boomerang' || p.kind === 'blade_homing') {
       const isHoming = p.kind === 'blade_homing';
@@ -2042,6 +2593,308 @@
     ctx.restore();
   }
 
+  // =========================================================================
+  // YU — ROUE CRANTÉE DES MASQUES & ENTITÉS (clone, leurre, double fantomatique)
+  // =========================================================================
+
+  /**
+   * Roue crantée affichée pendant le Normal Bas de Yu.
+   * Haut = Ours, Droite = Loup, Bas = Aigle, Gauche = Renard. Les masques brisés sont barrés.
+   */
+  function drawYuMaskWheel(ctx, f, frame) {
+    const masks = C.YU_MASKS || ['bear', 'wolf', 'eagle', 'fox'];
+    const names = C.YU_MASK_NAMES || {};
+    const colors = C.YU_MASK_COLORS || {};
+    const broken = f.yuMaskBroken || [];
+    const hovered = typeof f.yuWheelHover === 'number' ? f.yuWheelHover : -1;
+
+    const cx = f.x;
+    const cy = f.y - 168;
+    const radius = 34;
+    const openRatio =
+      typeof f.stateFrame === 'number'
+        ? Math.min(1, f.stateFrame / 6)
+        : 1;
+
+    // Positions cardinales : Ours (haut), Loup (droite), Aigle (bas), Renard (gauche)
+    const slots = [
+      { dx: 0, dy: -radius },
+      { dx: radius, dy: 0 },
+      { dx: 0, dy: radius },
+      { dx: -radius, dy: 0 },
+    ];
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.globalAlpha = 0.55 + 0.45 * openRatio;
+    ctx.scale(0.6 + 0.4 * openRatio, 0.6 + 0.4 * openRatio);
+
+    // Disque + dents de roue crantée
+    ctx.save();
+    ctx.rotate(frame * 0.03);
+    ctx.fillStyle = 'rgba(12, 16, 28, 0.82)';
+    ctx.beginPath();
+    ctx.arc(0, 0, radius + 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.7)';
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const x1 = Math.cos(a) * (radius + 7);
+      const y1 = Math.sin(a) * (radius + 7);
+      const x2 = Math.cos(a) * (radius + 14);
+      const y2 = Math.sin(a) * (radius + 14);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.55)';
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Minuterie circulaire : la roue se referme quand l'arc se referme
+    const wheelFrames = C.YU_MASK_WHEEL_FRAMES || 42;
+    const left = Math.max(0, Math.min(1, 1 - (f.stateFrame || 0) / wheelFrames));
+    if (left > 0) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.9)';
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, radius + 4.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * left);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (let i = 0; i < masks.length && i < slots.length; i++) {
+      const slot = slots[i];
+      const color = colors[masks[i]] || '#94a3b8';
+      const isHovered = hovered === i;
+      const isBroken = Boolean(broken[i]);
+
+      ctx.save();
+      ctx.translate(slot.dx, slot.dy);
+      ctx.globalAlpha = isBroken ? 0.3 : 1;
+
+      // Halo de visée (le masque ciblé rayonne)
+      if (isHovered && !isBroken) {
+        const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 22);
+        glow.addColorStop(0, color);
+        glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.save();
+        ctx.globalAlpha = 0.5;
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(0, 0, 22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Signature animale du masque (oreilles rondes / pointues / bec / museau)
+      const maskKey = masks[i];
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      if (maskKey === 'bear') {
+        ctx.arc(-8, -9, 3.6, 0, Math.PI * 2);
+        ctx.arc(8, -9, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (maskKey === 'wolf') {
+        ctx.moveTo(-10, -6);
+        ctx.lineTo(-4, -16);
+        ctx.lineTo(-1, -6);
+        ctx.closePath();
+        ctx.moveTo(10, -6);
+        ctx.lineTo(4, -16);
+        ctx.lineTo(1, -6);
+        ctx.closePath();
+        ctx.fill();
+      } else if (maskKey === 'eagle') {
+        ctx.moveTo(0, 4);
+        ctx.lineTo(6, 9);
+        ctx.lineTo(0, 12);
+        ctx.closePath();
+        ctx.moveTo(-11, -4);
+        ctx.lineTo(11, -4);
+        ctx.lineTo(0, -12);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.moveTo(-9, 2);
+        ctx.lineTo(0, 9);
+        ctx.lineTo(9, 2);
+        ctx.lineTo(6, -8);
+        ctx.lineTo(-6, -8);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      ctx.beginPath();
+      ctx.arc(0, 0, isHovered ? 13 : 11, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.lineWidth = isHovered ? 3 : 1.6;
+      ctx.strokeStyle = isHovered ? '#ffffff' : 'rgba(15, 23, 42, 0.85)';
+      ctx.stroke();
+
+      // Yeux du masque (lecture immédiate)
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+      ctx.fillRect(-5, -3, 3, 3);
+      ctx.fillRect(2, -3, 3, 3);
+
+      if (isBroken) {
+        ctx.strokeStyle = '#f87171';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-9, -9);
+        ctx.lineTo(9, 9);
+        ctx.moveTo(9, -9);
+        ctx.lineTo(-9, 9);
+        ctx.stroke();
+      }
+
+      if (isHovered) {
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 9px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText((names[masks[i]] || masks[i]).toUpperCase(), 0, -18);
+      }
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  /** Silhouette fantomatique d'archère (clone de feinte, leurre, double). */
+  function drawYuPhantomShape(ctx, x, y, facing, color, alpha, scale = 1) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(x, y);
+    ctx.scale(facing >= 0 ? scale : -scale, scale);
+    ctx.fillStyle = color;
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+    ctx.lineWidth = 2;
+
+    // Jambes
+    ctx.beginPath();
+    ctx.moveTo(-8, 0);
+    ctx.lineTo(-3, -52);
+    ctx.lineTo(6, -52);
+    ctx.lineTo(9, 0);
+    ctx.closePath();
+    ctx.fill();
+    // Buste
+    ctx.beginPath();
+    ctx.ellipse(0, -74, 13, 24, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Tête + capuche
+    ctx.beginPath();
+    ctx.arc(2, -104, 11, 0, Math.PI * 2);
+    ctx.fill();
+    // Arc
+    ctx.beginPath();
+    ctx.arc(20, -84, 24, -1.25, 1.25);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(27, -105);
+    ctx.lineTo(27, -63);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  /**
+   * Entités de Yu rendues dans l'espace monde, quel que soit le mode de rendu
+   * (VRM 3D ou sprite 2D) : ce sont des illusions, elles restent stylisées.
+   */
+  function drawYuEntities(ctx, engine) {
+    if (!engine) return;
+    const fighters = [engine.p1, engine.p2];
+    for (const f of fighters) {
+      if (!f || f.charId !== 'yu') continue;
+      const color = (C.YU_MASK_COLORS || {}).fox || '#f97316';
+
+      if (f.yuClone) {
+        const life = Math.max(0, Math.min(1, f.yuClone.framesLeft / (C.YU_FOX_CLONE_FRAMES || 42)));
+        drawYuPhantomShape(ctx, f.yuClone.x, f.yuClone.y, f.facing, color, 0.25 + life * 0.4);
+      }
+
+      if (f.yuDecoy) {
+        const life = Math.max(0, Math.min(1, f.yuDecoy.framesLeft / (C.YU_FOX_DECOY_FRAMES || 180)));
+        drawYuPhantomShape(ctx, f.yuDecoy.x, f.yuDecoy.y, f.facing, color, 0.35 + life * 0.3);
+
+        ctx.save();
+        ctx.globalAlpha = 0.9;
+        ctx.strokeStyle = 'rgba(249, 115, 22, 0.75)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath();
+        ctx.ellipse(f.yuDecoy.x, f.yuDecoy.y, 24, 7, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Jauge de vie du leurre (il disparaît quand elle est vide)
+        ctx.setLineDash([]);
+        const barW = 40;
+        const ratio = Math.max(
+          0,
+          Math.min(1, f.yuDecoy.framesLeft / (C.YU_FOX_DECOY_FRAMES || 180))
+        );
+        ctx.globalAlpha = 0.85;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.7)';
+        ctx.fillRect(f.yuDecoy.x - barW / 2, f.yuDecoy.y - 126, barW, 4);
+        ctx.fillStyle = color;
+        ctx.fillRect(f.yuDecoy.x - barW / 2, f.yuDecoy.y - 126, barW * ratio, 4);
+        ctx.restore();
+      }
+
+      if (f.yuGhostTimer > 0) {
+        const gx = f.x - f.facing * 54;
+        const pulse = 0.3 + 0.2 * Math.sin(engine.frame * 0.25);
+        // Images rémanentes : le double "bave" derrière lui
+        for (let g = 3; g >= 1; g--) {
+          const wobble = Math.sin(engine.frame * 0.18 + g) * 3;
+          drawYuPhantomShape(
+            ctx,
+            gx - f.facing * g * 9 + wobble,
+            f.y - 12 - g * 2,
+            f.facing,
+            color,
+            (pulse + 0.15) / (g * 1.6),
+            1.02 - g * 0.03
+          );
+        }
+        drawYuPhantomShape(ctx, gx, f.y - 12, f.facing, color, pulse + 0.2, 1.02);
+
+        // Jauge de vie du double (aucun texte : lecture purement visuelle)
+        ctx.save();
+        ctx.setLineDash([]);
+        const gRatio = Math.max(0, Math.min(1, f.yuGhostTimer / (C.YU_FOX_GHOST_FRAMES || 300)));
+        ctx.globalAlpha = 0.8;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(gx, f.y - 128, 9, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * gRatio);
+        ctx.stroke();
+        ctx.globalAlpha = 0.25;
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(gx, f.y - 128, 9, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }
+
   root.SF = root.SF || {};
   root.SF.Fighters2D = {
     drawShadow,
@@ -2049,6 +2902,7 @@
     resolveMoveSpriteIndex,
     selectSonyaFrame,
     drawSonyaSpriteSheet,
+    drawYuSpriteSheet,
     drawIllustratedFighter,
     drawFighterStatuses,
     drawSonyaWhipAndGuardOverlay,
@@ -2061,5 +2915,7 @@
     drawRyuCartoon,
     drawGuardShield,
     drawProjectile,
+    drawYuMaskWheel,
+    drawYuEntities,
   };
 })(window);

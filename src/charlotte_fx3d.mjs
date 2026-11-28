@@ -284,8 +284,18 @@ export class CharlotteFX3DManager {
       });
     }
 
-    // Particules / explosions 3D transitoires (impacts, guard break, contre, duo)
+    // Pool pre-alloue de particules / explosions 3D transitoires (zero clone/add/remove en combat !)
     this.bursts = [];
+    this._burstPools = Object.create(null);
+    this._initBurstPools({
+      FX_ImpactBurst: 8,
+      FX_Star4: 20,
+      FX_CounterCross: 4,
+      FX_LockReticle: 3,
+      FX_DuoAuraRing: 3,
+      FX_BladeSpinRing: 3,
+      FX_SlashArc: 3,
+    });
     this._tmpHand = new THREE.Vector3();
     this._tmpBox = new THREE.Box3();
     this._tmpSize = new THREE.Vector3();
@@ -790,16 +800,63 @@ export class CharlotteFX3DManager {
     }
   }
 
+  _initBurstPools(capacities) {
+    for (const [tplName, count] of Object.entries(capacities)) {
+      const pool = [];
+      for (let i = 0; i < count; i++) {
+        const mesh = this._clone(tplName);
+        mesh.visible = false;
+        this.root.add(mesh);
+        pool.push({ mesh, tplName, inUse: false });
+      }
+      this._burstPools[tplName] = pool;
+    }
+  }
+
+  _acquireBurstSlot(tplName) {
+    let pool = this._burstPools[tplName];
+    if (!pool) {
+      pool = [];
+      this._burstPools[tplName] = pool;
+    }
+    for (let i = 0; i < pool.length; i++) {
+      if (!pool[i].inUse) {
+        pool[i].inUse = true;
+        return pool[i];
+      }
+    }
+    for (let i = 0; i < this.bursts.length; i++) {
+      if (this.bursts[i].slot.tplName === tplName) {
+        const recycled = this.bursts.splice(i, 1)[0];
+        return recycled.slot;
+      }
+    }
+    const mesh = this._clone(tplName);
+    mesh.visible = false;
+    this.root.add(mesh);
+    const slot = { mesh, tplName, inUse: true };
+    pool.push(slot);
+    return slot;
+  }
+
+  _releaseBurstSlot(slot) {
+    slot.inUse = false;
+    slot.mesh.visible = false;
+  }
+
   _spawnBurst(tplName, x, y, z, scale, maxLife, vel = {}) {
     if (this.bursts.length >= 34) {
       const old = this.bursts.shift();
-      this.root.remove(old.mesh);
+      this._releaseBurstSlot(old.slot);
     }
-    const mesh = this._clone(tplName);
+    const slot = this._acquireBurstSlot(tplName);
+    const mesh = slot.mesh;
+    mesh.visible = true;
     mesh.position.set(x, y, z);
+    mesh.rotation.set(0, 0, 0);
     mesh.scale.setScalar(scale * 0.4);
-    this.root.add(mesh);
     this.bursts.push({
+      slot,
       mesh,
       baseScale: scale,
       life: maxLife,
@@ -1136,20 +1193,13 @@ export class CharlotteFX3DManager {
       }
     }
 
-    // 2. Projectiles lames 3D en vol (blade_boomerang & blade_homing)
-    // Modele 3D sculpte de l'arme (FX_BladeHalfB) + FX fins colles directement sur la lame + lignes de vitesse !
-    const bladeProjs = (engine.projectiles || []).filter(
-      (p) => p && (p.kind === 'blade_boomerang' || p.kind === 'blade_homing')
-    );
-
-    for (let i = 0; i < this.projectilePool.length; i++) {
-      const slot = this.projectilePool[i];
-      if (i >= bladeProjs.length) {
-        slot.group.visible = false;
-        continue;
-      }
-
-      const p = bladeProjs[i];
+    // 2. Projectiles lames 3D en vol (blade_boomerang & blade_homing) — zero allocation de tableau
+    const allProjs = engine.projectiles || [];
+    let bladeSlotIdx = 0;
+    for (let pi = 0; pi < allProjs.length && bladeSlotIdx < this.projectilePool.length; pi++) {
+      const p = allProjs[pi];
+      if (!p || (p.kind !== 'blade_boomerang' && p.kind !== 'blade_homing')) continue;
+      const slot = this.projectilePool[bladeSlotIdx++];
       const wx = this._toWorldX(p.x, C);
       const wy = this._toWorldY(p.y, C);
       const isHoming = p.kind === 'blade_homing';
@@ -1222,6 +1272,9 @@ export class CharlotteFX3DManager {
         }
       }
     }
+    for (let i = bladeSlotIdx; i < this.projectilePool.length; i++) {
+      this.projectilePool[i].group.visible = false;
+    }
 
     // 3. Particules / Explosions d'impact 3D transitoires
     for (let i = this.bursts.length - 1; i >= 0; i--) {
@@ -1241,7 +1294,7 @@ export class CharlotteFX3DManager {
         }
       }
       if (b.life <= 0) {
-        this.root.remove(b.mesh);
+        this._releaseBurstSlot(b.slot);
         this.bursts.splice(i, 1);
         continue;
       }

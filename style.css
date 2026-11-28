@@ -12,7 +12,7 @@
   --accent-green: #34d399;
   --accent-amber: #fbbf24;
   --accent-red: #f87171;
-  --stage-bg-url: url('assets/stage_bg.jpg');
+  --stage-bg-url: url('assets/stage_bg.webp');
 }
 
 * {
@@ -49,11 +49,11 @@ body {
   background-image: var(--stage-bg-url);
   background-size: cover;
   background-position: center;
-  filter: blur(22px) brightness(0.32) saturate(1.25);
-  transform: scale(1.06);
+  filter: blur(18px) brightness(0.32) saturate(1.2);
+  transform: scale(1.06) translateZ(0);
   pointer-events: none;
   z-index: 0;
-  transition: background-image 0.35s ease;
+  contain: strict;
 }
 
 .canvas-viewport {
@@ -178,7 +178,7 @@ html:active-view-transition-type(backward)::view-transition-new(root) {
   box-shadow: 0 0 8px var(--accent-green);
 }
 
-/* --- Pilule flottante en combat --- */
+/* --- Pilule flottante en combat (sans backdrop-filter pour eviter le re-flou 60 FPS sur le canvas) --- */
 .fight-hud-bar {
   position: absolute;
   top: 10px;
@@ -189,9 +189,9 @@ html:active-view-transition-type(backward)::view-transition-new(root) {
   gap: 6px;
   padding: 4px 6px;
   border-radius: 999px;
-  background: rgba(8, 12, 26, 0.62);
-  backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(8, 12, 26, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  contain: layout style paint;
 }
 
 .fight-hud-bar[hidden] {
@@ -226,7 +226,7 @@ html:active-view-transition-type(backward)::view-transition-new(root) {
   font-weight: bold;
 }
 
-/* --- Barre flottante Training Mode --- */
+/* --- Barre flottante Training Mode (sans backdrop-filter sur le canvas 60 FPS) --- */
 .training-toolbar {
   position: absolute;
   top: 10px;
@@ -237,11 +237,11 @@ html:active-view-transition-type(backward)::view-transition-new(root) {
   align-items: center;
   gap: 6px;
   max-width: calc(100dvw - 290px);
-  background: rgba(10, 18, 34, 0.82);
-  backdrop-filter: blur(8px);
+  background: rgba(10, 18, 34, 0.92);
   border: 1px solid rgba(56, 189, 248, 0.42);
   border-radius: 10px;
   padding: 5px 9px;
+  contain: layout style paint;
 }
 
 .training-toolbar[hidden] {

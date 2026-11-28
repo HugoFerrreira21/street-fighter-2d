@@ -614,6 +614,68 @@
         } else if (ev.type === 'dodge') {
           if (ev.ownerId) this.triggerSquash(ev.ownerId, 1.18, 0.84, 2);
           this.spawnSparks(ev.x, ev.y, '#e0f2fe', 9, 'star');
+        } else if (ev.type === 'yu_wheel_open') {
+          // Roue crantée des masques : anneau doré qui s'ouvre autour de Yù
+          if (!use3DFX) {
+            this.spawnStarburst(ev.x, ev.y, '#fde68a', '#b45309', 24);
+            this.spawnSparks(ev.x, ev.y, '#fbbf24', 7, 'circle');
+          }
+        } else if (ev.type === 'yu_mask_change') {
+          const maskColor = (C.YU_MASK_COLORS && C.YU_MASK_COLORS[ev.mask]) || '#fbbf24';
+          if (!use3DFX) {
+            this.spawnStarburst(ev.x, ev.y, '#ffffff', maskColor, 32);
+            this.spawnSparks(ev.x, ev.y, maskColor, 10, 'star');
+          }
+          if (ev.ownerId) this.triggerSquash(ev.ownerId, 0.9, 1.12, 3);
+        } else if (ev.type === 'yu_mask_break') {
+          const maskColor = (C.YU_MASK_COLORS && C.YU_MASK_COLORS[ev.mask]) || '#fbbf24';
+          if (!use3DFX) {
+            this.spawnStarburst(ev.x, ev.y, '#e2e8f0', maskColor, 40);
+            this.spawnSparks(ev.x, ev.y, maskColor, 14, 'star');
+            this.spawnSparks(ev.x, ev.y, '#94a3b8', 10, 'smoke');
+          }
+          if (ev.ownerId) this.triggerSquash(ev.ownerId, 1.16, 0.86, 3);
+        } else if (ev.type === 'yu_mask_denied') {
+          if (!use3DFX) this.spawnSparks(ev.x, ev.y, '#64748b', 6, 'smoke');
+        } else if (ev.type === 'yu_heavy_fired') {
+          if (!use3DFX) {
+            this.spawnStarburst(ev.x, ev.y, '#fde68a', '#b45309', 30);
+            this.spawnSparks(ev.x, ev.y, '#b45309', 10, 'star');
+          }
+          if (ev.ownerId) this.triggerSquash(ev.ownerId, 1.2, 0.84, 3);
+        } else if (ev.type === 'yu_ground_burst') {
+          const burstColor = (C.YU_MASK_COLORS && C.YU_MASK_COLORS.bear) || '#b45309';
+          if (!use3DFX) {
+            this.spawnStarburst(ev.x, ev.y, '#fde68a', burstColor, 44);
+            this.spawnSparks(ev.x, ev.y - 6, burstColor, 16, 'circle');
+            this.spawnSparks(ev.x, ev.y - 6, '#e2e8f0', 8, 'smoke');
+          }
+        } else if (ev.type === 'yu_clone_spawn' || ev.type === 'yu_decoy_spawn') {
+          const foxColor = (C.YU_MASK_COLORS && C.YU_MASK_COLORS.fox) || '#f97316';
+          if (!use3DFX) {
+            this.spawnStarburst(ev.x, ev.y, '#fed7aa', foxColor, 26);
+            this.spawnSparks(ev.x, ev.y, foxColor, 9, 'star');
+          }
+        } else if (ev.type === 'yu_decoy_burst') {
+          const foxColor = (C.YU_MASK_COLORS && C.YU_MASK_COLORS.fox) || '#f97316';
+          if (!use3DFX) {
+            this.spawnStarburst(ev.x, ev.y, '#ffffff', foxColor, 34);
+            this.spawnSparks(ev.x, ev.y, foxColor, 12, 'star');
+          }
+        } else if (ev.type === 'yu_ghost_spawn') {
+          const foxColor = (C.YU_MASK_COLORS && C.YU_MASK_COLORS.fox) || '#f97316';
+          if (!use3DFX) {
+            this.spawnStarburst(ev.x, ev.y, '#fff7ed', foxColor, 38);
+            this.spawnSparks(ev.x, ev.y, foxColor, 14, 'star');
+          }
+        } else if (ev.type === 'yu_super_masks') {
+          if (!use3DFX) {
+            this.spawnStarburst(ev.x, ev.y, '#ffffff', '#fbbf24', 58);
+            this.spawnSparks(ev.x, ev.y, '#fbbf24', 22, 'star');
+          }
+        } else if (ev.type === 'yu_super_wave') {
+          const waveColor = (C.YU_MASK_COLORS && C.YU_MASK_COLORS[ev.mask]) || '#fbbf24';
+          if (!use3DFX) this.spawnSparks(ev.x, ev.y, waveColor, 6, 'star');
         }
       }
     }

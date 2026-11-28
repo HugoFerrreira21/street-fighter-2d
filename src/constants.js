@@ -70,6 +70,32 @@
     CHARLOTTE_DUO_DAMAGE_MULT: 0.45,
     CHARLOTTE_DUO_RANGE_BONUS: 30,
 
+    // Yu Mechanics (Artémis · The Hunter — Masques animaux temporaires)
+    YU_MASKS: ['bear', 'wolf', 'eagle', 'fox'],
+    YU_MASK_NAMES: { bear: 'Ours', wolf: 'Loup', eagle: 'Aigle', fox: 'Renard' },
+    // Couleurs officielles du set : Ours marron, Loup noir/gris, Aigle blanc, Renard orange
+    YU_MASK_COLORS: { bear: '#b45309', wolf: '#4b5563', eagle: '#f8fafc', fox: '#f97316' },
+    YU_MASK_DURATION_FRAMES: 300, // 5 s portés avant que le masque ne se brise
+    YU_MASK_WHEEL_FRAMES: 150, // Durée d'ouverture de la roue crantée (Normal Bas) : 2,5 s pour viser
+    YU_MASK_WHEEL_HOLD_FRAME: 12, // Une direction MAINTENUE 0,2 s valide le masque (le Bas sert à ouvrir)
+    YU_MASK_WHEEL_LOCK_FRAMES: 8, // Après validation, on avale les entrées pour ne pas sauter/marcher
+    YU_MASK_WHEEL_SLOTS: { up: 0, right: 1, down: 2, left: 3 }, // direction -> index de masque
+    YU_HEAVY_ARROW_RECHARGE_FRAMES: 540, // 9 s (flèche lourde de l'Ours, visible dans le dos)
+    YU_WOLF_SLOW_FRAMES: 90, // 1.5 s de ralentissement appliqué par le masque Loup
+    YU_FOX_DECOY_FRAMES: 180, // 3 s : clone leurre immobile
+    YU_FOX_CLONE_FRAMES: 42, // Durée du clone laissé par la feinte dans le dos
+    YU_FOX_GHOST_FRAMES: 300, // 5 s : double fantomatique qui tire en rafale
+    YU_FOX_GHOST_INTERVAL: 20, // Une salve toutes les 20 frames
+    YU_FOX_STUN_FRAMES: 90, // 1.5 s de stun à l'apparition du double
+    YU_SUPER_DURATION_FRAMES: 270, // 4.5 s de Pluie des 4 Masques
+    YU_SUPER_INVULN_FRAMES: 34, // Invincibilité de démarrage pendant la flèche vers le ciel
+    YU_SUPER_WAVES: [
+      { mask: 'fox', start: 14, end: 64, every: 8, illusion: true },
+      { mask: 'wolf', start: 84, end: 130, every: 7 },
+      { mask: 'eagle', start: 150, end: 194, every: 9 },
+      { mask: 'bear', start: 214, end: 250, every: 11 },
+    ],
+
     // Etats des combattants
     STATE: {
       IDLE: 'IDLE',
@@ -86,6 +112,7 @@
       WAKEUP: 'WAKEUP',
       KO: 'KO',
       VICTORY: 'VICTORY',
+      MASK_WHEEL: 'MASK_WHEEL',
     },
 
     // Phases de match

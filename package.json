@@ -7,9 +7,11 @@
     "test": "tests"
   },
   "scripts": {
-    "test": "node --test tests/engine.test.js tests/netcode.test.js",
+    "test": "node --test tests/engine.test.js tests/netcode.test.js tests/yu.test.js tests/yu_fx3d.test.mjs tests/yu_actor_3d.test.mjs tests/yu_3d_wiring.test.js",
     "start": "node tools/signaling_server.js",
-    "signal": "node tools/signaling_server.js --port 8787"
+    "signal": "node tools/signaling_server.js --port 8787",
+    "optimize-assets": "node tools/optimize_assets.js",
+    "test:3d": "node --test tests/yu_fx3d.test.mjs tests/yu_actor_3d.test.mjs tests/yu_3d_wiring.test.js"
   },
   "keywords": [],
   "author": "",

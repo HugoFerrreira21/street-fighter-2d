@@ -13,6 +13,8 @@ const {
   SignalingClient,
   encodeInput,
   decodeInput,
+  encodeInputPacketBinary,
+  decodeInputPacketBinary,
 } = require('../src/netcode');
 const { createServer } = require('../tools/signaling_server');
 
@@ -414,6 +416,75 @@ test('7. WebRTCPeerTransport SDP Base64 + Serveur de signalisation HTTP/SSE (cre
       hostEvents.some((e) => e.type === 'answer' && e.payload && e.payload.sdp === 'dummy-answer'),
       'L hote doit recevoir le message relaye via SSE'
     );
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('8. Encodage binaire compact des paquets d inputs + reception binaire RollbackSession', () => {
+  const pkt = {
+    t: 'in',
+    f: 142,
+    m: [0x1fff, 0x0045, 0x0000, 0x0301, 0x0402, 0x0800],
+    ack: 138,
+    lf: 140,
+  };
+  const bin = encodeInputPacketBinary(pkt);
+  assert.ok(bin instanceof Uint8Array);
+  assert.equal(bin.byteLength, 14 + pkt.m.length * 2, 'Taille binaire compacte (26 octets)');
+  assert.deepEqual(decodeInputPacketBinary(bin), pkt);
+  assert.deepEqual(decodeInputPacketBinary(bin.buffer), pkt);
+
+  // Verification dans RollbackSession.receivePacket(Uint8Array)
+  const eng = new FightEngine({ p1Char: 'sonya', p2Char: 'charlotte' });
+  const session = new RollbackSession({ engine: eng, localPlayer: 'p1', inputDelay: 2 });
+  for (let i = 0; i < 4; i++) session.tick(emptyInput());
+  session.receivePacket(encodeInputPacketBinary({ t: 'in', f: 3, m: [1, 1, 0, 0], ack: 2, lf: 3 }));
+  assert.equal(session.remoteFrame, 3);
+  assert.equal(session.getStats().connected, true);
+});
+
+test('9. Serveur statique : compression gzip/brotli, ETag 304 Not Modified et Cache-Control binaire', async () => {
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // Requete HTTP brute pour verifier les en-tetes Content-Encoding, ETag et 304
+    const getRaw = (reqPath, headers = {}) =>
+      new Promise((resolve, reject) => {
+        const req = http.get(`${baseUrl}${reqPath}`, { headers }, (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () =>
+            resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) })
+          );
+        });
+        req.on('error', reject);
+      });
+
+    const jsRes = await getRaw('/src/engine.js', { 'Accept-Encoding': 'br, gzip' });
+    assert.equal(jsRes.status, 200);
+    assert.equal(jsRes.headers['content-encoding'], 'br');
+    assert.ok(jsRes.headers.etag, 'ETag doit etre present');
+    assert.equal(jsRes.headers['cache-control'], 'no-cache');
+
+    // Revalidation 304 via If-None-Match
+    const notMod = await getRaw('/src/engine.js', {
+      'Accept-Encoding': 'br, gzip',
+      'If-None-Match': jsRes.headers.etag,
+    });
+    assert.equal(notMod.status, 304);
+    assert.equal(notMod.body.length, 0);
+
+    // Asset binaire optimise (.glb) -> cache long terme sans recompression
+    const glbRes = await getRaw('/assets/animations/ual_combat.glb', {
+      'Accept-Encoding': 'br, gzip',
+    });
+    assert.equal(glbRes.status, 200);
+    assert.equal(glbRes.headers['content-encoding'], undefined);
+    assert.match(glbRes.headers['cache-control'], /max-age=86400/);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

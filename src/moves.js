@@ -1749,6 +1749,17 @@
     },
   };
 
+  // ---------------------------------------------------------------------------
+  // YU (ARTÉMIS · THE HUNTER) — set complet isolé dans src/moves_yu.js :
+  // 4 normaux à chaîne (flèche simple / corps à corps à l'arc / pluie / roue des masques),
+  // 16 spéciaux (4 par masque animal) et le Super Pluie des 4 Masques en 4 vagues.
+  // ---------------------------------------------------------------------------
+  const YU_MOVES =
+    typeof module !== 'undefined' && module.exports
+      ? require('./moves_yu')
+      : root.SF.MOVES_YU || {};
+  Object.assign(MOVES, YU_MOVES);
+
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = MOVES;
   } else {

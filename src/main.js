@@ -676,7 +676,10 @@
       vrmLoadingFill.style.width = `${progress.done ? 100 : pct}%`;
 
       if (progress.done || progress.failed) {
-        if (progress.done) applyStageVisuals(selectedStageId);
+        if (progress.done) {
+          applyStageVisuals(selectedStageId);
+          preloadSelectedMatchup();
+        }
         vrmFadeTimer = setTimeout(() => {
           vrmLoadingEl.classList.add('fade-out');
           vrmHideTimer = setTimeout(() => {
@@ -797,9 +800,79 @@
       }
     }
 
-    // --- Screen 2: Character Select ---
-    function renderCharSelect() {
+    function preloadSelectedMatchup() {
+      const vrm = root.SF && root.SF.vrmStage;
+      if (vrm && typeof vrm.preloadMatchup === 'function') {
+        vrm.preloadMatchup(selectedP1, selectedP2);
+      }
+    }
+
+    // --- Screen 2: Character Select (construction DOM unique, zero innerHTML reset au clic) ---
+    let charRosterBuilt = false;
+    const charButtons = { p1: new Map(), p2: new Map() };
+
+    function ensureCharRosterDOM() {
+      if (charRosterBuilt) return;
+      charRosterBuilt = true;
       const charList = Object.values(CHARACTERS);
+
+      function buildRoster(container, map, isP2) {
+        container.innerHTML = '';
+        for (const ch of charList) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'char-btn';
+          btn.dataset.charId = ch.id;
+          const thumbBase =
+            ch.id === 'sonya'
+              ? 'assets/sprites/sonya_idle'
+              : ch.id === 'charlotte'
+                ? 'assets/sprites/charlotte_idle'
+                : ch.id === 'yu'
+                  ? 'assets/sprites/yu_idle'
+                  : 'assets/sprites/ryu_idle';
+          btn.innerHTML = `
+            <div class="char-btn-row">
+              <img class="char-thumb" src="${thumbBase}.webp" alt="${ch.name}" width="56" height="56" loading="lazy" decoding="async" />
+              <div class="char-btn-meta">
+                <span class="char-btn-name">
+                  <span class="char-dot" style="background:${ch.color}"></span>
+                  ${ch.name}
+                </span>
+                <span class="char-btn-sub">${ch.archetype} · ${ch.maxHealth} PV</span>
+              </div>
+            </div>
+          `;
+          const img = btn.querySelector('img');
+          if (img) {
+            img.addEventListener(
+              'error',
+              () => {
+                img.src = `${thumbBase}.png`;
+              },
+              { once: true }
+            );
+          }
+          btn.addEventListener('click', () => {
+            unlockAudio();
+            playUiSfx('select');
+            if (isP2) selectedP2 = ch.id;
+            else selectedP1 = ch.id;
+            persistSettings();
+            preloadSelectedMatchup();
+            renderCharSelect();
+          });
+          container.appendChild(btn);
+          map.set(ch.id, btn);
+        }
+      }
+
+      buildRoster(p1RosterEl, charButtons.p1, false);
+      buildRoster(p2RosterEl, charButtons.p2, true);
+    }
+
+    function renderCharSelect() {
+      ensureCharRosterDOM();
       const modeNames = {
         pve: '1P vs IA',
         local2p: '2P Local',
@@ -815,44 +888,20 @@
       else if (mode === 'online') p2ColTitleEl.textContent = 'ADVERSAIRE (EN LIGNE)';
       else p2ColTitleEl.textContent = 'JOUEUR 2 (LOCAL)';
 
-      function fillRoster(container, currentId, isP2) {
-        container.innerHTML = '';
-        for (const ch of charList) {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className =
-            'char-btn' + (ch.id === currentId ? (isP2 ? ' selected-p2' : ' selected') : '');
-          const thumbSrc =
-            ch.id === 'sonya'
-              ? 'assets/sprites/sonya_idle.png'
-              : ch.id === 'charlotte'
-                ? 'assets/sprites/charlotte_idle.png'
-                : 'assets/sprites/ryu_idle.png';
-          btn.innerHTML = `
-            <div class="char-btn-row">
-              <img class="char-thumb" src="${thumbSrc}" alt="${ch.name}" />
-              <div class="char-btn-meta">
-                <span class="char-btn-name">
-                  <span class="char-dot" style="background:${ch.color}"></span>
-                  ${ch.name}
-                </span>
-                <span class="char-btn-sub">${ch.archetype} · ${ch.maxHealth} PV</span>
-              </div>
-            </div>
-          `;
-          btn.addEventListener('click', () => {
-            unlockAudio();
-            playUiSfx('select');
-            if (isP2) selectedP2 = ch.id;
-            else selectedP1 = ch.id;
-            persistSettings();
-            renderCharSelect();
-          });
-          container.appendChild(btn);
-        }
+      for (const [id, btn] of charButtons.p1.entries()) {
+        const active = id === selectedP1;
+        btn.classList.toggle('selected', active);
+        btn.setAttribute('aria-pressed', String(active));
+      }
+      for (const [id, btn] of charButtons.p2.entries()) {
+        const active = id === selectedP2;
+        btn.classList.toggle('selected-p2', active);
+        btn.setAttribute('aria-pressed', String(active));
       }
 
       function fillSummary(ul, charId) {
+        if (ul.dataset.charId === charId) return;
+        ul.dataset.charId = charId;
         const ch = CHARACTERS[charId];
         ul.innerHTML = '';
         for (const line of ch.summary) {
@@ -862,48 +911,47 @@
         }
       }
 
-      fillRoster(p1RosterEl, selectedP1, false);
-      fillRoster(p2RosterEl, selectedP2, true);
       fillSummary(p1SummaryEl, selectedP1);
       fillSummary(p2SummaryEl, selectedP2);
+      preloadSelectedMatchup();
     }
 
-    // --- Screen 3: Stage Select ---
-    function renderStageSelect() {
-      const p1Def = CHARACTERS[selectedP1] || CHARACTERS.sonya;
-      const p2Def = CHARACTERS[selectedP2] || CHARACTERS.ryu;
-      stageMatchupPill.textContent = `${p1Def.name} vs ${p2Def.name}`;
+    // --- Screen 3: Stage Select (construction DOM unique, zero innerHTML reset au clic) ---
+    let stageGridBuilt = false;
+    const stageCards = new Map();
 
-      const activeStage = STAGE_MAP[selectedStageId] || STAGES[0];
-      if (activeStage) {
-        selectedStageId = activeStage.id;
-        stageHeroImg.src = activeStage.bgSrc || 'assets/stage_bg.jpg';
-        stageHeroImg.alt = activeStage.name;
-        stageHeroChar.textContent = activeStage.character || '';
-        stageHeroName.textContent = activeStage.name;
-        stageHeroSub.textContent = activeStage.subtitle || '';
-        if (stageHeroPreview) {
-          stageHeroPreview.style.setProperty('--stage-accent', activeStage.accent || '#f472b6');
-        }
-      }
-
+    function ensureStageGridDOM() {
+      if (stageGridBuilt) return;
+      stageGridBuilt = true;
       stageGridEl.innerHTML = '';
+
       for (const stage of STAGES) {
         const btn = document.createElement('button');
         btn.type = 'button';
-        const isSelected = stage.id === selectedStageId;
-        btn.className = 'stage-card' + (isSelected ? ' selected' : '');
+        btn.className = 'stage-card';
         btn.setAttribute('role', 'radio');
-        btn.setAttribute('aria-checked', String(isSelected));
+        btn.setAttribute('aria-checked', 'false');
         btn.style.setProperty('--stage-accent', stage.accent || '#f472b6');
 
+        const src = stage.bgSrc || 'assets/stage_bg.webp';
+        const fallback = stage.bgFallbackSrc || 'assets/stage_bg.jpg';
         btn.innerHTML = `
-          <img class="stage-card-thumb" src="${stage.bgSrc || 'assets/stage_bg.jpg'}" alt="${stage.name}" loading="lazy" />
+          <img class="stage-card-thumb" src="${src}" alt="${stage.name}" width="240" height="135" loading="lazy" decoding="async" />
           <div class="stage-card-meta">
             <span class="stage-card-name">${stage.name}</span>
             <span class="stage-card-char">${stage.character}</span>
           </div>
         `;
+        const img = btn.querySelector('img');
+        if (img && fallback !== src) {
+          img.addEventListener(
+            'error',
+            () => {
+              img.src = fallback;
+            },
+            { once: true }
+          );
+        }
 
         btn.addEventListener('click', () => {
           unlockAudio();
@@ -914,7 +962,44 @@
         });
 
         stageGridEl.appendChild(btn);
+        stageCards.set(stage.id, btn);
       }
+    }
+
+    function renderStageSelect() {
+      ensureStageGridDOM();
+      const p1Def = CHARACTERS[selectedP1] || CHARACTERS.sonya;
+      const p2Def = CHARACTERS[selectedP2] || CHARACTERS.ryu;
+      stageMatchupPill.textContent = `${p1Def.name} vs ${p2Def.name}`;
+
+      const activeStage = STAGE_MAP[selectedStageId] || STAGES[0];
+      if (activeStage) {
+        selectedStageId = activeStage.id;
+        const heroSrc = activeStage.bgSrc || 'assets/stage_bg.webp';
+        if (stageHeroImg.getAttribute('src') !== heroSrc) {
+          stageHeroImg.onerror = activeStage.bgFallbackSrc
+            ? () => {
+                stageHeroImg.onerror = null;
+                stageHeroImg.src = activeStage.bgFallbackSrc;
+              }
+            : null;
+          stageHeroImg.src = heroSrc;
+        }
+        stageHeroImg.alt = activeStage.name;
+        stageHeroChar.textContent = activeStage.character || '';
+        stageHeroName.textContent = activeStage.name;
+        stageHeroSub.textContent = activeStage.subtitle || '';
+        if (stageHeroPreview) {
+          stageHeroPreview.style.setProperty('--stage-accent', activeStage.accent || '#f472b6');
+        }
+      }
+
+      for (const [id, btn] of stageCards.entries()) {
+        const isSelected = id === selectedStageId;
+        btn.classList.toggle('selected', isSelected);
+        btn.setAttribute('aria-checked', String(isSelected));
+      }
+      preloadSelectedMatchup();
     }
 
     // --- Launch Match ---
@@ -1772,12 +1857,17 @@
       teardownNetwork(false);
     });
 
-    // --- Main Simulation & Render Loop ---
+    // --- Main Simulation & Render Loop (unique rAF + pause rendu hors combat) ---
+    const renderExtra = {};
     function tick(now) {
       if (!loopRunning) return;
       if (!lastTime) lastTime = now;
       const elapsed = Math.min(0.1, (now - lastTime) / 1000);
       lastTime = now;
+
+      if (typeof input.poll === 'function') {
+        input.poll();
+      }
 
       const inMenu = currentScreen !== 'fight' || isAnyDialogOpen();
       const simBlocked = paused || inMenu || isMatchEndActive();
@@ -1815,24 +1905,20 @@
           showMatchEndOverlay();
         }
       } else {
-        if (typeof input.getP1Input === 'function') {
-          input.getP1Input(true);
-        }
+        input.wheelSuperPulse = false;
       }
 
       if (typeof audio.setMusicState === 'function') {
         audio.setMusicState(engine, inMenu || isMatchEndActive(), paused);
       }
 
-      const renderExtra = {};
-      if (mode === 'training' && training) {
-        renderExtra.trainingState = training.getHudState();
-      }
-      if (mode === 'online' && rollbackSession) {
-        renderExtra.netStats = rollbackSession.getStats();
+      // Ne rend Canvas 2D + WebGL VRM que sur l'ecran de combat (zero charge GPU dans les menus plein ecran)
+      if (currentScreen === 'fight') {
+        renderExtra.trainingState = mode === 'training' && training ? training.getHudState() : null;
+        renderExtra.netStats = mode === 'online' && rollbackSession ? rollbackSession.getStats() : null;
+        renderer.render(engine, paused && !inMenu && !isMatchEndActive(), renderExtra);
       }
 
-      renderer.render(engine, paused && !inMenu && !isMatchEndActive(), renderExtra);
       rafId = requestAnimationFrame(tick);
     }
 

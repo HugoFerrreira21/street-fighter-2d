@@ -22,6 +22,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const os = require('node:os');
+const zlib = require('node:zlib');
 
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -40,14 +41,31 @@ const MIME_TYPES = {
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.webp': 'image/webp',
+  '.avif': 'image/avif',
   '.vrm': 'model/gltf-binary',
   '.vrma': 'model/gltf-binary',
   '.glb': 'model/gltf-binary',
   '.gltf': 'model/gltf+json',
+  '.bin': 'application/octet-stream',
   '.wasm': 'application/wasm',
   '.txt': 'text/plain; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8',
 };
+
+const COMPRESSIBLE_EXTS = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.gltf', '.txt', '.md']);
+const LONG_CACHE_EXTS = new Set([
+  '.vrm',
+  '.vrma',
+  '.glb',
+  '.bin',
+  '.webp',
+  '.avif',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.ico',
+  '.wasm',
+]);
 
 function generateRoomCode(rooms) {
   for (let attempt = 0; attempt < 32; attempt++) {
@@ -318,11 +336,41 @@ function createServer(options = {}) {
 
       const ext = path.extname(filePath).toLowerCase();
       const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-      res.writeHead(200, {
+      const etag = `W/"${stats.size.toString(16)}-${Math.floor(stats.mtimeMs).toString(16)}"`;
+      const cacheControl = LONG_CACHE_EXTS.has(ext)
+        ? 'public, max-age=86400'
+        : 'no-cache';
+
+      if (req.headers['if-none-match'] === etag) {
+        res.writeHead(304, {
+          ETag: etag,
+          'Cache-Control': cacheControl,
+        });
+        res.end();
+        return;
+      }
+
+      const acceptEnc = String(req.headers['accept-encoding'] || '');
+      const shouldCompress = COMPRESSIBLE_EXTS.has(ext) && stats.size >= 1024;
+      let encoding = null;
+      if (shouldCompress) {
+        if (acceptEnc.includes('br')) encoding = 'br';
+        else if (acceptEnc.includes('gzip')) encoding = 'gzip';
+      }
+
+      const headers = {
         'Content-Type': contentType,
-        'Content-Length': stats.size,
-        'Cache-Control': ext === '.vrm' || ext === '.vrma' ? 'public, max-age=3600' : 'no-cache',
-      });
+        'Cache-Control': cacheControl,
+        ETag: etag,
+        Vary: 'Accept-Encoding',
+      };
+      if (encoding) {
+        headers['Content-Encoding'] = encoding;
+      } else {
+        headers['Content-Length'] = stats.size;
+      }
+
+      res.writeHead(200, headers);
 
       if (req.method === 'HEAD') {
         res.end();
@@ -334,7 +382,17 @@ function createServer(options = {}) {
         if (!res.headersSent) res.writeHead(500);
         res.end();
       });
-      stream.pipe(res);
+
+      if (encoding === 'br') {
+        const br = zlib.createBrotliCompress({
+          params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 },
+        });
+        stream.pipe(br).pipe(res);
+      } else if (encoding === 'gzip') {
+        stream.pipe(zlib.createGzip({ level: 6 })).pipe(res);
+      } else {
+        stream.pipe(res);
+      }
     });
   });
 

@@ -15,9 +15,10 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { VRMLoaderPlugin } from '@pixiv/three-vrm';
-import { SonyaFX3DManager } from './sonya_fx3d.js';
-import { CharlotteFX3DManager } from './charlotte_fx3d.js';
+import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+import { SonyaFX3DManager } from './sonya_fx3d.mjs';
+import { CharlotteFX3DManager } from './charlotte_fx3d.mjs';
+import { YuFX3DManager } from './yu_fx3d.mjs?v=3';
 
 const PIXELS_PER_METER = 114;
 const CAMERA_FOV_DEG = 18;
@@ -25,12 +26,35 @@ const SOLE_HEIGHT_METERS = 0.056; // Epaisseur de la semelle (toe -> sol)
 const BASE_YAW = Math.PI * 0.43;  // Profil 3/4 dynamique facon Smash Bros / SF6
 
 const MODEL_PATHS = {
+  sonya: 'assets/models/SonyaV2.opt.vrm',
+  charlotte: 'assets/models/CharlotteV1.opt.vrm',
+  charles: 'assets/models/CharlesV1.opt.vrm',
+  yu: 'assets/models/YUV1.vrm',
+};
+
+const MODEL_FALLBACK_PATHS = {
   sonya: 'assets/models/SonyaV2.vrm',
   charlotte: 'assets/models/CharlotteV1.vrm',
   charles: 'assets/models/CharlesV1.vrm',
+  yu: 'assets/models/YUV1.vrm',
 };
 
-const SUPPORTED_VRM_CHARS = new Set(['sonya', 'charlotte']);
+const ANIM_LIB_PATH = 'assets/animations/ual_combat.glb';
+const ANIM_LIB_FALLBACK_PATH = 'assets/animations/ual_standard.gltf';
+
+// FX 3D (arc + fleches sculptes dans Blender, un jeu de meshes par masque animal)
+const YU_BOW_PATH = 'assets/models/yu_bow.glb';
+const YU_ARROW_PATH = 'assets/models/yu_arrow.glb';
+
+async function yieldToMain() {
+  if (typeof scheduler !== 'undefined' && typeof scheduler.yield === 'function') {
+    return scheduler.yield();
+  }
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+// Sonya, Charlotte et Yu sont rendus en VRM 3D temps reel (Ryu-Proto reste en sprites 2D).
+const SUPPORTED_VRM_CHARS = new Set(['sonya', 'charlotte', 'yu']);
 
 // Correspondance exacte des 52 os humains de ual_standard.gltf (Rigify) vers VRM 1.0 Humanoid
 const UAL_TO_VRM_BONES = {
@@ -187,6 +211,42 @@ const MOVE_MOCAP_MAP = {
 
   // Super Art : Sync Duo 10s (Charles)
   charlotte_super_duo: { clip: 'Dance_Loop', impactStart: 0.18, impactEnd: 0.78, crouchDrop: 0, duoPose: true },
+
+  // === YU (Artémis · The Hunter) — 33 coups : normaux à chaîne + 16 spéciaux de masque ===
+  // Le relâchement de corde (spawn moteur) tombe dans la fenêtre d'impact [impactStart, impactEnd].
+  yu_neutral_1: { clip: 'Yu_Bow_Shoot', impactStart: 0.42, impactEnd: 0.58, crouchDrop: 0, bowDraw: true },
+  yu_neutral_2: { clip: 'Yu_Bow_Shoot', impactStart: 0.44, impactEnd: 0.6, crouchDrop: 0, bowDraw: true },
+  yu_neutral_3: { clip: 'Yu_Bow_Shoot', impactStart: 0.44, impactEnd: 0.64, crouchDrop: 0, bowDraw: true },
+  yu_side_1: { clip: 'Yu_Bow_Swing', impactStart: 0.3, impactEnd: 0.58, crouchDrop: 0, bowDraw: true, meleeBow: true },
+  yu_side_2: { clip: 'Yu_Bow_Swing', impactStart: 0.32, impactEnd: 0.6, crouchDrop: 0, bowDraw: true, meleeBow: true, yawTwist: 0.24 },
+  yu_side_3: { clip: 'Yu_Bow_Point_Blank', impactStart: 0.34, impactEnd: 0.64, crouchDrop: 0, bowDraw: true, pointBlank: true },
+  yu_up_1: { clip: 'Yu_Bow_Shoot_Up', impactStart: 0.4, impactEnd: 0.62, crouchDrop: 0, bowDraw: true },
+  yu_up_2: { clip: 'Yu_Bow_Shoot_Up', impactStart: 0.4, impactEnd: 0.64, crouchDrop: 0, bowDraw: true },
+  yu_up_3: { clip: 'Yu_Bow_Shoot_Up', impactStart: 0.38, impactEnd: 0.68, crouchDrop: 0, bowDraw: true, pitchUp: -0.12 },
+  yu_down: { clip: 'Yu_Mask_Switch', impactStart: 0.2, impactEnd: 0.8, crouchDrop: 0, maskSwap: true },
+  yu_jump_light: { clip: 'Yu_Bow_Shoot', impactStart: 0.38, impactEnd: 0.6, crouchDrop: 0, bowDraw: true },
+  yu_jump_heavy: { clip: 'Yu_Bow_Shoot_Up', impactStart: 0.4, impactEnd: 0.64, crouchDrop: 0, bowDraw: true },
+  yu_bear_neutral: { clip: 'Yu_Bow_Shoot', impactStart: 0.42, impactEnd: 0.7, crouchDrop: 0, bowDraw: true, heavyShot: true },
+  yu_bear_side: { clip: 'Yu_Bow_Shoot', impactStart: 0.4, impactEnd: 0.66, crouchDrop: 0, bowDraw: true, heavyShot: true, yawTwist: 0.3 },
+  yu_bear_down: { clip: 'Yu_Bow_Shoot_Low', impactStart: 0.4, impactEnd: 0.66, crouchDrop: 0.14, bowDraw: true, heavyShot: true },
+  yu_bear_up: { clip: 'Yu_Bow_Shoot_Up', impactStart: 0.4, impactEnd: 0.68, crouchDrop: 0, bowDraw: true, heavyShot: true, pitchUp: -0.18 },
+  yu_wolf_neutral: { clip: 'Yu_Bow_Shoot', impactStart: 0.36, impactEnd: 0.56, crouchDrop: 0, bowDraw: true },
+  yu_wolf_side: { clip: 'Yu_Bow_Shoot', impactStart: 0.32, impactEnd: 0.56, crouchDrop: 0, bowDraw: true, yawTwist: 0.28 },
+  yu_wolf_down: { clip: 'Yu_Bow_Shoot', impactStart: 0.38, impactEnd: 0.58, crouchDrop: 0, bowDraw: true },
+  yu_wolf_up: { clip: 'Yu_Bow_Shoot_Up', impactStart: 0.3, impactEnd: 0.54, crouchDrop: 0, bowDraw: true, pitchUp: -0.14 },
+  yu_eagle_neutral: { clip: 'Yu_Bow_Shoot', impactStart: 0.4, impactEnd: 0.6, crouchDrop: 0, bowDraw: true },
+  yu_eagle_side: { clip: 'Yu_Bow_Shoot_Up', impactStart: 0.38, impactEnd: 0.66, crouchDrop: 0, bowDraw: true, pitchUp: -0.1 },
+  yu_eagle_down: { clip: 'Yu_Bow_Shoot_Up', impactStart: 0.38, impactEnd: 0.62, crouchDrop: 0, bowDraw: true, pitchUp: -0.16 },
+  yu_eagle_up: { clip: 'Yu_Bow_Shoot_Up', impactStart: 0.3, impactEnd: 0.58, crouchDrop: 0, bowDraw: true, pitchUp: -0.2, yawSpin: Math.PI },
+  yu_fox_neutral: { clip: 'Yu_Bow_Shoot', impactStart: 0.38, impactEnd: 0.58, crouchDrop: 0, bowDraw: true, maskPose: true },
+  yu_fox_side: { clip: 'Yu_Mask_Switch', impactStart: 0.24, impactEnd: 0.58, crouchDrop: 0, maskPose: true },
+  yu_fox_down: { clip: 'Yu_Trap', impactStart: 0.3, impactEnd: 0.7, crouchDrop: 0.18, maskPose: true },
+  yu_fox_up: { clip: 'Yu_Super_Masks', impactStart: 0.24, impactEnd: 0.7, crouchDrop: 0, maskPose: true },
+  yu_super_four_masks: { clip: 'Yu_Super_Masks', impactStart: 0.24, impactEnd: 0.74, crouchDrop: 0, maskPose: true },
+  yu_super_wave_fox: { clip: 'Yu_Bow_Shoot', impactStart: 0.4, impactEnd: 0.6, crouchDrop: 0, bowDraw: true },
+  yu_super_wave_wolf: { clip: 'Yu_Bow_Shoot', impactStart: 0.4, impactEnd: 0.6, crouchDrop: 0, bowDraw: true },
+  yu_super_wave_eagle: { clip: 'Yu_Bow_Shoot', impactStart: 0.4, impactEnd: 0.6, crouchDrop: 0, bowDraw: true },
+  yu_super_wave_bear: { clip: 'Yu_Bow_Shoot', impactStart: 0.4, impactEnd: 0.6, crouchDrop: 0, bowDraw: true, heavyShot: true },
 };
 
 const IN_PLACE_CLIPS = new Set(['Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Roll', 'Crouch_Idle_Loop']);
@@ -560,6 +620,908 @@ function createCharlotteThrowClips(vrm) {
 }
 
 /**
+ * Clips VRM 1.0 proceduraux dedies a l'arc de Yu (Artemis · The Huntress).
+ *
+ * Meme philosophie que createCharlotteThrowClips : poses asymetriques, anticipation
+ * exageree avant le relachement, frame d'impact explosive (smear dans la fenetre
+ * active) puis accompagnement avec leger overshoot. Les rotations sont exprimees
+ * en Euler 'YXZ' sur les os normalises VRM (X = tangage, Y = vrille, Z = ecart).
+ */
+function createYuBowClips(vrm) {
+  // --- 1. Tir tendu a l'horizontale : armement complet -> relachement fouette -> accompagnement
+  const shoot = buildProceduralVRMClip('Yu_Bow_Shoot', vrm, [
+    {
+      t: 0.0,
+      hipsOffsetY: -0.02,
+      bones: {
+        hips: [0.02, -0.06, 0],
+        spine: [0.03, -0.05, 0],
+        chest: [0.02, -0.06, 0],
+        neck: [0.02, 0.08, 0],
+        head: [0.02, 0.1, 0],
+        leftUpperArm: [-1.32, 0, -0.2],
+        leftLowerArm: [-0.16, 0, 0],
+        leftHand: [0, 0, 0.1],
+        rightUpperArm: [-1.18, 0.26, 0.3],
+        rightLowerArm: [-1.62, 0, 0],
+        rightHand: [0, 0.12, 0],
+        leftUpperLeg: [-0.16, 0, 0.06],
+        leftLowerLeg: [0.2, 0, 0],
+        rightUpperLeg: [0.14, 0, -0.06],
+        rightLowerLeg: [0.18, 0, 0],
+      },
+    },
+    {
+      // Anticipation : corde tiree au maximum, buste recule, epaules en opposition
+      t: 0.28,
+      hipsOffsetY: -0.06,
+      hipsOffsetZ: -0.03,
+      bones: {
+        hips: [0.06, -0.2, 0.03],
+        spine: [0.08, -0.18, 0.03],
+        chest: [0.06, -0.2, 0.04],
+        neck: [0.02, 0.26, 0],
+        head: [0, 0.32, 0],
+        leftUpperArm: [-1.42, 0, -0.24],
+        leftLowerArm: [-0.08, 0, 0],
+        leftHand: [0, 0, 0.14],
+        rightUpperArm: [-1.3, 0.34, 0.46],
+        rightLowerArm: [-1.86, 0, 0],
+        rightHand: [0, 0.2, 0],
+        leftUpperLeg: [-0.24, 0, 0.08],
+        leftLowerLeg: [0.28, 0, 0],
+        rightUpperLeg: [0.2, 0, -0.08],
+        rightLowerLeg: [0.26, 0, 0],
+      },
+    },
+    {
+      // Relachement explosive : la main de corde fusee vers l'arriere, buste vrille vers l'avant
+      t: 0.44,
+      hipsOffsetY: -0.01,
+      hipsOffsetZ: 0.04,
+      bones: {
+        hips: [0.05, 0.24, -0.03],
+        spine: [0.06, 0.22, -0.03],
+        chest: [0.05, 0.24, -0.04],
+        neck: [0, -0.18, 0],
+        head: [0, -0.24, 0],
+        leftUpperArm: [-1.36, 0, -0.16],
+        leftLowerArm: [-0.12, 0, 0],
+        leftHand: [0, 0, 0.06],
+        rightUpperArm: [-0.94, 0.6, 0.82],
+        rightLowerArm: [-1.42, 0, 0],
+        rightHand: [0, -0.18, 0],
+        leftUpperLeg: [-0.3, 0, 0.08],
+        leftLowerLeg: [0.24, 0, 0],
+        rightUpperLeg: [0.26, 0, -0.08],
+        rightLowerLeg: [0.2, 0, 0],
+      },
+    },
+    {
+      // Accompagnement avec overshoot : bras de corde ouvert loin derriere l'epaule
+      t: 0.62,
+      hipsOffsetY: -0.02,
+      hipsOffsetZ: 0.02,
+      bones: {
+        hips: [0.04, 0.3, -0.02],
+        spine: [0.05, 0.26, -0.02],
+        chest: [0.04, 0.3, -0.03],
+        neck: [0, -0.22, 0],
+        head: [0, -0.28, 0],
+        leftUpperArm: [-1.28, 0, -0.22],
+        leftLowerArm: [-0.2, 0, 0],
+        leftHand: [0, 0, 0.1],
+        rightUpperArm: [-0.62, 0.86, 1.02],
+        rightLowerArm: [-0.86, 0, 0],
+        rightHand: [0, -0.3, 0],
+        leftUpperLeg: [-0.22, 0, 0.07],
+        leftLowerLeg: [0.22, 0, 0],
+        rightUpperLeg: [0.18, 0, -0.07],
+        rightLowerLeg: [0.2, 0, 0],
+      },
+    },
+    {
+      t: 1.0,
+      hipsOffsetY: 0,
+      bones: {
+        hips: [0.02, 0, 0],
+        spine: [0.03, 0, 0],
+        chest: [0.02, 0, 0],
+        neck: [0.02, 0, 0],
+        head: [0.02, 0, 0],
+        leftUpperArm: [-1.24, 0, -0.26],
+        leftLowerArm: [-0.24, 0, 0],
+        leftHand: [0, 0, 0.08],
+        rightUpperArm: [-0.9, 0.3, 0.44],
+        rightLowerArm: [-1.3, 0, 0],
+        rightHand: [0, 0, 0],
+        leftUpperLeg: [-0.14, 0, 0.06],
+        leftLowerLeg: [0.18, 0, 0],
+        rightUpperLeg: [0.12, 0, -0.06],
+        rightLowerLeg: [0.16, 0, 0],
+      },
+    },
+  ]);
+
+  // --- 2. Tir cloche vers le ciel : corps cambre, arc pointe vers le haut
+  const shootUp = buildProceduralVRMClip('Yu_Bow_Shoot_Up', vrm, [
+    {
+      t: 0.0,
+      hipsOffsetY: -0.03,
+      bones: {
+        hips: [0.04, -0.04, 0],
+        spine: [0.05, -0.04, 0],
+        chest: [0.04, -0.04, 0],
+        neck: [-0.1, 0.06, 0],
+        head: [-0.14, 0.08, 0],
+        leftUpperArm: [-2.1, 0, -0.18],
+        leftLowerArm: [-0.2, 0, 0],
+        leftHand: [0, 0, 0.12],
+        rightUpperArm: [-1.85, 0.24, 0.28],
+        rightLowerArm: [-1.7, 0, 0],
+        rightHand: [0, 0.12, 0],
+        leftUpperLeg: [-0.2, 0, 0.06],
+        leftLowerLeg: [0.24, 0, 0],
+        rightUpperLeg: [0.16, 0, -0.06],
+        rightLowerLeg: [0.22, 0, 0],
+      },
+    },
+    {
+      // Anticipation : genoux flechis, arc arme vers le ciel, regard fixe en l'air
+      t: 0.28,
+      hipsOffsetY: -0.1,
+      hipsOffsetZ: -0.03,
+      bones: {
+        hips: [0.12, -0.16, 0.03],
+        spine: [0.02, -0.14, 0.03],
+        chest: [-0.1, -0.16, 0.03],
+        neck: [-0.26, 0.2, 0],
+        head: [-0.34, 0.26, 0],
+        leftUpperArm: [-2.36, 0, -0.22],
+        leftLowerArm: [-0.1, 0, 0],
+        leftHand: [0, 0, 0.16],
+        rightUpperArm: [-2.02, 0.3, 0.44],
+        rightLowerArm: [-1.92, 0, 0],
+        rightHand: [0, 0.18, 0],
+        leftUpperLeg: [-0.34, 0, 0.08],
+        leftLowerLeg: [0.48, 0, 0],
+        rightUpperLeg: [-0.12, 0, -0.08],
+        rightLowerLeg: [0.42, 0, 0],
+      },
+    },
+    {
+      // Detente vers le ciel + relachement : le corps se deplie d'un coup
+      t: 0.46,
+      hipsOffsetY: 0.04,
+      hipsOffsetZ: 0.02,
+      bones: {
+        hips: [-0.06, 0.2, -0.03],
+        spine: [-0.16, 0.18, -0.03],
+        chest: [-0.2, 0.2, -0.04],
+        neck: [-0.3, -0.14, 0],
+        head: [-0.38, -0.2, 0],
+        leftUpperArm: [-2.5, 0, -0.14],
+        leftLowerArm: [-0.08, 0, 0],
+        leftHand: [0, 0, 0.06],
+        rightUpperArm: [-1.5, 0.58, 0.86],
+        rightLowerArm: [-1.3, 0, 0],
+        rightHand: [0, -0.2, 0],
+        leftUpperLeg: [-0.16, 0, 0.08],
+        leftLowerLeg: [0.14, 0, 0],
+        rightUpperLeg: [0.2, 0, -0.08],
+        rightLowerLeg: [0.16, 0, 0],
+      },
+    },
+    {
+      t: 0.66,
+      hipsOffsetY: 0.01,
+      bones: {
+        hips: [-0.03, 0.24, -0.02],
+        spine: [-0.1, 0.2, -0.02],
+        chest: [-0.14, 0.24, -0.03],
+        neck: [-0.26, -0.16, 0],
+        head: [-0.34, -0.22, 0],
+        leftUpperArm: [-2.36, 0, -0.2],
+        leftLowerArm: [-0.16, 0, 0],
+        leftHand: [0, 0, 0.1],
+        rightUpperArm: [-0.86, 0.8, 0.96],
+        rightLowerArm: [-0.9, 0, 0],
+        rightHand: [0, -0.28, 0],
+        leftUpperLeg: [-0.14, 0, 0.06],
+        leftLowerLeg: [0.18, 0, 0],
+        rightUpperLeg: [0.14, 0, -0.06],
+        rightLowerLeg: [0.18, 0, 0],
+      },
+    },
+    {
+      t: 1.0,
+      hipsOffsetY: 0,
+      bones: {
+        hips: [0.02, 0, 0],
+        spine: [0.03, 0, 0],
+        chest: [0.02, 0, 0],
+        neck: [-0.02, 0, 0],
+        head: [-0.02, 0, 0],
+        leftUpperArm: [-1.9, 0, -0.24],
+        leftLowerArm: [-0.26, 0, 0],
+        leftHand: [0, 0, 0.08],
+        rightUpperArm: [-1.1, 0.3, 0.42],
+        rightLowerArm: [-1.28, 0, 0],
+        rightHand: [0, 0, 0],
+        leftUpperLeg: [-0.14, 0, 0.06],
+        leftLowerLeg: [0.18, 0, 0],
+        rightUpperLeg: [0.12, 0, -0.06],
+        rightLowerLeg: [0.16, 0, 0],
+      },
+    },
+  ]);
+
+  // --- 3. Tir rase accroupi : appui bas, arc incline vers l'avant
+  const shootLow = buildProceduralVRMClip('Yu_Bow_Shoot_Low', vrm, [
+    {
+      t: 0.0,
+      hipsOffsetY: -0.18,
+      bones: {
+        hips: [0.12, -0.06, 0],
+        spine: [0.14, -0.05, 0],
+        chest: [0.1, -0.06, 0],
+        neck: [0.06, 0.08, 0],
+        head: [0.08, 0.1, 0],
+        leftUpperArm: [-0.86, 0, -0.26],
+        leftLowerArm: [-0.34, 0, 0],
+        leftHand: [0, 0, 0.1],
+        rightUpperArm: [-0.8, 0.24, 0.34],
+        rightLowerArm: [-1.42, 0, 0],
+        rightHand: [0, 0.1, 0],
+        leftUpperLeg: [-0.52, 0, 0.1],
+        leftLowerLeg: [0.74, 0, 0],
+        rightUpperLeg: [-0.22, 0, -0.1],
+        rightLowerLeg: [0.62, 0, 0],
+      },
+    },
+    {
+      t: 0.28,
+      hipsOffsetY: -0.26,
+      bones: {
+        hips: [0.18, -0.18, 0.02],
+        spine: [0.22, -0.16, 0.02],
+        chest: [0.16, -0.18, 0.03],
+        neck: [0.04, 0.24, 0],
+        head: [0.04, 0.3, 0],
+        leftUpperArm: [-0.94, 0, -0.28],
+        leftLowerArm: [-0.28, 0, 0],
+        leftHand: [0, 0, 0.14],
+        rightUpperArm: [-0.92, 0.32, 0.5],
+        rightLowerArm: [-1.62, 0, 0],
+        rightHand: [0, 0.16, 0],
+        leftUpperLeg: [-0.62, 0, 0.12],
+        leftLowerLeg: [0.86, 0, 0],
+        rightUpperLeg: [-0.28, 0, -0.12],
+        rightLowerLeg: [0.72, 0, 0],
+      },
+    },
+    {
+      t: 0.44,
+      hipsOffsetY: -0.2,
+      bones: {
+        hips: [0.16, 0.22, -0.02],
+        spine: [0.18, 0.2, -0.02],
+        chest: [0.12, 0.22, -0.03],
+        neck: [0.06, -0.16, 0],
+        head: [0.06, -0.2, 0],
+        leftUpperArm: [-0.9, 0, -0.22],
+        leftLowerArm: [-0.3, 0, 0],
+        leftHand: [0, 0, 0.06],
+        rightUpperArm: [-0.52, 0.56, 0.84],
+        rightLowerArm: [-1.2, 0, 0],
+        rightHand: [0, -0.16, 0],
+        leftUpperLeg: [-0.56, 0, 0.1],
+        leftLowerLeg: [0.8, 0, 0],
+        rightUpperLeg: [-0.22, 0, -0.1],
+        rightLowerLeg: [0.66, 0, 0],
+      },
+    },
+    {
+      t: 0.64,
+      hipsOffsetY: -0.22,
+      bones: {
+        hips: [0.16, 0.26, -0.02],
+        spine: [0.2, 0.22, -0.02],
+        chest: [0.14, 0.26, -0.03],
+        neck: [0.06, -0.18, 0],
+        head: [0.06, -0.24, 0],
+        leftUpperArm: [-0.84, 0, -0.28],
+        leftLowerArm: [-0.36, 0, 0],
+        leftHand: [0, 0, 0.1],
+        rightUpperArm: [-0.34, 0.78, 0.98],
+        rightLowerArm: [-0.78, 0, 0],
+        rightHand: [0, -0.26, 0],
+        leftUpperLeg: [-0.54, 0, 0.1],
+        leftLowerLeg: [0.76, 0, 0],
+        rightUpperLeg: [-0.2, 0, -0.1],
+        rightLowerLeg: [0.64, 0, 0],
+      },
+    },
+    {
+      t: 1.0,
+      hipsOffsetY: -0.14,
+      bones: {
+        hips: [0.1, 0, 0],
+        spine: [0.12, 0, 0],
+        chest: [0.08, 0, 0],
+        neck: [0.04, 0, 0],
+        head: [0.04, 0, 0],
+        leftUpperArm: [-0.84, 0, -0.3],
+        leftLowerArm: [-0.4, 0, 0],
+        leftHand: [0, 0, 0.08],
+        rightUpperArm: [-0.68, 0.28, 0.44],
+        rightLowerArm: [-1.2, 0, 0],
+        rightHand: [0, 0, 0],
+        leftUpperLeg: [-0.5, 0, 0.1],
+        leftLowerLeg: [0.7, 0, 0],
+        rightUpperLeg: [-0.2, 0, -0.1],
+        rightLowerLeg: [0.6, 0, 0],
+      },
+    },
+  ]);
+
+  // --- 4. Changement de masque : les deux mains montent au visage puis ouvrent l'aura
+  const maskSwitch = buildProceduralVRMClip('Yu_Mask_Switch', vrm, [
+    {
+      t: 0.0,
+      hipsOffsetY: -0.01,
+      bones: {
+        hips: [0.02, -0.04, 0],
+        spine: [0.03, -0.04, 0],
+        chest: [0.02, -0.04, 0],
+        neck: [0.02, 0.04, 0],
+        head: [0.02, 0.06, 0],
+        leftUpperArm: [-0.9, 0, -0.4],
+        leftLowerArm: [-1.1, 0, 0],
+        leftHand: [0, 0, 0.1],
+        rightUpperArm: [-0.86, 0.1, 0.4],
+        rightLowerArm: [-1.1, 0, 0],
+        rightHand: [0, 0.1, 0],
+        leftUpperLeg: [-0.14, 0, 0.06],
+        leftLowerLeg: [0.18, 0, 0],
+        rightUpperLeg: [0.12, 0, -0.06],
+        rightLowerLeg: [0.16, 0, 0],
+      },
+    },
+    {
+      // Les deux mains se rejoignent sur le masque, buste legerement enroule
+      t: 0.34,
+      hipsOffsetY: -0.04,
+      bones: {
+        hips: [0.06, -0.1, 0],
+        spine: [0.08, -0.08, 0],
+        chest: [0.06, -0.1, 0],
+        neck: [0.06, 0.1, 0],
+        head: [0.08, 0.12, 0.04],
+        leftUpperArm: [-1.9, 0, -0.16],
+        leftLowerArm: [-2.24, 0, 0],
+        leftHand: [0, 0.1, 0.16],
+        rightUpperArm: [-1.94, 0.12, 0.18],
+        rightLowerArm: [-2.3, 0, 0],
+        rightHand: [0, -0.1, 0.16],
+        leftUpperLeg: [-0.2, 0, 0.06],
+        leftLowerLeg: [0.26, 0, 0],
+        rightUpperLeg: [0.16, 0, -0.06],
+        rightLowerLeg: [0.22, 0, 0],
+      },
+    },
+    {
+      // Eclatement de l'aura : bras ouverts, menton releve, epaules en opposition
+      t: 0.56,
+      hipsOffsetY: 0.02,
+      bones: {
+        hips: [-0.04, 0.08, -0.02],
+        spine: [-0.08, 0.1, -0.02],
+        chest: [-0.12, 0.08, -0.03],
+        neck: [-0.12, -0.08, 0],
+        head: [-0.2, -0.12, 0],
+        leftUpperArm: [-0.7, 0, -1.25],
+        leftLowerArm: [-0.5, 0, 0],
+        leftHand: [0, 0, 0.2],
+        rightUpperArm: [-0.62, 0.2, 1.3],
+        rightLowerArm: [-0.46, 0, 0],
+        rightHand: [0, -0.16, 0.2],
+        leftUpperLeg: [-0.18, 0, 0.1],
+        leftLowerLeg: [0.2, 0, 0],
+        rightUpperLeg: [0.16, 0, -0.1],
+        rightLowerLeg: [0.18, 0, 0],
+      },
+    },
+    {
+      t: 1.0,
+      hipsOffsetY: 0,
+      bones: {
+        hips: [0.02, 0, 0],
+        spine: [0.03, 0, 0],
+        chest: [0.02, 0, 0],
+        neck: [0.02, 0, 0],
+        head: [0.02, 0, 0],
+        leftUpperArm: [-1.2, 0, -0.5],
+        leftLowerArm: [-0.9, 0, 0],
+        leftHand: [0, 0, 0.1],
+        rightUpperArm: [-1.05, 0.16, 0.42],
+        rightLowerArm: [-1.0, 0, 0],
+        rightHand: [0, 0, 0],
+        leftUpperLeg: [-0.14, 0, 0.06],
+        leftLowerLeg: [0.18, 0, 0],
+        rightUpperLeg: [0.12, 0, -0.06],
+        rightLowerLeg: [0.16, 0, 0],
+      },
+    },
+  ]);
+
+  // --- 5. Piege de corde : genou au sol, les deux mains plantent le cable
+  const trap = buildProceduralVRMClip('Yu_Trap', vrm, [
+    {
+      t: 0.0,
+      hipsOffsetY: -0.06,
+      bones: {
+        hips: [0.04, -0.06, 0],
+        spine: [0.06, -0.05, 0],
+        chest: [0.04, -0.06, 0],
+        neck: [0.04, 0.06, 0],
+        head: [0.06, 0.08, 0],
+        leftUpperArm: [-0.5, 0, -0.34],
+        leftLowerArm: [-0.6, 0, 0],
+        leftHand: [0, 0, 0.1],
+        rightUpperArm: [-0.46, 0.1, 0.34],
+        rightLowerArm: [-0.6, 0, 0],
+        rightHand: [0, 0.1, 0],
+        leftUpperLeg: [-0.3, 0, 0.08],
+        leftLowerLeg: [0.4, 0, 0],
+        rightUpperLeg: [0.2, 0, -0.08],
+        rightLowerLeg: [0.3, 0, 0],
+      },
+    },
+    {
+      // Descente : genou droit au sol, dos arrondi, mains qui plongent
+      t: 0.3,
+      hipsOffsetY: -0.62,
+      hipsOffsetZ: -0.04,
+      bones: {
+        hips: [0.28, -0.14, 0.04],
+        spine: [0.3, -0.12, 0.04],
+        chest: [0.24, -0.14, 0.04],
+        neck: [0.2, 0.14, 0],
+        head: [0.26, 0.16, 0],
+        leftUpperArm: [-0.24, 0, -0.42],
+        leftLowerArm: [-0.34, 0, 0],
+        leftHand: [0, 0, 0.2],
+        rightUpperArm: [-0.2, 0.16, 0.42],
+        rightLowerArm: [-0.34, 0, 0],
+        rightHand: [0, 0.16, 0.2],
+        leftUpperLeg: [-1.16, 0, 0.16],
+        leftLowerLeg: [1.9, 0, 0],
+        rightUpperLeg: [-0.5, 0, -0.16],
+        rightLowerLeg: [1.66, 0, 0],
+      },
+    },
+    {
+      // Impact : les paumes claquent le sol, epaules basses, tete relevee vers l'adversaire
+      t: 0.48,
+      hipsOffsetY: -0.68,
+      hipsOffsetZ: 0.02,
+      bones: {
+        hips: [0.3, -0.06, 0.02],
+        spine: [0.34, -0.02, 0.02],
+        chest: [0.26, -0.06, 0.03],
+        neck: [-0.1, 0.06, 0],
+        head: [-0.16, 0.1, 0],
+        leftUpperArm: [-0.08, 0, -0.5],
+        leftLowerArm: [-0.14, 0, 0],
+        leftHand: [0, 0, 0.34],
+        rightUpperArm: [-0.06, 0.2, 0.5],
+        rightLowerArm: [-0.14, 0, 0],
+        rightHand: [0, 0.2, 0.34],
+        leftUpperLeg: [-1.2, 0, 0.16],
+        leftLowerLeg: [1.96, 0, 0],
+        rightUpperLeg: [-0.54, 0, -0.16],
+        rightLowerLeg: [1.72, 0, 0],
+      },
+    },
+    {
+      t: 0.72,
+      hipsOffsetY: -0.54,
+      bones: {
+        hips: [0.26, 0, 0],
+        spine: [0.3, 0, 0],
+        chest: [0.22, 0, 0],
+        neck: [-0.04, 0, 0],
+        head: [-0.08, 0, 0],
+        leftUpperArm: [-0.3, 0, -0.44],
+        leftLowerArm: [-0.42, 0, 0],
+        leftHand: [0, 0, 0.24],
+        rightUpperArm: [-0.26, 0.16, 0.44],
+        rightLowerArm: [-0.42, 0, 0],
+        rightHand: [0, 0.16, 0.24],
+        leftUpperLeg: [-1.04, 0, 0.14],
+        leftLowerLeg: [1.78, 0, 0],
+        rightUpperLeg: [-0.46, 0, -0.14],
+        rightLowerLeg: [1.56, 0, 0],
+      },
+    },
+    {
+      t: 1.0,
+      hipsOffsetY: -0.1,
+      bones: {
+        hips: [0.06, 0, 0],
+        spine: [0.08, 0, 0],
+        chest: [0.06, 0, 0],
+        neck: [0.02, 0, 0],
+        head: [0.02, 0, 0],
+        leftUpperArm: [-0.6, 0, -0.36],
+        leftLowerArm: [-0.7, 0, 0],
+        leftHand: [0, 0, 0.1],
+        rightUpperArm: [-0.56, 0.14, 0.36],
+        rightLowerArm: [-0.7, 0, 0],
+        rightHand: [0, 0.1, 0],
+        leftUpperLeg: [-0.36, 0, 0.08],
+        leftLowerLeg: [0.5, 0, 0],
+        rightUpperLeg: [0.22, 0, -0.08],
+        rightLowerLeg: [0.34, 0, 0],
+      },
+    },
+  ]);
+
+  // --- 6. Super Danse des 4 Masques : bras en croix, dos cambre, offrande au ciel
+  const superMasks = buildProceduralVRMClip('Yu_Super_Masks', vrm, [
+    {
+      t: 0.0,
+      hipsOffsetY: -0.02,
+      bones: {
+        hips: [0.02, 0, 0],
+        spine: [0.03, 0, 0],
+        chest: [0.02, 0, 0],
+        neck: [0.02, 0, 0],
+        head: [0.02, 0, 0],
+        leftUpperArm: [-0.9, 0, -0.4],
+        leftLowerArm: [-0.9, 0, 0],
+        leftHand: [0, 0, 0.1],
+        rightUpperArm: [-0.86, 0.1, 0.4],
+        rightLowerArm: [-0.9, 0, 0],
+        rightHand: [0, 0.1, 0],
+        leftUpperLeg: [-0.14, 0, 0.06],
+        leftLowerLeg: [0.18, 0, 0],
+        rightUpperLeg: [0.12, 0, -0.06],
+        rightLowerLeg: [0.16, 0, 0],
+      },
+    },
+    {
+      // Anticipation : corps ramasse, bras croises devant la poitrine
+      t: 0.22,
+      hipsOffsetY: -0.12,
+      bones: {
+        hips: [0.14, -0.14, 0.02],
+        spine: [0.18, -0.12, 0.02],
+        chest: [0.12, -0.14, 0.02],
+        neck: [0.08, 0.16, 0],
+        head: [0.1, 0.2, 0],
+        leftUpperArm: [-1.5, 0, -0.2],
+        leftLowerArm: [-1.9, 0, 0],
+        leftHand: [0, 0, 0.2],
+        rightUpperArm: [-1.44, 0.14, 0.24],
+        rightLowerArm: [-1.96, 0, 0],
+        rightHand: [0, -0.1, 0.2],
+        leftUpperLeg: [-0.42, 0, 0.1],
+        leftLowerLeg: [0.6, 0, 0],
+        rightUpperLeg: [-0.1, 0, -0.1],
+        rightLowerLeg: [0.5, 0, 0],
+      },
+    },
+    {
+      // Eclatement des 4 masques : bras en croix, cage thoracique ouverte, tete renversee
+      t: 0.44,
+      hipsOffsetY: 0.04,
+      bones: {
+        hips: [-0.1, 0.1, -0.03],
+        spine: [-0.2, 0.08, -0.03],
+        chest: [-0.26, 0.1, -0.04],
+        neck: [-0.22, -0.1, 0],
+        head: [-0.34, -0.14, 0],
+        leftUpperArm: [-0.3, 0, -1.44],
+        leftLowerArm: [-0.2, 0, 0],
+        leftHand: [0, 0, 0.3],
+        rightUpperArm: [-0.24, 0.2, 1.48],
+        rightLowerArm: [-0.18, 0, 0],
+        rightHand: [0, -0.2, 0.3],
+        leftUpperLeg: [-0.2, 0, 0.12],
+        leftLowerLeg: [0.16, 0, 0],
+        rightUpperLeg: [0.18, 0, -0.12],
+        rightLowerLeg: [0.14, 0, 0],
+      },
+    },
+    {
+      t: 0.68,
+      hipsOffsetY: 0.01,
+      bones: {
+        hips: [-0.06, 0.14, -0.02],
+        spine: [-0.12, 0.1, -0.02],
+        chest: [-0.18, 0.14, -0.03],
+        neck: [-0.16, -0.12, 0],
+        head: [-0.26, -0.16, 0],
+        leftUpperArm: [-0.5, 0, -1.2],
+        leftLowerArm: [-0.44, 0, 0],
+        leftHand: [0, 0, 0.22],
+        rightUpperArm: [-0.44, 0.2, 1.24],
+        rightLowerArm: [-0.4, 0, 0],
+        rightHand: [0, -0.16, 0.22],
+        leftUpperLeg: [-0.16, 0, 0.1],
+        leftLowerLeg: [0.18, 0, 0],
+        rightUpperLeg: [0.14, 0, -0.1],
+        rightLowerLeg: [0.16, 0, 0],
+      },
+    },
+    {
+      t: 1.0,
+      hipsOffsetY: 0,
+      bones: {
+        hips: [0.02, 0, 0],
+        spine: [0.03, 0, 0],
+        chest: [0.02, 0, 0],
+        neck: [0.02, 0, 0],
+        head: [0.02, 0, 0],
+        leftUpperArm: [-0.9, 0, -0.42],
+        leftLowerArm: [-0.9, 0, 0],
+        leftHand: [0, 0, 0.1],
+        rightUpperArm: [-0.86, 0.1, 0.42],
+        rightLowerArm: [-0.9, 0, 0],
+        rightHand: [0, 0.1, 0],
+        leftUpperLeg: [-0.14, 0, 0.06],
+        leftLowerLeg: [0.18, 0, 0],
+        rightUpperLeg: [0.12, 0, -0.06],
+        rightLowerLeg: [0.16, 0, 0],
+      },
+    },
+  ]);
+
+  // --- 7. Corps a corps a l'arc, 1er coup : frappe avec le bois de l'arc (bascule horizontale)
+  const bowSwing = buildProceduralVRMClip('Yu_Bow_Swing', vrm, [
+    {
+      t: 0.0,
+      hipsOffsetY: -0.02,
+      bones: {
+        hips: [0.02, -0.04, 0],
+        spine: [0.03, -0.04, 0],
+        chest: [0.02, -0.04, 0],
+        neck: [0.02, 0.06, 0],
+        head: [0.02, 0.08, 0],
+        leftUpperArm: [-1.2, 0, -0.22],
+        leftLowerArm: [-0.3, 0, 0],
+        leftHand: [0, 0, 0.1],
+        rightUpperArm: [-1.1, 0.2, 0.34],
+        rightLowerArm: [-1.3, 0, 0],
+        rightHand: [0, 0.1, 0],
+        leftUpperLeg: [-0.16, 0, 0.06],
+        leftLowerLeg: [0.2, 0, 0],
+        rightUpperLeg: [0.14, 0, -0.06],
+        rightLowerLeg: [0.18, 0, 0],
+      },
+    },
+    {
+      // Anticipation : arc ramene haut et derriere l'epaule droite, buste visse a droite
+      t: 0.16,
+      hipsOffsetY: -0.07,
+      hipsOffsetZ: -0.02,
+      bones: {
+        hips: [0.04, -0.34, 0.03],
+        spine: [0.06, -0.4, 0.04],
+        chest: [0.04, -0.44, 0.05],
+        neck: [0.02, 0.34, 0],
+        head: [0.03, 0.4, 0],
+        leftUpperArm: [-0.9, 0.1, -0.5],
+        leftLowerArm: [-0.7, 0, 0],
+        leftHand: [0, 0, 0.16],
+        rightUpperArm: [-1.9, 0.44, 0.34],
+        rightLowerArm: [-1.1, 0, 0],
+        rightHand: [0, 0.3, 0],
+        leftUpperLeg: [-0.28, 0, 0.08],
+        leftLowerLeg: [0.34, 0, 0],
+        rightUpperLeg: [0.1, 0, -0.1],
+        rightLowerLeg: [0.26, 0, 0],
+      },
+    },
+    {
+      // Impact (smear) : bascule laterale du bois, hanches et epaules en fouet inverse
+      t: 0.34,
+      hipsOffsetY: -0.03,
+      hipsOffsetZ: 0.05,
+      bones: {
+        hips: [0.02, 0.4, -0.04],
+        spine: [0.0, 0.46, -0.05],
+        chest: [-0.02, 0.5, -0.06],
+        neck: [0, -0.3, 0.02],
+        head: [0.02, -0.36, 0.02],
+        leftUpperArm: [-1.5, -0.2, -0.3],
+        leftLowerArm: [-0.34, 0, 0],
+        leftHand: [0, -0.2, 0.1],
+        rightUpperArm: [-0.7, -0.34, 1.05],
+        rightLowerArm: [-0.24, 0, 0],
+        rightHand: [0, -0.34, 0.18],
+        leftUpperLeg: [-0.12, 0, 0.1],
+        leftLowerLeg: [0.16, 0, 0],
+        rightUpperLeg: [0.22, 0, -0.12],
+        rightLowerLeg: [0.14, 0, 0],
+      },
+    },
+    {
+      // Accompagnement avec overshoot : le bras depasse puis reclame
+      t: 0.52,
+      hipsOffsetY: -0.05,
+      hipsOffsetZ: 0.02,
+      bones: {
+        hips: [0.04, 0.5, -0.02],
+        spine: [0.06, 0.54, -0.03],
+        chest: [0.04, 0.58, -0.03],
+        neck: [0.02, -0.36, 0.02],
+        head: [0.04, -0.42, 0.02],
+        leftUpperArm: [-1.52, -0.26, -0.24],
+        leftLowerArm: [-0.4, 0, 0],
+        leftHand: [0, -0.22, 0.12],
+        rightUpperArm: [-0.62, -0.42, 1.24],
+        rightLowerArm: [-0.3, 0, 0],
+        rightHand: [0, -0.4, 0.2],
+        leftUpperLeg: [-0.2, 0, 0.1],
+        leftLowerLeg: [0.24, 0, 0],
+        rightUpperLeg: [0.16, 0, -0.1],
+        rightLowerLeg: [0.2, 0, 0],
+      },
+    },
+    {
+      t: 0.82,
+      hipsOffsetY: -0.02,
+      bones: {
+        hips: [0.02, 0.12, 0],
+        spine: [0.03, 0.12, 0],
+        chest: [0.02, 0.14, 0],
+        neck: [0.02, -0.08, 0],
+        head: [0.02, -0.1, 0],
+        leftUpperArm: [-1.28, -0.04, -0.22],
+        leftLowerArm: [-0.42, 0, 0],
+        leftHand: [0, 0, 0.12],
+        rightUpperArm: [-0.98, -0.04, 0.5],
+        rightLowerArm: [-0.7, 0, 0],
+        rightHand: [0, -0.08, 0.1],
+        leftUpperLeg: [-0.16, 0, 0.06],
+        leftLowerLeg: [0.2, 0, 0],
+        rightUpperLeg: [0.14, 0, -0.06],
+        rightLowerLeg: [0.18, 0, 0],
+      },
+    },
+  ]);
+
+  // --- 8. Corps a corps a l'arc, 3e coup : tir a bout portant qui repousse
+  const bowPointBlank = buildProceduralVRMClip('Yu_Bow_Point_Blank', vrm, [
+    {
+      t: 0.0,
+      hipsOffsetY: -0.02,
+      bones: {
+        hips: [0.02, 0.1, 0],
+        spine: [0.03, 0.1, 0],
+        chest: [0.02, 0.12, 0],
+        neck: [0.02, -0.08, 0],
+        head: [0.02, -0.1, 0],
+        leftUpperArm: [-1.26, -0.04, -0.22],
+        leftLowerArm: [-0.4, 0, 0],
+        leftHand: [0, 0, 0.12],
+        rightUpperArm: [-1.0, -0.04, 0.48],
+        rightLowerArm: [-0.72, 0, 0],
+        rightHand: [0, -0.08, 0.1],
+        leftUpperLeg: [-0.16, 0, 0.06],
+        leftLowerLeg: [0.2, 0, 0],
+        rightUpperLeg: [0.14, 0, -0.06],
+        rightLowerLeg: [0.18, 0, 0],
+      },
+    },
+    {
+      // Anticipation : pas d'appui avant, arc plaque contre la poitrine, corde tendue
+      t: 0.2,
+      hipsOffsetY: -0.1,
+      hipsOffsetZ: 0.04,
+      bones: {
+        hips: [0.1, 0.16, 0.02],
+        spine: [0.14, 0.14, 0.02],
+        chest: [0.1, 0.16, 0.03],
+        neck: [-0.06, -0.12, 0],
+        head: [-0.06, -0.16, 0],
+        leftUpperArm: [-1.62, 0, -0.16],
+        leftLowerArm: [-0.1, 0, 0],
+        leftHand: [0, 0, 0.08],
+        rightUpperArm: [-1.5, 0.2, 0.2],
+        rightLowerArm: [-1.94, 0, 0],
+        rightHand: [0, 0.24, 0],
+        leftUpperLeg: [-0.42, 0, 0.1],
+        leftLowerLeg: [0.56, 0, 0],
+        rightUpperLeg: [0.06, 0, -0.1],
+        rightLowerLeg: [0.44, 0, 0],
+      },
+    },
+    {
+      // Detente (smear) : tout le corps pousse vers l'avant, bras tendus, corde relachee
+      t: 0.38,
+      hipsOffsetY: -0.01,
+      hipsOffsetZ: 0.1,
+      bones: {
+        hips: [-0.08, 0.02, -0.01],
+        spine: [-0.12, 0, 0],
+        chest: [-0.16, 0, -0.01],
+        neck: [0.12, 0.04, 0],
+        head: [0.16, 0.06, 0],
+        leftUpperArm: [-1.42, 0, -0.1],
+        leftLowerArm: [-0.04, 0, 0],
+        leftHand: [0, 0, 0.04],
+        rightUpperArm: [-1.3, 0.06, 0.14],
+        rightLowerArm: [-0.12, 0, 0],
+        rightHand: [0, -0.16, 0],
+        leftUpperLeg: [-0.3, 0, 0.1],
+        leftLowerLeg: [0.18, 0, 0],
+        rightUpperLeg: [0.34, 0, -0.12],
+        rightLowerLeg: [0.12, 0, 0],
+      },
+    },
+    {
+      // Recul de reaction : le corps encaisse le contrecoup du tir, buste en arriere
+      t: 0.6,
+      hipsOffsetY: -0.06,
+      hipsOffsetZ: -0.06,
+      bones: {
+        hips: [0.12, -0.06, 0.02],
+        spine: [0.18, -0.04, 0.02],
+        chest: [0.2, -0.06, 0.02],
+        neck: [-0.1, 0.06, 0],
+        head: [-0.14, 0.1, 0],
+        leftUpperArm: [-1.56, 0.06, -0.2],
+        leftLowerArm: [-0.24, 0, 0],
+        leftHand: [0, 0, 0.1],
+        rightUpperArm: [-1.42, 0.16, 0.26],
+        rightLowerArm: [-0.5, 0, 0],
+        rightHand: [0, 0.06, 0.08],
+        leftUpperLeg: [-0.36, 0, 0.1],
+        leftLowerLeg: [0.5, 0, 0],
+        rightUpperLeg: [0.06, 0, -0.1],
+        rightLowerLeg: [0.4, 0, 0],
+      },
+    },
+    {
+      t: 0.88,
+      hipsOffsetY: -0.02,
+      bones: {
+        hips: [0.03, 0, 0],
+        spine: [0.04, 0, 0],
+        chest: [0.03, 0, 0],
+        neck: [0.02, 0, 0],
+        head: [0.02, 0, 0],
+        leftUpperArm: [-1.3, 0, -0.2],
+        leftLowerArm: [-0.24, 0, 0],
+        leftHand: [0, 0, 0.1],
+        rightUpperArm: [-1.18, 0.16, 0.3],
+        rightLowerArm: [-0.9, 0, 0],
+        rightHand: [0, 0.08, 0],
+        leftUpperLeg: [-0.16, 0, 0.06],
+        leftLowerLeg: [0.2, 0, 0],
+        rightUpperLeg: [0.14, 0, -0.06],
+        rightLowerLeg: [0.18, 0, 0],
+      },
+    },
+  ]);
+
+  return [
+    shoot,
+    shootUp,
+    shootLow,
+    maskSwitch,
+    trap,
+    superMasks,
+    bowSwing,
+    bowPointBlank,
+  ].filter(Boolean);
+}
+
+/**
  * Fallback procedural du micro de Sonya si SonyaFX3DManager n'est pas disponible.
  */
 function createFallbackMicrophoneProp() {
@@ -592,6 +1554,123 @@ function createFallbackMicrophoneProp() {
   group.position.set(-0.062, -0.026, 0.012);
   group.rotation.set(0.06, -0.1, 0.0);
   return group;
+}
+
+/**
+ * Fallback procedural de l'arc de Yu si YuFX3DManager n'est pas disponible
+ * (memes proportions que yu_bow.glb : 1.50 m, courbure vers l'avant).
+ */
+function createFallbackBowProp() {
+  const holder = new THREE.Group();
+  holder.name = 'YuBow3DFallback';
+  const wood = new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.62, metalness: 0.06 });
+  const accent = new THREE.MeshStandardMaterial({
+    color: 0xd4a24e,
+    roughness: 0.3,
+    metalness: 0.2,
+    emissive: 0xd4a24e,
+    emissiveIntensity: 0.5,
+  });
+  const stringMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0 });
+
+  const oriented = new THREE.Group();
+  oriented.rotation.set(0, -Math.PI / 2, 0.1);
+
+  const H = 1.5;
+  const CV = 0.12;
+  const segments = 10;
+  for (let i = 0; i < segments; i++) {
+    const t0 = i / segments;
+    const t1 = (i + 1) / segments;
+    const y0 = -H / 2 + H * t0;
+    const y1 = -H / 2 + H * t1;
+    const x0 = CV * Math.sin(t0 * Math.PI);
+    const x1 = CV * Math.sin(t1 * Math.PI);
+    const len = Math.hypot(x1 - x0, y1 - y0);
+    const limb = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, len, 7), wood);
+    limb.position.set((x0 + x1) / 2, (y0 + y1) / 2, 0);
+    limb.rotation.z = -Math.atan2(x1 - x0, y1 - y0);
+    oriented.add(limb);
+  }
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.16, 8), accent);
+  grip.position.x = CV;
+  oriented.add(grip);
+  const string = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, H, 5), stringMat);
+  string.position.set(0, 0, -0.005);
+  oriented.add(string);
+
+  holder.add(oriented);
+  holder.userData.yuMask = 'bear';
+  return holder;
+}
+
+/**
+ * Repli procedural du masque animal pose sur le visage (si YuFX3DManager est absent).
+ * Meme contrat que createMaskProp : un groupe centre sur le visage, oriente +Z.
+ */
+function createFallbackMaskProp(mask = 'bear') {
+  const colors = { bear: 0xb45309, wolf: 0x4b5563, eagle: 0xf8fafc, fox: 0xf97316 };
+  const color = colors[mask] || colors.bear;
+  const holder = new THREE.Group();
+  holder.name = `YuMask3DFallback_${mask}`;
+  holder.userData.yuMask = mask;
+
+  const plateMat = new THREE.MeshStandardMaterial({
+    color,
+    roughness: 0.52,
+    emissive: color,
+    emissiveIntensity: 0.18,
+  });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.75 });
+  const base = new THREE.Mesh(new THREE.SphereGeometry(0.5, 18, 12), plateMat);
+  base.scale.set(0.17, 0.2, 0.075);
+  holder.add(base);
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.5, 10, 8), darkMat);
+    eye.scale.set(0.05, 0.034, 0.024);
+    eye.position.set(side * 0.055, 0.026, 0.06);
+    holder.add(eye);
+  }
+  const earGeo = new THREE.ConeGeometry(0.034, 0.085, 5);
+  for (const side of [-1, 1]) {
+    const ear = new THREE.Mesh(earGeo, plateMat);
+    ear.position.set(side * 0.07, 0.115, 0);
+    ear.rotation.z = side * 0.22;
+    holder.add(ear);
+  }
+  return holder;
+}
+
+/**
+ * Fallback procedural de la fleche lourde du masque Ours (rechargee, portee dans le dos).
+ * Meme repere que le prop GLB : hampe sur +X (sens de vol), pointe massive a l'avant.
+ */
+function createFallbackHeavyArrowProp() {
+  const root = new THREE.Group();
+  root.name = 'YuHeavyArrow3DFallback';
+  const wood = new THREE.MeshStandardMaterial({ color: 0x8c5a28, roughness: 0.5 });
+  const metal = new THREE.MeshStandardMaterial({
+    color: 0xb45309,
+    roughness: 0.24,
+    metalness: 0.35,
+    emissive: 0xb45309,
+    emissiveIntensity: 1.1,
+  });
+
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 1.15, 7), wood);
+  shaft.rotation.z = Math.PI / 2;
+  root.add(shaft);
+
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.16, 7), metal);
+  head.rotation.z = -Math.PI / 2;
+  head.position.x = 0.64;
+  root.add(head);
+
+  const fletch = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.035, 0.035), metal);
+  fletch.position.x = -0.5;
+  root.add(fletch);
+
+  return root;
 }
 
 /**
@@ -682,21 +1761,30 @@ class VRMFighterActor {
     this.isCompanion = Boolean(options.isCompanion);
     this._sonyaFx3d = options.sonyaFx3d || null;
     this._charlotteFx3d = options.charlotteFx3d || null;
+    this._yuFx3d = options.yuFx3d || null;
 
     this.root = new THREE.Group();
     this.pivot = new THREE.Group();
     this.root.add(this.pivot);
     this.pivot.add(vrm.scene);
 
-    // Sauvegarde des couleurs originales pour basculer proprement la teinte miroir P2
+    // Sauvegarde des couleurs originales pour basculer proprement la teinte miroir P2, hit flash et invulnerabilite
     this._baseColors = [];
     this._mirrorTinted = false;
+    this._hitFlashActive = false;
+    this._invulnTintHex = 0;
+    this._tmpColor = new THREE.Color();
     vrm.scene.traverse((obj) => {
       if (!obj.isMesh || !obj.material) return;
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
         if (m.color) {
-          this._baseColors.push({ mat: m, color: m.color.clone() });
+          this._baseColors.push({
+            mat: m,
+            color: m.color.clone(),
+            emissive: m.emissive ? m.emissive.clone() : null,
+            emissiveIntensity: m.emissiveIntensity !== undefined ? m.emissiveIntensity : 0,
+          });
         }
         // Pour Charles : garantir un rendu 100% SOLIDE / OPAQUE (zero transparence delavee)
         if (this.isCompanion && m.opacity !== undefined) {
@@ -709,12 +1797,19 @@ class VRMFighterActor {
       this.setMirrorTint(true);
     }
 
+    // Cache des os frequemment lus par frame (zero lookup repetitif)
+    this._toeL = vrm.humanoid.getRawBoneNode('leftToes');
+    this._toeR = vrm.humanoid.getRawBoneNode('rightToes');
+
     // Attachement des armes 3D dans les mains (rightHand / leftHand)
     this.micGroup = null;
     this.bladeCombined = null;
     this.bladeHalfA = null;
     this.bladeHalfLeft = null;
     this.charlesBlade = null;
+    this.bowProp = null;
+    this._bowMask = '';
+    this._tmpBowVec = new THREE.Vector3();
     this._attachProps();
 
     // Cible LookAt dynamique
@@ -755,6 +1850,15 @@ class VRMFighterActor {
       action.setLoop(THREE.LoopOnce, 1);
       action.clampWhenFinished = true;
       this.actions[customClip.name] = action;
+    }
+
+    // Animations procedurales VRM 1.0 sur mesure pour l'arc de Yu (armement, relachement,
+    // changement de masque, piege de corde, Super Danse des 4 Masques)
+    for (const yuClip of createYuBowClips(vrm)) {
+      const action = this.mixer.clipAction(yuClip);
+      action.setLoop(THREE.LoopOnce, 1);
+      action.clampWhenFinished = true;
+      this.actions[yuClip.name] = action;
     }
 
     this.currentActionName = null;
@@ -798,6 +1902,37 @@ class VRMFighterActor {
         this.charlesBlade = this._charlotteFx3d.createHalfBladeProp('B', 'right');
         rightHand.add(this.charlesBlade);
       }
+    } else if (this.charId === 'yu') {
+      // L'arc est un prop dynamique : il est replace chaque frame sur la vraie main
+      // gauche VRM (os leftHand), dans le repere du pivot pour suivre l'orientation.
+      this.bowProp = this._yuFx3d
+        ? this._yuFx3d.createBowProp('bear')
+        : createFallbackBowProp();
+      this._bowMask = 'bear';
+      this.pivot.add(this.bowProp);
+
+      // Fleche lourde du masque Ours : glissee dans le dos (os poitrine) et rendue
+      // visible des que la recharge est terminee (spec : elle apparait quand rechargee).
+      this.heavyArrowProp = this._yuFx3d
+        ? this._yuFx3d.createHeavyArrowProp()
+        : createFallbackHeavyArrowProp();
+      this.heavyArrowProp.position.set(0.02, -0.04, -0.16);
+      this.heavyArrowProp.rotation.set(0.2, 0.0, 1.05);
+      this.heavyArrowProp.visible = false;
+      const chestBone =
+        this.vrm.humanoid.getNormalizedBoneNode('chest') ||
+        this.vrm.humanoid.getRawBoneNode('chest') ||
+        this.vrm.humanoid.getNormalizedBoneNode('spine');
+      // Masque animal porte sur le visage : prop 3D replace chaque frame sur la tete
+      this.yuMaskProp = this._yuFx3d
+        ? this._yuFx3d.createMaskProp('bear')
+        : createFallbackMaskProp('bear');
+      this.yuMaskProp.visible = false;
+      this._maskPropIndex = -1;
+      this.pivot.add(this.yuMaskProp);
+
+      if (chestBone) chestBone.add(this.heavyArrowProp);
+      else this.pivot.add(this.heavyArrowProp);
     }
   }
 
@@ -833,17 +1968,198 @@ class VRMFighterActor {
     }
   }
 
+  /**
+   * Re-attache les props Blender de Yu si yu_bow.glb vient juste d'etre charge.
+   */
+  refreshYuProps(yuFx3d) {
+    if (!yuFx3d || this.charId !== 'yu') return;
+    this._yuFx3d = yuFx3d;
+    if (this.bowProp && this.bowProp.parent) this.bowProp.parent.remove(this.bowProp);
+    this.bowProp = yuFx3d.createBowProp(this._bowMask || 'bear');
+    this.pivot.add(this.bowProp);
+
+    if (this.heavyArrowProp) {
+      const parent = this.heavyArrowProp.parent;
+      const wasVisible = this.heavyArrowProp.visible;
+      if (parent) parent.remove(this.heavyArrowProp);
+      this.heavyArrowProp = yuFx3d.createHeavyArrowProp();
+      this.heavyArrowProp.position.set(0.02, -0.04, -0.16);
+      this.heavyArrowProp.rotation.set(0.2, 0.0, 1.05);
+      this.heavyArrowProp.visible = wasVisible;
+      (parent || this.pivot).add(this.heavyArrowProp);
+    }
+
+    // Masque porte sur le visage : reconstruit avec le vrai moteur FX
+    if (this.yuMaskProp) {
+      const maskParent = this.yuMaskProp.parent;
+      const maskVisible = this.yuMaskProp.visible;
+      if (maskParent) maskParent.remove(this.yuMaskProp);
+      this.yuMaskProp = yuFx3d.createMaskProp(this._bowMask || 'bear');
+      this.yuMaskProp.visible = maskVisible;
+      this._maskPropIndex = -1;
+      (maskParent || this.pivot).add(this.yuMaskProp);
+    }
+  }
+
+  /**
+   * Replace l'arc sur la main gauche VRM, echange son masque (Ours/Loup/Aigle/Renard)
+   * et incline l'arc pendant l'armement pour accompagner la frame data du coup.
+   */
+  _updateYuBow(f, engine, C) {
+    if (!this.bowProp) return;
+
+    const masks = (C && C.YU_MASKS) || ['bear', 'wolf', 'eagle', 'fox'];
+    const maskIdx = Math.max(0, Math.min(masks.length - 1, f.yuMask || 0));
+    const mask = masks[maskIdx] || 'bear';
+    if (mask !== this._bowMask) {
+      this._bowMask = mask;
+      if (this._yuFx3d) this._yuFx3d.applyBowMask(this.bowProp, mask);
+    }
+
+    const hand = this.vrm.humanoid.getRawBoneNode('leftHand');
+    if (hand) {
+      // getWorldPosition() rafraichit toute la chaine d'ancetres (root -> pivot -> squelette),
+      // donc pivot.worldToLocal() dispose deja de la matrice a jour : pas de passe complete.
+      hand.getWorldPosition(this._tmpBowVec);
+      this.pivot.worldToLocal(this._tmpBowVec);
+      this.bowProp.position.copy(this._tmpBowVec);
+    } else {
+      this.bowProp.position.set(0.3, 1.2, 0.18);
+    }
+
+    // Inclinaison : arc redresse pendant l'armement, detente au relachement
+    let tilt = 0.06;
+    let yaw = -0.42;
+    const atk = f.state === C.STATE.ATTACK && f.currentMove ? f.currentMove : null;
+    const cfg = atk ? MOVE_MOCAP_MAP[atk.id] : null;
+    if (cfg && cfg.bowDraw && atk) {
+      const startup = Math.max(1, atk.startup);
+      const windup = Math.min(1, Math.max(0, f.stateFrame / startup));
+      const release = f.stateFrame >= startup ? 1 : 0;
+      tilt = 0.06 - 0.34 * windup + 0.16 * release;
+      yaw = -0.42 - 0.12 * windup;
+    } else if (cfg && cfg.trapSet) {
+      tilt = 0.5;
+      yaw = -0.3;
+    }
+    this.bowProp.rotation.set(0, yaw, tilt);
+
+    // Masque animal porte sur le visage
+    this._updateYuMaskProp(f, C);
+
+    // Fleche lourde dans le dos : visible des que la recharge du masque Ours est prete
+    if (this.heavyArrowProp) {
+      const recharge = (C && C.YU_HEAVY_ARROW_RECHARGE_FRAMES) || 540;
+      const charge = f.yuHeavyCharge || 0;
+      const charged = charge >= recharge;
+      if (this.heavyArrowProp.visible !== charged) this.heavyArrowProp.visible = charged;
+      // Pulsation douce une fois prete (lisibilite "recharge terminee")
+      if (charged) {
+        const phase = ((engine && engine.frame) || 0) * 0.09;
+        this.heavyArrowProp.scale.setScalar(1 + Math.sin(phase) * 0.05);
+      }
+    }
+  }
+
+  /**
+   * Pose le masque equipe sur le visage de Yu : position de l'os tete, leger
+   * decalage vers l'avant du regard, orientation face camera (lisible en 3/4).
+   * Aucun masque (ou masque disponible) = prop cache.
+   */
+  _updateYuMaskProp(f, C) {
+    if (!this.yuMaskProp) return;
+    const masks = (C && C.YU_MASKS) || ['bear', 'wolf', 'eagle', 'fox'];
+    const index = typeof f.yuMask === 'number' ? f.yuMask : -1;
+    const worn = index >= 0 && index < masks.length;
+
+    if (!worn) {
+      if (this.yuMaskProp.visible) this.yuMaskProp.visible = false;
+      return;
+    }
+
+    const mask = masks[index];
+    if (this._maskPropIndex !== index) {
+      this._maskPropIndex = index;
+      if (this._yuFx3d) {
+        this._yuFx3d.applyMaskToProp(this.yuMaskProp, mask);
+      } else if (this.yuMaskProp.userData.yuMask !== mask) {
+        const rebuilt = createFallbackMaskProp(mask);
+        while (this.yuMaskProp.children.length) this.yuMaskProp.remove(this.yuMaskProp.children[0]);
+        while (rebuilt.children.length) this.yuMaskProp.add(rebuilt.children[0]);
+        this.yuMaskProp.userData.yuMask = mask;
+      }
+    }
+
+    const headBone =
+      this.vrm.humanoid.getRawBoneNode('head') || this.vrm.humanoid.getNormalizedBoneNode('head');
+    if (headBone) headBone.getWorldPosition(this._tmpBowVec);
+    else this._tmpBowVec.set(0, 1.62, 0);
+
+    const facing = f.facing >= 0 ? 1 : -1;
+    this._tmpBowVec.x += facing * 0.055;
+    this._tmpBowVec.y += 0.035;
+    this._tmpBowVec.z += 0.075;
+    this.pivot.worldToLocal(this._tmpBowVec);
+    this.yuMaskProp.position.copy(this._tmpBowVec);
+
+    // Le masque regarde la camera : on annule le yaw du pivot, avec un leger 3/4
+    this.yuMaskProp.rotation.set(0.04 * facing, -this.currentYaw + facing * 0.18, 0);
+    this.yuMaskProp.visible = true;
+
+    // Un masque proche de la rupture clignote (0,5 s restantes)
+    if (f.yuMaskTimer > 0 && f.yuMaskTimer < 30) {
+      this.yuMaskProp.visible = Math.floor(f.yuMaskTimer / 3) % 2 === 0;
+    }
+  }
+
+  _applyMaterialFeedback() {
+    const hueShift = this.charId === 'charlotte' ? -0.07 : 0.09;
+    const hitFlash = this._hitFlashActive;
+    const invulnHex = this._invulnTintHex;
+    if (invulnHex) {
+      this._tmpColor.setHex(invulnHex);
+    }
+    for (let i = 0; i < this._baseColors.length; i++) {
+      const entry = this._baseColors[i];
+      const mat = entry.mat;
+      mat.color.copy(entry.color);
+      if (this._mirrorTinted) {
+        mat.color.offsetHSL(hueShift, 0.05, 0.0);
+      }
+      if (hitFlash) {
+        mat.color.multiplyScalar(1.9);
+      } else if (invulnHex) {
+        mat.color.lerp(this._tmpColor, 0.35);
+      }
+      if (entry.emissive && mat.emissive) {
+        if (hitFlash) {
+          mat.emissive.setHex(0xffffff);
+          if (mat.emissiveIntensity !== undefined) mat.emissiveIntensity = 0.55;
+        } else if (invulnHex) {
+          mat.emissive.copy(this._tmpColor);
+          if (mat.emissiveIntensity !== undefined) mat.emissiveIntensity = 0.42;
+        } else {
+          mat.emissive.copy(entry.emissive);
+          if (mat.emissiveIntensity !== undefined) mat.emissiveIntensity = entry.emissiveIntensity;
+        }
+      }
+    }
+  }
+
   setMirrorTint(enabled) {
     const want = Boolean(enabled);
     if (this._mirrorTinted === want) return;
     this._mirrorTinted = want;
-    const hueShift = this.charId === 'charlotte' ? -0.07 : 0.09;
-    for (const entry of this._baseColors) {
-      entry.mat.color.copy(entry.color);
-      if (want) {
-        entry.mat.color.offsetHSL(hueShift, 0.05, 0.0);
-      }
-    }
+    this._applyMaterialFeedback();
+  }
+
+  setVisualFeedback(hitFlash, invulnTintHex = 0) {
+    const wantFlash = Boolean(hitFlash);
+    const wantInvuln = invulnTintHex | 0;
+    if (this._hitFlashActive === wantFlash && this._invulnTintHex === wantInvuln) return;
+    this._hitFlashActive = wantFlash;
+    this._invulnTintHex = wantInvuln;
+    this._applyMaterialFeedback();
   }
 
   _playAction(name, fadeSec = 0.1, reset = false) {
@@ -872,10 +2188,10 @@ class VRMFighterActor {
 
   _applyGroundClamp(shouldClamp, dt) {
     if (shouldClamp) {
-      this.root.updateMatrixWorld(true);
-      const toeL = this.vrm.humanoid.getRawBoneNode('leftToes');
-      const toeR = this.vrm.humanoid.getRawBoneNode('rightToes');
+      const toeL = this._toeL;
+      const toeR = this._toeR;
       if (toeL && toeR) {
+        this.root.updateMatrixWorld(true);
         toeL.getWorldPosition(this._tmpToeL);
         toeR.getWorldPosition(this._tmpToeR);
         const lowestSoleY = Math.min(this._tmpToeL.y, this._tmpToeR.y) - SOLE_HEIGHT_METERS;
@@ -1121,6 +2437,12 @@ class VRMFighterActor {
       f.state !== STATE.KO &&
       extraDropY === 0;
     this._applyGroundClamp(shouldGroundClamp, dt);
+
+    // 10. Arc de Yu : replace sur la vraie main gauche apres APRES la mise a jour du squelette
+    // (mixer + spring bones), pour zero latence entre la main et l'arme.
+    if (this.charId === 'yu') {
+      this._updateYuBow(f, engine, C);
+    }
   }
 
   /**
@@ -1229,6 +2551,16 @@ class VRMFighterActor {
       } else if (cfg && cfg.duoPose) {
         happy = 0.85;
         aa = 0.35;
+      } else if (cfg && cfg.maskPose) {
+        happy = 0.72;
+        aa = 0.5;
+      } else if (cfg && cfg.bowDraw) {
+        // Concentration d'archère : sourcils fronces, levres pincees, zero cri
+        angry = 0.5 + (f.stateFrame >= f.currentMove.startup ? 0.28 : 0);
+        aa = f.stateFrame >= f.currentMove.startup ? 0.16 : 0;
+      } else if (cfg && cfg.trapSet) {
+        angry = 0.62;
+        aa = 0.12;
       } else if (cfg && cfg.counterPose) {
         angry = 0.42;
       } else {
@@ -1314,8 +2646,10 @@ export class MultiVRMStage {
     this._ualGltf = null;
     this.fx3d = null;
     this.charlotteFx3d = null;
+    this.yuFx3d = null;
     this.sonyaFxReady = false;
     this.charlotteFxReady = false;
+    this.yuFxReady = false;
     this.fxReady = false;
 
     this._lastMatchChars = { p1: 'sonya', p2: 'ryu' };
@@ -1364,6 +2698,7 @@ export class MultiVRMStage {
   has3DFXFor(charId) {
     if (charId === 'sonya') return Boolean(this.sonyaFxReady);
     if (charId === 'charlotte') return Boolean(this.charlotteFxReady);
+    if (charId === 'yu') return Boolean(this.yuFxReady);
     return false;
   }
 
@@ -1425,7 +2760,7 @@ export class MultiVRMStage {
   /**
    * Recupere un ArrayBuffer VRM depuis le cache ou le telecharge une seule fois.
    */
-  _getVrmArrayBuffer(url, progressOpts = null) {
+  _getVrmArrayBuffer(url, progressOpts = null, fallbackUrl = null) {
     if (this._vrmBuffers[url]) {
       return Promise.resolve(this._vrmBuffers[url]);
     }
@@ -1433,14 +2768,21 @@ export class MultiVRMStage {
       return this._vrmBufferPromises[url];
     }
 
-    const p = (
-      progressOpts
-        ? this._fetchArrayBufferWithProgress(url, progressOpts.start, progressOpts.end, progressOpts.label)
-        : fetch(url).then((res) => {
-            if (!res.ok) throw new Error(`HTTP ${res.status} sur ${url}`);
+    const fetchOnce = (targetUrl, opts) =>
+      opts
+        ? this._fetchArrayBufferWithProgress(targetUrl, opts.start, opts.end, opts.label)
+        : fetch(targetUrl).then((res) => {
+            if (!res.ok) throw new Error(`HTTP ${res.status} sur ${targetUrl}`);
             return res.arrayBuffer();
-          })
-    )
+          });
+
+    const p = fetchOnce(url, progressOpts)
+      .catch((err) => {
+        if (fallbackUrl && fallbackUrl !== url) {
+          return fetchOnce(fallbackUrl, progressOpts);
+        }
+        throw err;
+      })
       .then((buf) => {
         this._vrmBuffers[url] = buf;
         delete this._vrmBufferPromises[url];
@@ -1456,11 +2798,18 @@ export class MultiVRMStage {
   }
 
   async _parseVrmFromBuffer(buf) {
+    await yieldToMain();
     const loader = new GLTFLoader();
     loader.register((parser) => new VRMLoaderPlugin(parser));
-    const gltf = await loader.parseAsync(buf.slice(0), 'assets/models/');
+    const gltf = await loader.parseAsync(buf, 'assets/models/');
     const vrm = gltf.userData.vrm;
     if (!vrm) throw new Error('VRM non trouve dans le fichier');
+    try {
+      VRMUtils.removeUnnecessaryVertices(gltf.scene);
+      VRMUtils.combineSkeletons(gltf.scene);
+    } catch (_) {
+      // Garde le VRM intact si un modele specifique refuse l'optimisation de squelette
+    }
     return vrm;
   }
 
@@ -1478,16 +2827,23 @@ export class MultiVRMStage {
         this._emitProgress(Math.min(76, base), 'Chargement animations & FX 3D...', false, false);
       };
 
-      const [sonyaBuf, ualGltf, sonyaFxGltf, charlotteFxGltf] = await Promise.all([
-        this._getVrmArrayBuffer(MODEL_PATHS.sonya, {
-          start: 6,
-          end: 54,
-          label: 'Téléchargement modèle 3D Sonya V2...',
-        }),
-        loader.loadAsync('assets/animations/ual_standard.gltf').then((res) => {
-          onAuxStep();
-          return res;
-        }),
+      const [sonyaBuf, ualGltf, sonyaFxGltf, charlotteFxGltf, yuBowGltf, yuArrowGltf] = await Promise.all([
+        this._getVrmArrayBuffer(
+          MODEL_PATHS.sonya,
+          {
+            start: 6,
+            end: 54,
+            label: 'Téléchargement modèle 3D Sonya V2...',
+          },
+          MODEL_FALLBACK_PATHS.sonya
+        ),
+        loader
+          .loadAsync(ANIM_LIB_PATH)
+          .catch(() => loader.loadAsync(ANIM_LIB_FALLBACK_PATH))
+          .then((res) => {
+            onAuxStep();
+            return res;
+          }),
         loader
           .loadAsync('assets/models/sonya_fx.glb')
           .then((res) => {
@@ -1510,11 +2866,34 @@ export class MultiVRMStage {
             onAuxStep();
             return null;
           }),
+        loader
+          .loadAsync(YU_BOW_PATH)
+          .then((res) => {
+            onAuxStep();
+            return res;
+          })
+          .catch((err) => {
+            console.warn('yu_bow.glb indisponible, arc procedural 3D actif:', err);
+            onAuxStep();
+            return null;
+          }),
+        loader
+          .loadAsync(YU_ARROW_PATH)
+          .then((res) => {
+            onAuxStep();
+            return res;
+          })
+          .catch((err) => {
+            console.warn('yu_arrow.glb indisponible, fleches procedurales 3D actives:', err);
+            onAuxStep();
+            return null;
+          }),
       ]);
 
       this._ualGltf = ualGltf;
 
       this._emitProgress(80, 'Initialisation rigs VRM 1.0 & FX 3D...', false, false);
+      await yieldToMain();
 
       if (sonyaFxGltf) {
         this.fx3d = new SonyaFX3DManager(this.scene, sonyaFxGltf);
@@ -1524,15 +2903,22 @@ export class MultiVRMStage {
       // CharlotteFX3DManager gere nativement son repli procedural si charlotteFxGltf est null
       this.charlotteFx3d = new CharlotteFX3DManager(this.scene, charlotteFxGltf);
       this.charlotteFxReady = true;
-      this.fxReady = Boolean(this.sonyaFxReady || this.charlotteFxReady);
+
+      // YuFX3DManager gere de meme son repli procedural (arc + fleches) si les GLB manquent
+      this.yuFx3d = new YuFX3DManager(this.scene, yuBowGltf, yuArrowGltf);
+      this.yuFxReady = true;
+
+      this.fxReady = Boolean(this.sonyaFxReady || this.charlotteFxReady || this.yuFxReady);
 
       const sonyaVrm = await this._parseVrmFromBuffer(sonyaBuf);
       this._emitProgress(92, 'Préparation scène 2.5D multi-combattants...', false, false);
+      await yieldToMain();
 
       const sonyaP1 = new VRMFighterActor('sonya', sonyaVrm, ualGltf, {
         isMirrorP2: false,
         sonyaFx3d: this.fx3d,
         charlotteFx3d: this.charlotteFx3d,
+        yuFx3d: this.yuFx3d,
       });
       this.actorPool.p1.sonya = sonyaP1;
       this.actors.p1 = sonyaP1;
@@ -1542,8 +2928,8 @@ export class MultiVRMStage {
       this.ready = true;
       this._emitProgress(100, 'Modèles 3D prêts !', true, false);
 
-      // Prechargement silencieux en tache de fond de CharlotteV1.vrm pour un lancement instantane
-      this._getVrmArrayBuffer(MODEL_PATHS.charlotte).catch(() => {});
+      // Prechargement silencieux en tache de fond de CharlotteV1 pour un lancement instantane
+      this._getVrmArrayBuffer(MODEL_PATHS.charlotte, null, MODEL_FALLBACK_PATHS.charlotte).catch(() => {});
     } catch (err) {
       console.warn('Echec chargement VRM 3D temps reel, repli spritesheet 2D:', err);
       this.failed = true;
@@ -1556,12 +2942,14 @@ export class MultiVRMStage {
 
     const sonyaEvents = [];
     const charlotteEvents = [];
+    const yuEvents = [];
     const matchChars = this._lastMatchChars;
 
     for (const ev of events) {
       const moveId = typeof ev.moveId === 'string' ? ev.moveId : '';
       const isCharMove = moveId.startsWith('charlotte_');
       const isSonyaMove = moveId.startsWith('sonya_');
+      const isYuMove = moveId.startsWith('yu_');
       const attackerChar = ev.attackerId ? matchChars[ev.attackerId] : null;
       const ownerChar = ev.ownerId ? matchChars[ev.ownerId] : null;
 
@@ -1584,10 +2972,19 @@ export class MultiVRMStage {
         ev.type === 'pink_cloud_spawn'
       ) {
         sonyaEvents.push(ev);
+      } else if (
+        ev.type === 'arrow_shot' ||
+        ev.type === 'yu_mask_change' ||
+        ev.type === 'yu_super_masks' ||
+        ev.type === 'yu_trap'
+      ) {
+        yuEvents.push(ev);
       } else if (isCharMove || attackerChar === 'charlotte' || ownerChar === 'charlotte') {
         charlotteEvents.push(ev);
       } else if (isSonyaMove || attackerChar === 'sonya' || ownerChar === 'sonya') {
         sonyaEvents.push(ev);
+      } else if (isYuMove || attackerChar === 'yu' || ownerChar === 'yu') {
+        yuEvents.push(ev);
       } else {
         // Repli generique si un autre personnage (ex: Ryu) declenche un hit/block/super_flash
         // Un seul gestionnaire recoit l'evenement pour eviter tout double-burst
@@ -1595,6 +2992,8 @@ export class MultiVRMStage {
           sonyaEvents.push(ev);
         } else if (matchChars.p1 === 'charlotte' || matchChars.p2 === 'charlotte') {
           charlotteEvents.push(ev);
+        } else if (matchChars.p1 === 'yu' || matchChars.p2 === 'yu') {
+          yuEvents.push(ev);
         }
       }
     }
@@ -1604,6 +3003,9 @@ export class MultiVRMStage {
     }
     if (this.charlotteFx3d && this.charlotteFxReady && charlotteEvents.length > 0) {
       this.charlotteFx3d.ingestEvents(charlotteEvents, C, matchChars);
+    }
+    if (this.yuFx3d && this.yuFxReady && yuEvents.length > 0) {
+      this.yuFx3d.ingestEvents(yuEvents, C, matchChars);
     }
   }
 
@@ -1620,13 +3022,15 @@ export class MultiVRMStage {
     if (!this._loadingActorKeys.has(loadKey)) {
       this._loadingActorKeys.add(loadKey);
       const url = MODEL_PATHS[charId];
-      this._getVrmArrayBuffer(url)
+      const fallbackUrl = MODEL_FALLBACK_PATHS[charId];
+      this._getVrmArrayBuffer(url, null, fallbackUrl)
         .then((buf) => this._parseVrmFromBuffer(buf))
         .then((vrm) => {
           const actor = new VRMFighterActor(charId, vrm, this._ualGltf, {
             isMirrorP2: slot === 'p2' && isMirrorP2,
             sonyaFx3d: this.fx3d,
             charlotteFx3d: this.charlotteFx3d,
+            yuFx3d: this.yuFx3d,
           });
           actor.root.visible = false;
           this.actorPool[slot][charId] = actor;
@@ -1652,7 +3056,7 @@ export class MultiVRMStage {
 
     if (!this._loadingDoubleSlots.has(slot)) {
       this._loadingDoubleSlots.add(slot);
-      this._getVrmArrayBuffer(MODEL_PATHS.charles)
+      this._getVrmArrayBuffer(MODEL_PATHS.charles, null, MODEL_FALLBACK_PATHS.charles)
         .then((buf) => this._parseVrmFromBuffer(buf))
         .then((vrm) => {
           const actor = new VRMFighterActor('charles', vrm, this._ualGltf, {
@@ -1677,6 +3081,23 @@ export class MultiVRMStage {
   }
 
   /**
+   * Precharge les acteurs 3D du matchup des la selection de personnages / scene
+   * pour eviter tout micro-gel (parsing VRM) au demarrage du combat.
+   */
+  preloadMatchup(p1CharId, p2CharId) {
+    if (!this.ready || this.failed) return;
+    const isMirror = p1CharId === p2CharId;
+    if (SUPPORTED_VRM_CHARS.has(p1CharId)) {
+      this._ensureActor('p1', p1CharId, false);
+      if (p1CharId === 'charlotte') this._ensureDoubleActor('p1');
+    }
+    if (SUPPORTED_VRM_CHARS.has(p2CharId)) {
+      this._ensureActor('p2', p2CharId, isMirror);
+      if (p2CharId === 'charlotte') this._ensureDoubleActor('p2');
+    }
+  }
+
+  /**
    * Synchronise la camera Perspective 3D exactement sur la camera 2D (camX, camY, camZoom, shake).
    */
   _syncCamera(camX, camY, camZoom, shakeX, shakeY, C) {
@@ -1689,7 +3110,6 @@ export class MultiVRMStage {
 
     this.camera.position.set(cx, cy, distZ);
     this.camera.lookAt(cx, cy, 0);
-    this.camera.updateProjectionMatrix();
   }
 
   renderFrame(engine, paused, camState, fighterFx, getHitJitter, C) {
@@ -1716,6 +3136,7 @@ export class MultiVRMStage {
     const isMirror = engine.p1.charId === engine.p2.charId;
     let anySonya = false;
     let anyCharlotte = false;
+    let anyYu = false;
 
     for (const [slot, f, opp] of [
       ['p1', engine.p1, engine.p2],
@@ -1726,6 +3147,7 @@ export class MultiVRMStage {
 
       if (charId === 'sonya') anySonya = true;
       if (charId === 'charlotte') anyCharlotte = true;
+      if (charId === 'yu') anyYu = true;
 
       // Masque les autres acteurs deja charges dans ce slot (ex: changement de personnage)
       for (const [pooledChar, pooledActor] of Object.entries(this.actorPool[slot])) {
@@ -1744,11 +3166,19 @@ export class MultiVRMStage {
 
       // Pendant les 10s d'ulti : le joueur controle CharlesV1.vrm au premier plan (f.x, f.y)
       // et CharlotteV1.vrm danse en retrait a (f.doubleX, GROUND_Y) !
+      const hitFlash = !hiddenInCloud && f.state === C.STATE.HITSTUN && engine.frame % 4 < 2;
+      const invulnHex = !hiddenInCloud && f.invulnFrames > 0
+        ? (charId === 'charlotte' ? 0x60a5fa : charId === 'yu' ? 0x34d399 : 0xf472b6)
+        : 0;
+
       if (charlesControlling) {
         this.actors[slot] = doubleActor;
         doubleActor.root.visible = !hiddenInCloud;
         const fx = fighterFx[slot];
         const jitterX = getHitJitter(f, engine);
+        if (typeof doubleActor.setVisualFeedback === 'function') {
+          doubleActor.setVisualFeedback(hitFlash, invulnHex);
+        }
         if (typeof doubleActor.update === 'function') {
           doubleActor.update(f, opp, engine, fx, jitterX, dt, C);
         } else {
@@ -1756,6 +3186,7 @@ export class MultiVRMStage {
         }
         if (actor) {
           actor.root.visible = true;
+          actor.setVisualFeedback(false, 0);
           actor.updateAsBuffDancer(f, opp, engine, dt, C);
         }
         rendered[slot] = true;
@@ -1763,6 +3194,7 @@ export class MultiVRMStage {
         this.actors[slot] = actor;
         if (actor) {
           actor.root.visible = !hiddenInCloud;
+          actor.setVisualFeedback(hitFlash, invulnHex);
           const fx = fighterFx[slot];
           const jitterX = getHitJitter(f, engine);
           actor.update(f, opp, engine, fx, jitterX, dt, C);
@@ -1778,13 +3210,22 @@ export class MultiVRMStage {
       (p) => p && (p.kind === 'blade_boomerang' || p.kind === 'blade_homing')
     );
     const hasPinkClouds = (engine.pinkClouds || []).length > 0;
+    const hasArrowProjectiles = (engine.projectiles || []).some(
+      (p) => p && typeof p.kind === 'string' && p.kind.startsWith('arrow')
+    );
 
-    if (rendered.p1 || rendered.p2 || hasBladeProjectiles || hasPinkClouds) {
+    if (rendered.p1 || rendered.p2 || hasBladeProjectiles || hasPinkClouds || hasArrowProjectiles) {
       if (this.fx3d && (anySonya || hasPinkClouds || this.fx3d.bursts.length > 0)) {
         this.fx3d.update(engine, this.actors, dt, C);
       }
       if (this.charlotteFx3d && (anyCharlotte || hasBladeProjectiles || this.charlotteFx3d.bursts.length > 0)) {
         this.charlotteFx3d.update(engine, this.actors, this.doubleActors, dt, C);
+      }
+      if (
+        this.yuFx3d &&
+        (anyYu || hasArrowProjectiles || this.yuFx3d.bursts.some((b) => b.active))
+      ) {
+        this.yuFx3d.update(engine, this.actors, dt, C);
       }
       this.renderer.render(this.scene, this.camera);
     }
@@ -1798,6 +3239,8 @@ export class MultiVRMStage {
 }
 
 export { MultiVRMStage as SonyaVRMStage };
+export { SUPPORTED_VRM_CHARS, MOVE_MOCAP_MAP, NEEDED_CLIPS };
+export { VRMFighterActor, UAL_TO_VRM_BONES };
 
 // Expose l'instance partagee pour FightRenderer (scripts classiques)
 window.SF = window.SF || {};

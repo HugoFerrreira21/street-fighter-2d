@@ -95,7 +95,7 @@
         '940 PV · Agile · Chaîne Gatling 3 coups sur 4 Normaux (Slashs / Long Slashs / Pirouette Z / Glissade S)',
         'Espace = Saut · Arrière / S+Arrière = Garde · Shift+Q/D = Roulade · Shift (Air) = Air Dodge',
         'Clic Droit / E : Double Estoc Brise-Garde (Neutre) · Boomerang (Q/D) · Contre & Riposte (S) · Lame Céleste Sol/Air (Z)',
-        'Molette / F (100%) : Sync Duo : Charles (10s Encerclement Sandwich + Double Hit) · Clavier / Souris / Manette',
+        'Molette / F (100%) : Invocation Charles (10s : tu contrôles Charles +20% vit / +25% dég / 0 PV perdus, protège Charlotte qui le buff !)',
       ],
     },
 

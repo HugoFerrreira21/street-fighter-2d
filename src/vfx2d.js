@@ -369,11 +369,11 @@
           this.floatingTexts.push({
             x: ev.x,
             y: ev.y - 18,
-            text: `-${ev.damage}`,
-            color: ev.heavy ? '#fde047' : '#ffffff',
-            life: 28,
-            maxLife: 28,
-            scale: ev.heavy ? 1.25 : 1,
+            text: ev.charlesAbsorbed ? 'ABSORBÉ' : `-${ev.damage}`,
+            color: ev.charlesAbsorbed ? '#7dd3fc' : ev.heavy ? '#fde047' : '#ffffff',
+            life: 26,
+            maxLife: 26,
+            scale: ev.charlesAbsorbed ? 0.95 : ev.heavy ? 1.25 : 1,
           });
         } else if (ev.type === 'block') {
           if (!use3DFX) {
@@ -464,21 +464,47 @@
             scale: 1.2,
           });
         } else if (ev.type === 'duo_spawn') {
-          this.spawnStarburst(ev.x, ev.y, '#ffffff', '#60a5fa', use3DFX ? 36 : 58);
-          this.spawnSparks(ev.x, ev.y, '#38bdf8', use3DFX ? 10 : 18, 'star');
-          this.spawnSparks(ev.x, ev.y - 16, '#e0f2fe', use3DFX ? 6 : 12, 'star');
+          if (!use3DFX) {
+            this.spawnSparks(ev.x, ev.y - 10, '#38bdf8', 10, 'star');
+          }
           if (ev.ownerId && this.fighterFx[ev.ownerId]) {
-            this.triggerSquash(ev.ownerId, 0.88, 1.16, 3);
+            this.triggerSquash(ev.ownerId, 0.9, 1.12, 2);
           }
           this.floatingTexts.push({
             x: ev.x,
-            y: ev.y - 46,
-            text: '✦ SYNC DUO 10s !',
-            color: '#7dd3fc',
-            life: 44,
-            maxLife: 44,
-            scale: 1.3,
+            y: ev.y - 102,
+            text: '✦ CHARLES !',
+            color: '#bae6fd',
+            life: 26,
+            maxLife: 26,
+            scale: 1.08,
           });
+        } else if (ev.type === 'charles_shockwave') {
+          this.spawnStarburst(ev.x, ev.y, '#ffffff', '#38bdf8', use3DFX ? 24 : 44);
+          this.spawnSparks(ev.x, ev.y, '#7dd3fc', use3DFX ? 6 : 14, 'star');
+          this.floatingTexts.push({
+            x: ev.x,
+            y: ev.y - 38,
+            text: 'SHOCKWAVE!',
+            color: '#bae6fd',
+            life: 26,
+            maxLife: 26,
+            scale: 1.18,
+          });
+        } else if (ev.type === 'charlotte_buff_broken') {
+          this.spawnStarburst(ev.x, ev.y, '#ffffff', '#ef4444', 42);
+          this.spawnSparks(ev.x, ev.y, '#7dd3fc', 12, 'star');
+          this.floatingTexts.push({
+            x: ev.x,
+            y: ev.y - 52,
+            text: 'BUFF BRISÉ !',
+            color: '#fca5a5',
+            life: 36,
+            maxLife: 36,
+            scale: 1.24,
+          });
+        } else if (ev.type === 'duo_end') {
+          this.spawnSparks(ev.x, ev.y, '#7dd3fc', 6, 'star');
         } else if (ev.type === 'duo_sync_hit') {
           this.spawnStarburst(ev.x, ev.y, '#e0f2fe', '#60a5fa', use3DFX ? 22 : 34);
           this.spawnSparks(ev.x, ev.y, '#7dd3fc', use3DFX ? 6 : 11, 'star');
@@ -496,7 +522,7 @@
             scale: 1.12,
           });
         } else if (ev.type === 'blade_throw') {
-          this.spawnSparks(ev.x, ev.y, '#7dd3fc', 8, 'star');
+          this.spawnSparks(ev.x, ev.y, '#fbcfe8', 4, 'star');
           if (ev.ownerId && this.fighterFx[ev.ownerId]) {
             this.triggerSquash(ev.ownerId, 1.1, 0.92, 2);
           }

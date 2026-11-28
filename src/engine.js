@@ -732,29 +732,66 @@
       return f.stateFrame >= cw.start && f.stateFrame < cw.end;
     }
 
+    getCharlotteAnchorHurtbox(f) {
+      if (!f || f.charId !== 'charlotte' || (f.doubleTimer || 0) <= 0) return null;
+      const width = C.HURTBOX_WIDTH;
+      const height = C.STAND_HEIGHT;
+      const ax = f.doubleX !== undefined ? f.doubleX : f.x;
+      const ay = C.GROUND_Y;
+      return {
+        x: ax - width / 2,
+        y: ay - height,
+        width,
+        height,
+      };
+    }
+
     _updateDouble(f, opp) {
       if (f.doubleTimer <= 0) {
         f.doubleAttacking = false;
         return;
       }
-      const isMeleeAttacking =
-        f.state === STATE.ATTACK &&
-        f.currentMove &&
-        Boolean(f.currentMove.hitbox) &&
-        f.currentMove.id !== 'charlotte_super_duo';
+      // Pendant les 10s, le joueur controle Charles (f.x, f.y) et Charlotte danse en retrait a (f.doubleX, GROUND_Y)
+      f.doubleY = C.GROUND_Y;
+      if (opp && opp.x !== f.doubleX) {
+        f.doubleFacing = opp.x > f.doubleX ? 1 : -1;
+      }
+      f.doubleAttacking = false;
+    }
 
-      if (isMeleeAttacking) {
-        const targetX = clamp(opp.x + f.facing * 66, C.STAGE_LEFT, C.STAGE_RIGHT);
-        f.doubleX += (targetX - f.doubleX) * 0.55;
-        f.doubleY = opp.y;
-        f.doubleFacing = opp.x >= f.doubleX ? 1 : -1;
-        f.doubleAttacking = true;
-      } else {
-        const targetX = clamp(f.x - f.facing * 44, C.STAGE_LEFT, C.STAGE_RIGHT);
-        f.doubleX += (targetX - f.doubleX) * 0.25;
-        f.doubleY = f.y;
-        f.doubleFacing = f.facing;
-        f.doubleAttacking = false;
+    _returnControlToCharlotte(f, broken = false) {
+      const oldX = f.x;
+      const oldY = f.y;
+      const anchorX = clamp(
+        f.doubleX !== undefined ? f.doubleX : f.x,
+        C.STAGE_LEFT,
+        C.STAGE_RIGHT
+      );
+      f.doubleTimer = 0;
+      f.doubleAttacking = false;
+      f.duoSyncHitDone = false;
+      f.nextDuoHitFrame = 0;
+      f.x = anchorX;
+      f.y = C.GROUND_Y;
+      f.vx = 0;
+      f.vy = 0;
+      f.grounded = true;
+      f.facing = f.doubleFacing || f.facing;
+      f.currentMove = null;
+      f.gatlingChain = 0;
+      if (!broken) {
+        f.state = STATE.IDLE;
+        f.stateFrame = 0;
+        f.stunFrames = 0;
+        f.invulnFrames = Math.max(f.invulnFrames, 10);
+        this.events.push({
+          type: 'duo_end',
+          ownerId: f.id,
+          x: f.x,
+          y: f.y - 80,
+          oldX,
+          oldY,
+        });
       }
     }
 
@@ -946,9 +983,7 @@
       if (f.doubleTimer > 0) {
         f.doubleTimer--;
         if (f.doubleTimer === 0) {
-          f.doubleAttacking = false;
-          f.duoSyncHitDone = false;
-          f.nextDuoHitFrame = 0;
+          this._returnControlToCharlotte(f, false);
         }
       }
       if (f.spotlightAnchor) {
@@ -962,8 +997,21 @@
           f.state === STATE.WALK_FWD ||
           f.state === STATE.WALK_BACK ||
           f.state === STATE.CROUCH);
-      if (canTurn && opp.x !== f.x && !this.isFighterInPinkCloud(opp)) {
-        f.facing = opp.x > f.x ? 1 : -1;
+      if (canTurn && !this.isFighterInPinkCloud(opp)) {
+        // Si l'adversaire est en mode Invocation Charles et que Charlotte en retrait est plus proche, se tourner vers elle !
+        let targetFaceX = opp.x;
+        if (
+          opp.charId === 'charlotte' &&
+          (opp.doubleTimer || 0) > 0 &&
+          typeof opp.doubleX === 'number' &&
+          Math.abs(opp.doubleX - f.x) < Math.abs(opp.x - f.x) &&
+          Math.abs(opp.doubleX - f.x) <= 220
+        ) {
+          targetFaceX = opp.doubleX;
+        }
+        if (targetFaceX !== f.x) {
+          f.facing = targetFaceX > f.x ? 1 : -1;
+        }
       }
 
       f.stateFrame++;
@@ -1131,20 +1179,35 @@
           });
         }
 
-        // 4b. Super Art Sync Duo (Charlotte : invoque Charles pendant 10s / 600f)
+        // 4b. Super Art Invocation Charles (10s : Charlotte recule pour buffer, le joueur controle Charles !)
         if (m.spawnsDouble && f.stateFrame === m.startup) {
           const dur = m.spawnsDouble.duration || C.CHARLOTTE_DOUBLE_DURATION;
+          if (f.doubleTimer <= 0) {
+            const backOffset = C.CHARLOTTE_BACKLINE_OFFSET || 150;
+            const anchorX = clamp(
+              f.x - f.facing * backOffset,
+              C.STAGE_LEFT + 36,
+              C.STAGE_RIGHT - 36
+            );
+            // Garantir un ecart net d'au moins 135px entre Charlotte (en retrait) et Charles (au front)
+            let charlesX = f.x;
+            if (Math.abs(charlesX - anchorX) < 135) {
+              charlesX = clamp(anchorX + f.facing * 140, C.STAGE_LEFT + 36, C.STAGE_RIGHT - 36);
+            }
+            f.doubleX = anchorX;
+            f.doubleY = C.GROUND_Y;
+            f.doubleFacing = f.facing;
+            f.x = charlesX;
+          }
           f.doubleTimer = dur;
           f.doubleMaxTimer = dur;
-          f.doubleX = clamp(f.x - f.facing * 44, C.STAGE_LEFT, C.STAGE_RIGHT);
-          f.doubleY = f.y;
-          f.doubleFacing = f.facing;
           f.doubleAttacking = false;
           this.events.push({
             type: 'duo_spawn',
             ownerId: f.id,
             x: f.x,
             y: f.y - 80,
+            charlotteX: f.doubleX,
           });
         }
 
@@ -1311,10 +1374,11 @@
           this._consumeInputBuffer(f, ['jump']);
           f.grounded = false;
           f.vy = f.jumpVelocity;
+          const spdMult = f.charId === 'charlotte' && f.doubleTimer > 0 ? (C.CHARLOTTE_BUFF_SPEED_MULT || 1.2) : 1.0;
           const forward = f.facing === 1 ? input.right : input.left;
           const back = f.facing === 1 ? input.left : input.right;
-          if (forward) f.vx = f.facing * f.jumpForwardSpeed;
-          else if (back) f.vx = -f.facing * f.jumpBackwardSpeed;
+          if (forward) f.vx = f.facing * f.jumpForwardSpeed * spdMult;
+          else if (back) f.vx = -f.facing * f.jumpBackwardSpeed * spdMult;
           else f.vx *= 0.85;
           f.state = STATE.JUMP;
           f.stateFrame = 0;
@@ -1330,22 +1394,23 @@
           return;
         }
 
-        // Course fluide avec acceleration, inertie et derapage (skid)
+        // Course fluide avec acceleration, inertie et derapage (skid) + buff vitesse Charles (+20%)
+        const speedMult = f.charId === 'charlotte' && f.doubleTimer > 0 ? (C.CHARLOTTE_BUFF_SPEED_MULT || 1.2) : 1.0;
         const forward = f.facing === 1 ? input.right : input.left;
         const back = f.facing === 1 ? input.left : input.right;
         if (forward && !back) {
-          const targetVx = f.facing * f.walkForwardSpeed;
+          const targetVx = f.facing * f.walkForwardSpeed * speedMult;
           if (f.vx * f.facing < -C.SKID_THRESHOLD) {
             this.events.push({ type: 'skid', ownerId: f.id, x: f.x, y: f.y });
           }
-          f.vx += clamp(targetVx - f.vx, -C.GROUND_ACCEL, C.GROUND_ACCEL);
+          f.vx += clamp(targetVx - f.vx, -C.GROUND_ACCEL * speedMult, C.GROUND_ACCEL * speedMult);
           f.state = STATE.WALK_FWD;
         } else if (back && !forward) {
-          const targetVx = -f.facing * f.walkBackwardSpeed;
+          const targetVx = -f.facing * f.walkBackwardSpeed * speedMult;
           if (f.vx * f.facing > C.SKID_THRESHOLD) {
             this.events.push({ type: 'skid', ownerId: f.id, x: f.x, y: f.y });
           }
-          f.vx += clamp(targetVx - f.vx, -C.GROUND_ACCEL, C.GROUND_ACCEL);
+          f.vx += clamp(targetVx - f.vx, -C.GROUND_ACCEL * speedMult, C.GROUND_ACCEL * speedMult);
           f.state = STATE.WALK_BACK;
         } else {
           // Deceleration douce (inertie)
@@ -1741,53 +1806,6 @@
       const m = attacker.currentMove;
       if (!m) return;
 
-      // Hit miroir synchronise de Charles (4 frames apres le coup de Charlotte pendant Sync Duo)
-      if (
-        attacker.doubleTimer > 0 &&
-        attacker.moveConnected &&
-        !attacker.duoSyncHitDone &&
-        attacker.nextDuoHitFrame > 0 &&
-        attacker.stateFrame >= attacker.nextDuoHitFrame &&
-        m.hitbox &&
-        m.id !== 'charlotte_super_duo'
-      ) {
-        attacker.duoSyncHitDone = true;
-        if (
-          defender.invulnFrames <= 0 &&
-          defender.state !== STATE.KO &&
-          !(defender.state === STATE.KNOCKDOWN && defender.grounded)
-        ) {
-          const duoDmg = Math.max(1, Math.round(m.damage * C.CHARLOTTE_DUO_DAMAGE_MULT));
-          const duoMove = Object.assign({}, m, {
-            damage: duoDmg,
-            chipDamage: Math.round((m.chipDamage || 0) * C.CHARLOTTE_DUO_DAMAGE_MULT),
-            hitstop: Math.max(3, Math.floor((m.hitstop || 6) * 0.65)),
-            meterGainHit: Math.round((m.meterGainHit || 0) * 0.5),
-            meterGainBlock: Math.round((m.meterGainBlock || 0) * 0.5),
-            pushbackBlock: Math.max(2, (m.pushbackBlock || 4) * 0.7),
-            isDuoSyncHit: true,
-          });
-          this.events.push({
-            type: 'duo_sync_hit',
-            ownerId: attacker.id,
-            defenderId: defender.id,
-            x: defender.x,
-            y: defender.y - 78,
-            doubleX: attacker.doubleX,
-            doubleY: attacker.doubleY,
-          });
-          this._applyHit(
-            attacker,
-            defender,
-            duoMove,
-            defenderInput,
-            defender.x,
-            defender.y - 78,
-            false
-          );
-        }
-      }
-
       const maxHits = m.multiHit || 1;
       if (maxHits > 1) {
         if (attacker.moveHitsDone >= maxHits || attacker.stateFrame < attacker.nextHitFrame) {
@@ -1797,21 +1815,29 @@
         return;
       }
 
-      if (defender.invulnFrames > 0 || defender.state === STATE.KNOCKDOWN || defender.state === STATE.KO) {
-        return;
-      }
-
       const hitbox = this.getActiveHitbox(attacker);
       if (!hitbox) return;
 
-      const hurtbox = this.getHurtbox(defender);
-      if (!rectsOverlap(hitbox, hurtbox)) return;
+      // 1. Verifier d'abord Charles / le combattant actif en premiere ligne
+      const canHitActive =
+        defender.invulnFrames <= 0 &&
+        defender.state !== STATE.KNOCKDOWN &&
+        defender.state !== STATE.KO;
+      const hurtbox = canHitActive ? this.getHurtbox(defender) : null;
+      const hitsActive = Boolean(hurtbox && rectsOverlap(hitbox, hurtbox));
 
-      const impactX = (Math.max(hitbox.x, hurtbox.x) + Math.min(hitbox.x + hitbox.width, hurtbox.x + hurtbox.width)) / 2;
-      const impactY = (Math.max(hitbox.y, hurtbox.y) + Math.min(hitbox.y + hitbox.height, hurtbox.y + hurtbox.height)) / 2;
+      // 2. Si le combattant actif n'est pas touche, verifier Charlotte vulnerable en retrait (pendant les 10s de Charles)
+      const anchorBox = !hitsActive ? this.getCharlotteAnchorHurtbox(defender) : null;
+      const hitsCharlotteAnchor = Boolean(anchorBox && rectsOverlap(hitbox, anchorBox));
 
-      // Posture de Contre (Charlotte Special Bas) : pare melee (hors Super) -> Riposte immediate !
-      if (this._isInCounterWindow(defender) && m.category !== 'super') {
+      if (!hitsActive && !hitsCharlotteAnchor) return;
+
+      const targetBox = hitsActive ? hurtbox : anchorBox;
+      const impactX = (Math.max(hitbox.x, targetBox.x) + Math.min(hitbox.x + hitbox.width, targetBox.x + targetBox.width)) / 2;
+      const impactY = (Math.max(hitbox.y, targetBox.y) + Math.min(hitbox.y + hitbox.height, targetBox.y + targetBox.height)) / 2;
+
+      // Posture de Contre (Charlotte / Charles Special Bas) : pare melee (hors Super) -> Riposte immediate !
+      if (hitsActive && this._isInCounterWindow(defender) && m.category !== 'super') {
         const cw = defender.currentMove.counterWindow;
         attacker.moveHasHit = true;
         attacker.moveHitsDone = maxHits;
@@ -1843,13 +1869,19 @@
       }
       attacker.moveConnected = true;
 
-      if (
-        attacker.doubleTimer > 0 &&
-        attacker.moveHitsDone === 1 &&
-        !attacker.duoSyncHitDone &&
-        m.id !== 'charlotte_super_duo'
-      ) {
-        attacker.nextDuoHitFrame = attacker.stateFrame + 4;
+      if (hitsCharlotteAnchor) {
+        // Charlotte touchee en retrait pendant sa danse -> coupe immediatement le buff et Charles disparait !
+        this._returnControlToCharlotte(defender, true);
+        this.events.push({
+          type: 'charlotte_buff_broken',
+          ownerId: defender.id,
+          attackerId: attacker.id,
+          x: impactX,
+          y: impactY,
+        });
+        // Charlotte en train de danser ne peut pas bloquer ce coup direct
+        this._applyHit(attacker, defender, m, emptyInput(), impactX, impactY, false);
+        return;
       }
 
       this._applyHit(attacker, defender, m, defenderInput, impactX, impactY, false);
@@ -1865,21 +1897,26 @@
         const defender = p.ownerId === 'p1' ? this.p2 : this.p1;
         const defInput = p.ownerId === 'p1' ? in2 : in1;
 
-        if (defender.invulnFrames > 0 || defender.state === STATE.KNOCKDOWN || defender.state === STATE.KO) {
-          continue;
-        }
-
         const pRect = {
           x: p.x - p.width / 2,
           y: p.y - p.height / 2,
           width: p.width,
           height: p.height,
         };
-        const hurtbox = this.getHurtbox(defender);
 
-        if (rectsOverlap(pRect, hurtbox)) {
+        const canHitActive =
+          defender.invulnFrames <= 0 &&
+          defender.state !== STATE.KNOCKDOWN &&
+          defender.state !== STATE.KO;
+        const hurtbox = canHitActive ? this.getHurtbox(defender) : null;
+        const hitsActive = Boolean(hurtbox && rectsOverlap(pRect, hurtbox));
+
+        const anchorBox = !hitsActive ? this.getCharlotteAnchorHurtbox(defender) : null;
+        const hitsCharlotteAnchor = Boolean(anchorBox && rectsOverlap(pRect, anchorBox));
+
+        if (hitsActive || hitsCharlotteAnchor) {
           // Posture de Contre face a un projectile (hors Super) : destruction + gain de jauge
-          if (this._isInCounterWindow(defender) && !p.isSuper) {
+          if (hitsActive && this._isInCounterWindow(defender) && !p.isSuper) {
             defender.meter = clamp(defender.meter + 12, 0, C.MAX_METER);
             defender.counterParriedThisMove = true;
             defender.state = STATE.IDLE;
@@ -1899,11 +1936,25 @@
 
           const hitMove = p.duoBoosted
             ? Object.assign({}, p.move, {
-                damage: Math.round(p.move.damage * 1.25),
-                chipDamage: Math.round((p.move.chipDamage || 0) * 1.25),
+                damage: Math.round(p.move.damage * (C.CHARLOTTE_BUFF_DAMAGE_MULT || 1.25)),
+                chipDamage: Math.round((p.move.chipDamage || 0) * (C.CHARLOTTE_BUFF_DAMAGE_MULT || 1.25)),
               })
             : p.move;
-          this._applyHit(attacker, defender, hitMove, defInput, p.x, p.y, true);
+
+          if (hitsCharlotteAnchor) {
+            this._returnControlToCharlotte(defender, true);
+            this.events.push({
+              type: 'charlotte_buff_broken',
+              ownerId: defender.id,
+              attackerId: attacker.id,
+              x: p.x,
+              y: p.y,
+            });
+            this._applyHit(attacker, defender, hitMove, emptyInput(), p.x, p.y, true);
+          } else {
+            this._applyHit(attacker, defender, hitMove, defInput, p.x, p.y, true);
+          }
+
           p.hitsRemaining--;
           if (p.kind === 'blade_boomerang') {
             p.hitCooldown = 28;
@@ -1955,8 +2006,14 @@
 
       this.hitstopFrames = Math.max(this.hitstopFrames, move.hitstop);
 
+      const defenderIsCharles = defender.charId === 'charlotte' && defender.doubleTimer > 0;
+      const attackerIsCharles = attacker.charId === 'charlotte' && attacker.doubleTimer > 0;
+      const isCharlesShockwave = Boolean(
+        !isProjectile && attackerIsCharles && move.gatlingStep === 3
+      );
+
       if (blocked) {
-        const chip = move.chipDamage || 0;
+        const chip = defenderIsCharles ? 0 : (move.chipDamage || 0);
         if (chip > 0) {
           const minHp = move.category === 'super' ? 0 : 1;
           defender.health = Math.max(minHp, defender.health - chip);
@@ -1964,7 +2021,7 @@
         defender.state = STATE.BLOCKSTUN;
         defender.stateFrame = 0;
         defender.stunFrames = move.blockstun;
-        defender.vx = pushDir * move.pushbackBlock;
+        defender.vx = pushDir * (isCharlesShockwave ? Math.max(move.pushbackBlock, 12.5) : move.pushbackBlock);
 
         const nearCorner =
           (pushDir === 1 && defender.x >= C.STAGE_RIGHT - 16) ||
@@ -1975,6 +2032,17 @@
 
         attacker.meter = clamp(attacker.meter + (move.meterGainBlock || 0), 0, C.MAX_METER);
         defender.meter = clamp(defender.meter + 3, 0, C.MAX_METER);
+
+        if (isCharlesShockwave) {
+          this.events.push({
+            type: 'charles_shockwave',
+            ownerId: attacker.id,
+            defenderId: defender.id,
+            x: impactX,
+            y: impactY,
+            facing: attacker.facing,
+          });
+        }
 
         this.events.push({
           type: 'block',
@@ -1997,12 +2065,22 @@
         }
         const charmMult = defender.charmComboBonus && !move.charmStunFrames ? 1.25 : 1.0;
 
+        // Buff de Charles (+25% degats melee, projectiles deja boostes, +15% sur onde de choc 3e Gatling)
+        const charlesBuffMult =
+          !isProjectile && attackerIsCharles && move.id !== 'charlotte_super_duo'
+            ? (C.CHARLOTTE_BUFF_DAMAGE_MULT || 1.25) * (isCharlesShockwave ? 1.15 : 1.0)
+            : 1.0;
+
         const scale = Math.max(0.65, 1 - (attacker.comboCount - 1) * 0.1);
-        const dmg = Math.round(move.damage * scale * charmMult);
-        defender.health = Math.max(0, defender.health - dmg);
+        const rawDmg = Math.round(move.damage * scale * charmMult * charlesBuffMult);
+        // Charles absorbe les degats PV (0 degat PV sur Charles, uniquement hitstun/recul !)
+        const dmg = defenderIsCharles ? 0 : rawDmg;
+        if (dmg > 0) {
+          defender.health = Math.max(0, defender.health - dmg);
+        }
 
         attacker.meter = clamp(attacker.meter + (move.meterGainHit || 0), 0, C.MAX_METER);
-        defender.meter = clamp(defender.meter + Math.round(dmg * 0.08), 0, C.MAX_METER);
+        defender.meter = clamp(defender.meter + Math.round(rawDmg * 0.08), 0, C.MAX_METER);
 
         defender.currentMove = null;
         defender.gatlingChain = 0;
@@ -2032,17 +2110,23 @@
           });
         } else {
           let pb = move.pushbackHit;
-          if (
-            !isProjectile &&
-            !move.isDuoSyncHit &&
-            attacker.doubleTimer > 0 &&
-            move.id !== 'charlotte_super_duo'
-          ) {
-            pb *= 0.2;
+          if (isCharlesShockwave) {
+            pb = Math.max(pb, C.CHARLOTTE_SHOCKWAVE_PUSHBACK || 16.5);
           } else if (isMultiHitIntermediate) {
             pb *= 0.25;
           }
           defender.vx = pushDir * pb;
+        }
+
+        if (isCharlesShockwave) {
+          this.events.push({
+            type: 'charles_shockwave',
+            ownerId: attacker.id,
+            defenderId: defender.id,
+            x: impactX,
+            y: impactY,
+            facing: attacker.facing,
+          });
         }
 
         // Effet Whip Trip / Slide Sweep (Normal Bas) : fait tomber au sol si pas d'enchainement
@@ -2102,11 +2186,11 @@
 
         const triggerKnockdown =
           !isMultiHitIntermediate &&
-          (move.knockdown || (!defender.grounded && !move.charmStunFrames));
+          (move.knockdown || isCharlesShockwave || (!defender.grounded && !move.charmStunFrames));
         if (triggerKnockdown) {
           defender.state = STATE.KNOCKDOWN;
           defender.stateFrame = 0;
-          defender.vy = move.launchVy || -8.2;
+          defender.vy = move.launchVy || (isCharlesShockwave ? -9.4 : -8.2);
           defender.grounded = false;
           defender.charmStunActive = false;
           defender.charmComboBonus = false;
@@ -2126,9 +2210,9 @@
           }
         }
 
-        if (move.damage >= 80) {
-          this.shakeFrames = move.category === 'super' ? 14 : 8;
-          this.shakeIntensity = move.category === 'super' ? 10 : 5;
+        if (move.damage >= 80 || isCharlesShockwave) {
+          this.shakeFrames = move.category === 'super' ? 14 : 9;
+          this.shakeIntensity = move.category === 'super' ? 10 : 6;
         }
 
         this.events.push({
@@ -2136,8 +2220,9 @@
           x: impactX,
           y: impactY,
           damage: dmg,
+          charlesAbsorbed: defenderIsCharles,
           combo: attacker.comboCount,
-          heavy: move.damage >= 80,
+          heavy: move.damage >= 80 || isCharlesShockwave,
           attackerId: attacker.id,
           defenderId: defender.id,
           moveId: move.id,

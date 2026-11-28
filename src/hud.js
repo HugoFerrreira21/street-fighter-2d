@@ -131,9 +131,9 @@
       ctx.stroke();
       ctx.restore();
 
-      // Label compteur ✦ DUO · X.Xs
+      // Label compteur ✦ CHARLES · X.Xs
       const duoSec = (Math.max(0, f.doubleTimer) / C.FPS).toFixed(1);
-      const duoLabel = `✦ DUO · ${duoSec}s`;
+      const duoLabel = `✦ CHARLES · ${duoSec}s`;
       ctx.save();
       ctx.font = 'bold 10px sans-serif';
       ctx.textAlign = 'center';
@@ -147,14 +147,17 @@
       metaOffsetY = duoH + 4;
     }
 
-    // Nom & Points de round
+    // Nom & Points de round (bascule dynamiquement sur CHARLES (BUFF) pendant les 10s)
+    const displayName = hasDuoTimer
+      ? `${(f.id || 'p1').toUpperCase()} · CHARLES (BUFF)`
+      : f.name;
     ctx.font = 'bold 13px sans-serif';
     ctx.textAlign = rightAligned ? 'left' : 'right';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 3.5;
-    ctx.strokeText(f.name, rightAligned ? x : x + w, y + h + 18 + metaOffsetY);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(f.name, rightAligned ? x : x + w, y + h + 18 + metaOffsetY);
+    ctx.strokeText(displayName, rightAligned ? x : x + w, y + h + 18 + metaOffsetY);
+    ctx.fillStyle = hasDuoTimer ? '#bae6fd' : '#ffffff';
+    ctx.fillText(displayName, rightAligned ? x : x + w, y + h + 18 + metaOffsetY);
 
     for (let i = 0; i < C.ROUNDS_TO_WIN; i++) {
       const px = rightAligned ? x + w - 12 - i * 20 : x + 12 + i * 20;
@@ -334,7 +337,7 @@
     ctx.strokeStyle = INK;
     ctx.lineWidth = 4;
     const text = isCharlotte
-      ? '★ SYNC DUO : CHARLES — 10s MIRROR DANCE ! ★'
+      ? '★ INVOCATION CHARLES — 10s BUFF MODE ! ★'
       : isSonya
         ? '★ LOVE SONG FINALE — 5s CHARM STUN ! ★'
         : '★ SUPER HADOUKEN ! ★';
@@ -413,6 +416,18 @@
       ctx.lineWidth = 1.5;
       ctx.fillRect(hurt.x, hurt.y, hurt.width, hurt.height);
       ctx.strokeRect(hurt.x, hurt.y, hurt.width, hurt.height);
+
+      // Hurtbox vulnerable de Charlotte en retrait pendant l'invocation de Charles
+      if (typeof engine.getCharlotteAnchorHurtbox === 'function') {
+        const anchorHurt = engine.getCharlotteAnchorHurtbox(f);
+        if (anchorHurt) {
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 2;
+          ctx.fillRect(anchorHurt.x, anchorHurt.y, anchorHurt.width, anchorHurt.height);
+          ctx.strokeRect(anchorHurt.x, anchorHurt.y, anchorHurt.width, anchorHurt.height);
+        }
+      }
 
       const hit = engine.getActiveHitbox(f);
       if (hit) {

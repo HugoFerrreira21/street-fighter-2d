@@ -180,10 +180,10 @@ const MOVE_MOCAP_MAP = {
 
   // 4 Speciaux + Riposte Contre
   charlotte_special_pierce: { clip: 'Sword_Attack', impactStart: 0.28, impactEnd: 0.54, crouchDrop: 0.08, pitchForward: 0.24 },
-  charlotte_special_boomerang: { clip: 'Punch_Cross', impactStart: 0.26, impactEnd: 0.52, crouchDrop: 0, yawTwist: 0.52 },
+  charlotte_special_boomerang: { clip: 'Charlotte_Throw_Side', impactStart: 0.36, impactEnd: 0.54, crouchDrop: 0 },
   charlotte_special_counter: { clip: 'Push_Loop', impactStart: 0.15, impactEnd: 0.80, crouchDrop: 0.06, counterPose: true },
   charlotte_counter_riposte: { clip: 'Sword_Attack', impactStart: 0.18, impactEnd: 0.58, crouchDrop: 0, yawSpin: Math.PI * 2 },
-  charlotte_special_sky_blade: { clip: 'Jump_Start', impactStart: 0.20, impactEnd: 0.60, crouchDrop: 0, pitchUp: -0.22 },
+  charlotte_special_sky_blade: { clip: 'Charlotte_Throw_Sky', impactStart: 0.36, impactEnd: 0.56, crouchDrop: 0 },
 
   // Super Art : Sync Duo 10s (Charles)
   charlotte_super_duo: { clip: 'Dance_Loop', impactStart: 0.18, impactEnd: 0.78, crouchDrop: 0, duoPose: true },
@@ -266,6 +266,297 @@ function retargetUALClipToVRM(clip, srcScene, vrm) {
   }
 
   return new THREE.AnimationClip(clip.name, clip.duration, tracks);
+}
+
+/**
+ * Construit un AnimationClip VRM 1.0 procedural fluide (SLERP continu, ordre Euler 'YXZ')
+ * pour les animations de lancer de lame sur mesure de Charlotte & Charles (zero coup de poing !).
+ */
+function buildProceduralVRMClip(name, vrm, keyframes) {
+  const vrmHipsNode = vrm.humanoid.getNormalizedBoneNode('hips');
+  if (!vrmHipsNode || !keyframes || keyframes.length < 2) return null;
+
+  const boneNames = new Set();
+  for (const kf of keyframes) {
+    if (kf.bones) {
+      for (const bn of Object.keys(kf.bones)) boneNames.add(bn);
+    }
+  }
+
+  const times = keyframes.map((kf) => kf.t);
+  const duration = times[times.length - 1];
+  const tracks = [];
+
+  // Piste verticale de bassin (flexion / elan de lancer)
+  const hipsRest = vrmHipsNode.position;
+  const hipsPosVals = new Float32Array(times.length * 3);
+  for (let i = 0; i < keyframes.length; i++) {
+    const offY = keyframes[i].hipsOffsetY || 0;
+    const offZ = keyframes[i].hipsOffsetZ || 0;
+    hipsPosVals[i * 3] = hipsRest.x;
+    hipsPosVals[i * 3 + 1] = hipsRest.y + offY;
+    hipsPosVals[i * 3 + 2] = hipsRest.z + offZ;
+  }
+  tracks.push(new THREE.VectorKeyframeTrack(`${vrmHipsNode.name}.position`, times, hipsPosVals));
+
+  const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const q = new THREE.Quaternion();
+  const prevQ = new THREE.Quaternion();
+
+  for (const bn of boneNames) {
+    const node = vrm.humanoid.getNormalizedBoneNode(bn);
+    if (!node) continue;
+    const vals = new Float32Array(times.length * 4);
+    for (let i = 0; i < keyframes.length; i++) {
+      const rot = (keyframes[i].bones && keyframes[i].bones[bn]) || [0, 0, 0];
+      euler.set(rot[0], rot[1], rot[2], 'YXZ');
+      q.setFromEuler(euler);
+      if (i > 0 && q.dot(prevQ) < 0) {
+        q.set(-q.x, -q.y, -q.z, -q.w);
+      }
+      prevQ.copy(q);
+      vals[i * 4] = q.x;
+      vals[i * 4 + 1] = q.y;
+      vals[i * 4 + 2] = q.z;
+      vals[i * 4 + 3] = q.w;
+    }
+    tracks.push(new THREE.QuaternionKeyframeTrack(`${node.name}.quaternion`, times, vals));
+  }
+
+  return new THREE.AnimationClip(name, duration, tracks);
+}
+
+function createCharlotteThrowClips(vrm) {
+  // 1. Special Cote (Boomerang) : vrai lancer sidearm / disque (armement ample arriere -> fouette horizontal -> accompagnement)
+  const throwSide = buildProceduralVRMClip('Charlotte_Throw_Side', vrm, [
+    {
+      t: 0.0,
+      hipsOffsetY: -0.02,
+      bones: {
+        hips: [0.04, -0.10, 0],
+        spine: [0.05, -0.08, 0],
+        chest: [0.04, -0.10, 0],
+        neck: [0, 0.10, 0],
+        head: [0, 0.12, 0],
+        rightUpperArm: [0.1, -0.25, 0.55],
+        rightLowerArm: [0, 0.55, 0],
+        rightHand: [0, 0.15, 0],
+        leftUpperArm: [0, -0.35, -0.72],
+        leftLowerArm: [0, -0.55, 0],
+        leftHand: [0, 0, 0],
+        leftUpperLeg: [-0.22, 0, 0.08],
+        leftLowerLeg: [0.24, 0, 0],
+        rightUpperLeg: [0.10, 0, -0.08],
+        rightLowerLeg: [0.20, 0, 0],
+      },
+    },
+    {
+      // Armement complet : buste vrille loin en arriere, bras droit tendu horizontalement derriere l'epaule !
+      t: 0.30,
+      hipsOffsetY: -0.07,
+      hipsOffsetZ: -0.04,
+      bones: {
+        hips: [0.08, -0.40, 0.04],
+        spine: [0.10, -0.36, 0.04],
+        chest: [0.08, -0.38, 0.05],
+        neck: [0, 0.38, 0],
+        head: [-0.04, 0.46, 0],
+        rightUpperArm: [0.18, -1.08, 0.22],
+        rightLowerArm: [0, 0.38, 0],
+        rightHand: [0, 0.42, -0.08],
+        leftUpperArm: [0.08, -0.92, -0.36],
+        leftLowerArm: [0, -0.48, 0],
+        leftHand: [0, -0.12, 0],
+        leftUpperLeg: [-0.34, 0, 0.14],
+        leftLowerLeg: [0.40, 0, 0],
+        rightUpperLeg: [0.16, 0, -0.14],
+        rightLowerLeg: [0.42, 0, 0],
+      },
+    },
+    {
+      // Relachement fouette sidearm : rotation explosive des hanches + bras fouettant a plat + coup de poignet !
+      t: 0.44,
+      hipsOffsetY: -0.03,
+      hipsOffsetZ: 0.05,
+      bones: {
+        hips: [0.10, 0.42, -0.04],
+        spine: [0.12, 0.34, -0.05],
+        chest: [0.10, 0.38, -0.06],
+        neck: [0, -0.32, 0],
+        head: [-0.04, -0.38, 0],
+        rightUpperArm: [-0.18, 1.34, 0.16],
+        rightLowerArm: [0, 0.08, 0],
+        rightHand: [0, -0.52, -0.06],
+        leftUpperArm: [0.05, 0.62, -0.68],
+        leftLowerArm: [0, -0.64, 0],
+        leftHand: [0, 0.15, 0],
+        leftUpperLeg: [-0.46, 0, 0.10],
+        leftLowerLeg: [0.36, 0, 0],
+        rightUpperLeg: [0.34, 0, -0.10],
+        rightLowerLeg: [0.24, 0, 0],
+      },
+    },
+    {
+      // Accompagnement ample de danseuse : bras droit qui traverse devant le buste apres le lancer
+      t: 0.68,
+      hipsOffsetY: -0.04,
+      hipsOffsetZ: 0.04,
+      bones: {
+        hips: [0.08, 0.48, -0.03],
+        spine: [0.08, 0.38, -0.03],
+        chest: [0.06, 0.44, -0.04],
+        neck: [0, -0.36, 0],
+        head: [-0.02, -0.44, 0],
+        rightUpperArm: [-0.22, 1.78, 0.34],
+        rightLowerArm: [0, 0.24, 0],
+        rightHand: [0, -0.34, 0],
+        leftUpperArm: [0.05, 0.72, -0.78],
+        leftLowerArm: [0, -0.58, 0],
+        leftHand: [0, 0.10, 0],
+        leftUpperLeg: [-0.40, 0, 0.10],
+        leftLowerLeg: [0.34, 0, 0],
+        rightUpperLeg: [0.28, 0, -0.10],
+        rightLowerLeg: [0.26, 0, 0],
+      },
+    },
+    {
+      t: 1.0,
+      hipsOffsetY: 0,
+      bones: {
+        hips: [0.03, 0, 0],
+        spine: [0.04, 0, 0],
+        chest: [0.03, 0, 0],
+        neck: [0, 0, 0],
+        head: [0, 0, 0],
+        rightUpperArm: [0, 0.20, 0.78],
+        rightLowerArm: [0, 0.42, 0],
+        rightHand: [0, 0, 0],
+        leftUpperArm: [0, -0.25, -0.82],
+        leftLowerArm: [0, -0.45, 0],
+        leftHand: [0, 0, 0],
+        leftUpperLeg: [-0.14, 0, 0.06],
+        leftLowerLeg: [0.16, 0, 0],
+        rightUpperLeg: [0.08, 0, -0.06],
+        rightLowerLeg: [0.14, 0, 0],
+      },
+    },
+  ]);
+
+  // 2. Special Haut (Lame Celeste) : vrai lancer vers le ciel (flexion basse bras derriere la hanche -> elan vertical bras tendu haut !)
+  const throwSky = buildProceduralVRMClip('Charlotte_Throw_Sky', vrm, [
+    {
+      t: 0.0,
+      hipsOffsetY: -0.04,
+      bones: {
+        hips: [0.08, -0.08, 0],
+        spine: [0.10, -0.08, 0],
+        chest: [0.08, -0.08, 0],
+        neck: [-0.06, 0.06, 0],
+        head: [-0.08, 0.08, 0],
+        rightUpperArm: [0.10, -0.20, 0.85],
+        rightLowerArm: [0, 0.48, 0],
+        rightHand: [0, 0, 0.12],
+        leftUpperArm: [0, -0.25, -0.75],
+        leftLowerArm: [0, -0.50, 0],
+        leftHand: [0, 0, 0],
+        leftUpperLeg: [-0.28, 0, 0.08],
+        leftLowerLeg: [0.36, 0, 0],
+        rightUpperLeg: [-0.10, 0, -0.08],
+        rightLowerLeg: [0.32, 0, 0],
+      },
+    },
+    {
+      // Flexion d'appel basse : bras droit descendu loin derriere la hanche pret a catapulter la lame vers le haut !
+      t: 0.28,
+      hipsOffsetY: -0.14,
+      hipsOffsetZ: -0.03,
+      bones: {
+        hips: [0.16, -0.26, 0.05],
+        spine: [0.20, -0.24, 0.05],
+        chest: [0.16, -0.24, 0.04],
+        neck: [-0.14, 0.18, 0],
+        head: [-0.20, 0.24, 0],
+        rightUpperArm: [0.22, -0.62, 1.04],
+        rightLowerArm: [0, 0.52, 0],
+        rightHand: [0, 0.20, 0.34],
+        leftUpperArm: [0.06, -0.45, -0.54],
+        leftLowerArm: [0, -0.52, 0],
+        leftHand: [0, -0.10, 0],
+        leftUpperLeg: [-0.52, 0, 0.12],
+        leftLowerLeg: [0.76, 0, 0],
+        rightUpperLeg: [-0.26, 0, -0.12],
+        rightLowerLeg: [0.64, 0, 0],
+      },
+    },
+    {
+      // Projection celeste : corps deplie vers le ciel, bras droit fouettant tout droit en l'air au-dessus de la tete !
+      t: 0.46,
+      hipsOffsetY: 0.05,
+      hipsOffsetZ: 0.02,
+      bones: {
+        hips: [-0.08, 0.22, -0.04],
+        spine: [-0.14, 0.20, -0.04],
+        chest: [-0.16, 0.22, -0.05],
+        neck: [-0.20, -0.14, 0],
+        head: [-0.28, -0.18, 0],
+        rightUpperArm: [-0.10, 0.44, -1.24],
+        rightLowerArm: [0, 0.10, 0],
+        rightHand: [0, -0.16, -0.46],
+        leftUpperArm: [0.05, 0.42, -0.84],
+        leftLowerArm: [0, -0.44, 0],
+        leftHand: [0, 0.10, 0],
+        leftUpperLeg: [-0.12, 0, 0.08],
+        leftLowerLeg: [0.10, 0, 0],
+        rightUpperLeg: [0.20, 0, -0.08],
+        rightLowerLeg: [0.14, 0, 0],
+      },
+    },
+    {
+      // Accompagnement gracieusement leve vers le ciel en observant la lame monter
+      t: 0.72,
+      hipsOffsetY: 0.02,
+      bones: {
+        hips: [-0.05, 0.24, -0.03],
+        spine: [-0.10, 0.22, -0.03],
+        chest: [-0.12, 0.24, -0.04],
+        neck: [-0.18, -0.14, 0],
+        head: [-0.24, -0.18, 0],
+        rightUpperArm: [-0.12, 0.62, -0.98],
+        rightLowerArm: [0, 0.24, 0],
+        rightHand: [0, -0.12, -0.26],
+        leftUpperArm: [0.04, 0.36, -0.86],
+        leftLowerArm: [0, -0.42, 0],
+        leftHand: [0, 0.06, 0],
+        leftUpperLeg: [-0.16, 0, 0.08],
+        leftLowerLeg: [0.16, 0, 0],
+        rightUpperLeg: [0.14, 0, -0.08],
+        rightLowerLeg: [0.16, 0, 0],
+      },
+    },
+    {
+      t: 1.0,
+      hipsOffsetY: 0,
+      bones: {
+        hips: [0.03, 0, 0],
+        spine: [0.04, 0, 0],
+        chest: [0.03, 0, 0],
+        neck: [0, 0, 0],
+        head: [0, 0, 0],
+        rightUpperArm: [0, 0.20, 0.78],
+        rightLowerArm: [0, 0.42, 0],
+        rightHand: [0, 0, 0],
+        leftUpperArm: [0, -0.25, -0.82],
+        leftLowerArm: [0, -0.45, 0],
+        leftHand: [0, 0, 0],
+        leftUpperLeg: [-0.14, 0, 0.06],
+        leftLowerLeg: [0.16, 0, 0],
+        rightUpperLeg: [0.08, 0, -0.06],
+        rightLowerLeg: [0.14, 0, 0],
+      },
+    },
+  ]);
+
+  return [throwSide, throwSky].filter(Boolean);
 }
 
 /**
@@ -458,6 +749,14 @@ class VRMFighterActor {
       this.actions[clipName] = action;
     }
 
+    // Animations procedurales VRM 1.0 sur mesure pour les lancers de lame (Boomerang & Lame Celeste)
+    for (const customClip of createCharlotteThrowClips(vrm)) {
+      const action = this.mixer.clipAction(customClip);
+      action.setLoop(THREE.LoopOnce, 1);
+      action.clampWhenFinished = true;
+      this.actions[customClip.name] = action;
+    }
+
     this.currentActionName = null;
     this.currentAction = null;
     this.currentYaw = BASE_YAW;
@@ -605,8 +904,17 @@ class VRMFighterActor {
     const moveId = f.state === STATE.ATTACK && f.currentMove ? f.currentMove.id : '';
     const isCounterStance = moveId === 'charlotte_special_counter';
     const isCounterRiposte = moveId === 'charlotte_counter_riposte';
+    const isThrowMove =
+      moveId === 'charlotte_special_boomerang' || moveId === 'charlotte_special_sky_blade';
 
-    if (isCounterStance || isCounterRiposte) {
+    if (isThrowMove && f.currentMove) {
+      // Lancer de lame : pendant l'armement, la main droite tient la demi-lame qu'elle va lancer ;
+      // au relachement (sf >= startup), la main droite s'ouvre VIDE tandis que la main gauche garde l'autre moitie !
+      const released = f.stateFrame >= f.currentMove.startup || bladeInFlight;
+      if (this.bladeCombined) this.bladeCombined.visible = false;
+      if (this.bladeHalfA) this.bladeHalfA.visible = !released;
+      if (this.bladeHalfLeft) this.bladeHalfLeft.visible = !duoActive;
+    } else if (isCounterStance || isCounterRiposte) {
       // Sur Contre & Riposte : demi-lames croisees (ou demi-lame A si Charles tient deja la B / lame en vol)
       if (this.bladeCombined) this.bladeCombined.visible = false;
       if (this.bladeHalfA) this.bladeHalfA.visible = true;
@@ -779,6 +1087,12 @@ class VRMFighterActor {
     }
     if (this.charId === 'charlotte') {
       this._updateCharlotteWeaponHands(f, engine, C);
+    } else if (this.charId === 'charles' && this.charlesBlade) {
+      const bladeInFlight =
+        typeof engine.hasActiveBladeProjectile === 'function'
+          ? engine.hasActiveBladeProjectile(f.id)
+          : false;
+      this.charlesBlade.visible = !bladeInFlight || (f.state === STATE.ATTACK && f.currentMove && f.currentMove.id === 'charlotte_special_pierce');
     }
 
     // 6. Expressions faciales VRM
@@ -810,116 +1124,66 @@ class VRMFighterActor {
   }
 
   /**
-   * Mise a jour specifique du compagnon Charles (Super Art Duo 10s de Charlotte).
-   * - Positionne a (f.doubleX, f.doubleY, z = f.doubleAttacking ? -0.06 : -0.34)
-   * - Miroir choregraphique des animations de Charlotte avec un decalage rythmique de ~3 frames
-   *   pendant les attaques pour un double-slash sandwich electrique !
+   * Mise a jour de Charlotte lorsqu'elle danse en retrait pour buffer Charles (10s).
+   * - Positionnee a (f.doubleX, GROUND_Y, z = 0) bien separee de Charles pour une lisibilite parfaite !
+   * - Joue Dance_Loop en tenant sa demi-lame A et regarde le combat.
    */
-  updateAsCompanion(f, opp, engine, dt, C) {
-    const STATE = C.STATE;
+  updateAsBuffDancer(f, opp, engine, dt, C) {
     const inHitstop = engine.hitstopFrames > 0;
     const inSuperFlash = engine.superFlashFrames > 0;
     const frozen = inHitstop || inSuperFlash;
 
-    const cX = f.doubleX !== undefined ? f.doubleX : f.x - f.facing * 44;
-    const cY = f.doubleY !== undefined ? f.doubleY : f.y;
+    const cX = f.doubleX !== undefined ? f.doubleX : f.x - f.facing * 150;
+    const cY = C.GROUND_Y;
     const cFacing = f.doubleFacing !== undefined ? f.doubleFacing : f.facing;
     const dir = cFacing >= 0 ? 1 : -1;
 
     const worldX = (cX - C.STAGE_WIDTH / 2) / PIXELS_PER_METER;
     const worldY = (C.GROUND_Y - cY) / PIXELS_PER_METER;
-    const worldZ = f.doubleAttacking ? -0.06 : -0.34;
-    this.root.position.set(worldX, worldY, worldZ);
+    this.root.position.set(worldX, worldY, 0);
 
     const targetYaw = dir > 0 ? BASE_YAW : -BASE_YAW;
-    const yawStep = 1 - Math.exp(-24 * dt);
+    const yawStep = 1 - Math.exp(-20 * dt);
     this.currentYaw += (targetYaw - this.currentYaw) * yawStep;
+    this.pivot.scale.set(1, 1, 1);
+    this.pivot.rotation.set(0, this.currentYaw, 0);
 
-    // Pop-in rapide sur les 6 premieres frames du Duo
-    const elapsedDuo = (f.doubleMaxTimer || 600) - (f.doubleTimer || 0);
-    const popScale = Math.min(1, (elapsedDuo + 1) / 6);
-    const fadeOutScale = f.doubleTimer < 16 ? Math.max(0.25, f.doubleTimer / 16) : 1.0;
-    const sc = popScale * fadeOutScale;
-    this.pivot.scale.set(sc, sc, sc);
+    const act = this._playAction('Dance_Loop', 0.14, false);
+    if (act) act.timeScale = 1.05;
 
-    let extraDropY = 0;
-    let extraPitchX = 0;
-    let extraYaw = 0;
+    // Charlotte garde uniquement sa demi-lame A pendant que Charles tient la B
+    if (this.bladeCombined) this.bladeCombined.visible = false;
+    if (this.bladeHalfA) this.bladeHalfA.visible = true;
+    if (this.bladeHalfLeft) this.bladeHalfLeft.visible = false;
 
-    if (f.state === STATE.ATTACK && f.currentMove) {
-      const m = f.currentMove;
-      const cfg = MOVE_MOCAP_MAP[m.id] || { clip: 'Sword_Attack', impactStart: 0.26, impactEnd: 0.48, crouchDrop: 0 };
-      // Decalage rythmique de 3 frames pour un vrai duo synchronise !
-      const echoFrame = Math.max(0, f.stateFrame - 3);
-      const restart = this.currentActionName !== cfg.clip || echoFrame <= 1;
-      const act = this._playAction(cfg.clip, 0.04, restart);
-      if (act) {
-        this._computeAttackTimeWarping(act, m, cfg, echoFrame);
-      }
-
-      extraDropY = -(cfg.crouchDrop || 0);
-      if (cfg.pitchUp && echoFrame >= m.startup && echoFrame < m.startup + m.active + 6) {
-        extraPitchX = cfg.pitchUp;
-      }
-      if (cfg.pitchForward && echoFrame >= m.startup - 2 && echoFrame < m.startup + m.active + 5) {
-        extraPitchX = cfg.pitchForward;
-      }
-      if (cfg.yawSpin) {
-        const totalSpinFrames = Math.max(1, m.startup + m.active + Math.min(6, m.recovery));
-        const spinProg = Math.min(1, echoFrame / totalSpinFrames);
-        const eased = spinProg < 0.5 ? 2 * spinProg * spinProg : 1 - Math.pow(-2 * spinProg + 2, 2) / 2;
-        extraYaw = dir * cfg.yawSpin * eased;
-      }
-    } else if (!f.grounded || cY < C.GROUND_Y - 4) {
-      const act = this._playAction('Jump_Loop', 0.10, false);
-      if (act) act.timeScale = 1.0;
-    } else if (f.state === STATE.WALK_FWD) {
-      const act = this._playAction('Jog_Fwd_Loop', 0.10, false);
-      if (act) act.timeScale = Math.max(0.85, Math.abs(f.vx) / 5.4);
-    } else if (f.state === STATE.WALK_BACK) {
-      const act = this._playAction('Walk_Loop', 0.10, false);
-      if (act) act.timeScale = -Math.max(0.85, Math.abs(f.vx) / 4.2);
-    } else if (f.state === STATE.CROUCH) {
-      const act = this._playAction('Crouch_Idle_Loop', 0.10, false);
-      if (act) act.timeScale = 1.0;
-    } else if (f.state === STATE.ROLL) {
-      const act = this._playAction('Roll', 0.06, this.currentActionName !== 'Roll' || f.stateFrame <= 1);
-      if (act) act.timeScale = 1.1;
-    } else {
-      // Hors attaque : danse choregraphique aux cotes de Charlotte !
-      const act = this._playAction('Dance_Loop', 0.14, false);
-      if (act) act.timeScale = 1.08;
-    }
-
-    this.pivot.rotation.set(extraPitchX, this.currentYaw + extraYaw, 0);
-
-    if (this.charlesBlade) {
-      this.charlesBlade.visible = true;
-    }
-
-    // Expressions confiant / concentre pour Charles
     const em = this.vrm.expressionManager;
     if (em) {
-      em.setValue('happy', f.doubleAttacking ? 0.25 : 0.6);
-      em.setValue('angry', f.doubleAttacking ? 0.65 : 0.0);
+      em.setValue('happy', 0.72);
+      em.setValue('angry', 0);
+      em.setValue('sad', 0);
+      em.setValue('surprised', 0);
       em.setValue('blink', 0);
     }
 
     if (opp) {
       const oppX = (opp.x - C.STAGE_WIDTH / 2) / PIXELS_PER_METER;
-      const oppY = (C.GROUND_Y - opp.y) / PIXELS_PER_METER + 1.42;
+      const oppY = (C.GROUND_Y - opp.y) / PIXELS_PER_METER + 1.38;
       this.lookTarget.position.set(oppX, oppY, 0.25);
     }
 
     const mixerDt = frozen ? 0 : dt;
     const vrmDt = inHitstop ? dt * 0.25 : inSuperFlash ? dt * 0.1 : dt;
-
     this.mixer.update(mixerDt);
-    this.vrm.scene.position.y = extraDropY;
+    this.vrm.scene.position.y = 0;
     this.vrm.update(vrmDt);
+    this._applyGroundClamp(true, dt);
+  }
 
-    const grounded = cY >= C.GROUND_Y - 2 && extraDropY === 0;
-    this._applyGroundClamp(grounded, dt);
+  /**
+   * Mise a jour specifique du compagnon Charles (conserve pour compatibilite).
+   */
+  updateAsCompanion(f, opp, engine, dt, C) {
+    this.update(f, opp, engine, null, 0, dt, C);
   }
 
   _updateExpressions(f, engine, dt, C) {
@@ -1307,7 +1571,10 @@ export class MultiVRMStage {
         ev.type === 'projectile_parry' ||
         ev.type === 'blade_throw' ||
         ev.type === 'duo_spawn' ||
-        ev.type === 'duo_sync_hit'
+        ev.type === 'duo_sync_hit' ||
+        ev.type === 'charles_shockwave' ||
+        ev.type === 'charlotte_buff_broken' ||
+        ev.type === 'duo_end'
       ) {
         charlotteEvents.push(ev);
       } else if (
@@ -1472,28 +1739,38 @@ export class MultiVRMStage {
         engine.isFighterInPinkCloud(f);
 
       const actor = wantVrm ? this._ensureActor(slot, charId, isMirror && slot === 'p2') : null;
-      this.actors[slot] = actor;
+      const doubleActor = charId === 'charlotte' ? this._ensureDoubleActor(slot) : null;
+      const charlesControlling = Boolean(charId === 'charlotte' && (f.doubleTimer || 0) > 0 && doubleActor);
 
-      if (actor) {
-        actor.root.visible = !hiddenInCloud;
+      // Pendant les 10s d'ulti : le joueur controle CharlesV1.vrm au premier plan (f.x, f.y)
+      // et CharlotteV1.vrm danse en retrait a (f.doubleX, GROUND_Y) !
+      if (charlesControlling) {
+        this.actors[slot] = doubleActor;
+        doubleActor.root.visible = !hiddenInCloud;
         const fx = fighterFx[slot];
         const jitterX = getHitJitter(f, engine);
-        actor.update(f, opp, engine, fx, jitterX, dt, C);
-        rendered[slot] = true;
-      }
-
-      // Compagnon Charles pour Charlotte (Super Art Duo 10s)
-      if (charId === 'charlotte') {
-        const doubleActor = this._ensureDoubleActor(slot);
-        const showDouble = Boolean(doubleActor && (f.doubleTimer || 0) > 0 && !hiddenInCloud);
-        if (doubleActor) {
-          doubleActor.root.visible = showDouble;
-          if (showDouble) {
-            doubleActor.updateAsCompanion(f, opp, engine, dt, C);
-          }
+        if (typeof doubleActor.update === 'function') {
+          doubleActor.update(f, opp, engine, fx, jitterX, dt, C);
+        } else {
+          doubleActor.updateAsCompanion(f, opp, engine, dt, C);
         }
-      } else if (this.doubleActors[slot]) {
-        this.doubleActors[slot].root.visible = false;
+        if (actor) {
+          actor.root.visible = true;
+          actor.updateAsBuffDancer(f, opp, engine, dt, C);
+        }
+        rendered[slot] = true;
+      } else {
+        this.actors[slot] = actor;
+        if (actor) {
+          actor.root.visible = !hiddenInCloud;
+          const fx = fighterFx[slot];
+          const jitterX = getHitJitter(f, engine);
+          actor.update(f, opp, engine, fx, jitterX, dt, C);
+          rendered[slot] = true;
+        }
+        if (this.doubleActors[slot]) {
+          this.doubleActors[slot].root.visible = false;
+        }
       }
     }
 

@@ -691,6 +691,15 @@
           case 'duo_sync_hit':
             this._playDuoSyncHit();
             break;
+          case 'charles_shockwave':
+            this._playCharlesShockwave();
+            break;
+          case 'charlotte_buff_broken':
+            this._playGuardBreak();
+            break;
+          case 'duo_end':
+            this._playDuoEnd();
+            break;
           case 'lasso_pull':
             this._playLassoPull();
             break;
@@ -1044,11 +1053,31 @@
       const ctx = this._ensureContext();
       if (!ctx) return;
       const now = ctx.currentTime;
-      // Echo slash metallique vif et cristallin (2e hit miroir de Charles)
+      // Echo slash metallique vif et cristallin
       this._noiseBurst(0.055, 0.17, 'highpass', 4200, 2200, 1.6, now);
       this._tone(2480, 1760, 0.07, 'triangle', 0.11, now);
       this._tone(3720, 2960, 0.06, 'sine', 0.075, now + 0.014);
       this._tone(240, 72, 0.075, 'triangle', 0.13, now);
+    }
+
+    _playCharlesShockwave() {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      // Onde de choc puissante (3e coup de Gatling de Charles)
+      this._tone(165, 38, 0.28, 'sine', 0.34, now);
+      this._tone(420, 120, 0.2, 'sawtooth', 0.16, now);
+      this._tone(1640, 880, 0.14, 'triangle', 0.12, now);
+      this._noiseBurst(0.22, 0.24, 'bandpass', 1800, 420, 1.0, now);
+    }
+
+    _playDuoEnd() {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      // Carillon doux de retour a Charlotte
+      this._tone(1046.5, 783.99, 0.14, 'sine', 0.09, now);
+      this._tone(783.99, 523.25, 0.18, 'triangle', 0.08, now + 0.06);
     }
 
     _playLassoPull() {

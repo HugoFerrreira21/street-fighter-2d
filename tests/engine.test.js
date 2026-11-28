@@ -1186,19 +1186,19 @@ test('33. Charlotte Special Haut (Lame Celeste) : rise -> lock -> dive + utilisa
   assert.equal(eAir.p1.airSpecialUpUsed, false, 'airSpecialUpUsed doit se reinitialiser a l atterrissage');
 });
 
-test('34. Charlotte Super Art (Sync Duo : Charles 10s) : 100 jauge, 600f, encerclement, +4f duo_sync_hit, 0.2x pushback, expiration', () => {
+test('34. Charlotte Super Art (Invocation Charles 10s) : controle Charles (+20% vit / +25% deg / shockwave 3e Gatling / 0 PV perdus), Charlotte vulnerable en retrait & retour a 0', () => {
   // 34a. Sans 100 jauge, ne se declenche pas
   const engine = new FightEngine({ p1Char: 'charlotte', p2Char: 'ryu' });
   skipIntro(engine);
   engine.p1.x = 360;
-  engine.p2.x = 580; // hors hitbox super pour tester l'attaque melee separement
+  engine.p2.x = 580;
   engine.p1.meter = 80;
 
   engine.step({ super: true }, {});
   assert.equal(engine.p1.currentMove, null);
   engine.step({}, {});
 
-  // 34b. Avec 100 jauge -> consomme 100, super_flash, duo_spawn, doubleTimer === 600
+  // 34b. Avec 100 jauge -> consomme 100, super_flash, duo_spawn, doubleTimer === 600, Charlotte en retrait (~150px)
   engine.p1.meter = 100;
   const evSuper = [];
   evSuper.push(...engine.step({ super: true }, {}));
@@ -1207,62 +1207,96 @@ test('34. Charlotte Super Art (Sync Duo : Charles 10s) : 100 jauge, 600f, encerc
   assert.ok(evSuper.some((e) => e.type === 'super_flash'));
 
   evSuper.push(...stepFrames(engine, MOVES.charlotte_super_duo.superFlashFrames + MOVES.charlotte_super_duo.startup));
-  assert.ok(evSuper.some((e) => e.type === 'duo_spawn'), 'Sync Duo doit emettre duo_spawn a startup');
+  assert.ok(evSuper.some((e) => e.type === 'duo_spawn'), 'Invocation Charles doit emettre duo_spawn a startup');
   assert.equal(engine.p1.doubleTimer, 600, 'doubleTimer doit etre initialise a exactement 600 frames (10s)');
+  assert.ok(
+    Math.abs(engine.p1.x - engine.p1.doubleX) >= 135,
+    `Charlotte en retrait doit etre bien separee de Charles (ecart=${Math.abs(engine.p1.x - engine.p1.doubleX)})`
+  );
 
   // Finir la recovery du super
   stepFrames(engine, 25);
   assert.equal(engine.p1.state, STATE.IDLE);
 
-  // 34c. Encerclement sandwich + 0.2x pushback sur le 1er hit + 2e hit miroir +4f (duo_sync_hit)
+  // 34c. Buff vitesse (+20%) sur Charles
+  stepFrames(engine, 12, { right: true }, {});
+  assert.ok(
+    engine.p1.vx > engine.p1.walkForwardSpeed * 1.1,
+    `Charles doit courir +20% plus vite que Charlotte (vx=${engine.p1.vx}, base=${engine.p1.walkForwardSpeed})`
+  );
+
+  // 34d. Buff degats (+25%) + Onde de choc sur le 3e coup de Gatling (fort recul + knockdown)
   engine.p1.x = 400;
   engine.p2.x = 465;
+  engine.p1.vx = 0;
+  const hpBeforeHit1 = engine.p2.health;
+  engine.step({ attackA: true }, {});
+  stepFrames(engine, MOVES.charlotte_neutral_1.startup + MOVES.charlotte_neutral_1.hitstop + 1);
+  const dmgHit1 = hpBeforeHit1 - engine.p2.health;
+  const expectedBuffDmg1 = Math.round(MOVES.charlotte_neutral_1.damage * C.CHARLOTTE_BUFF_DAMAGE_MULT);
+  assert.equal(dmgHit1, expectedBuffDmg1, `Charles doit infliger +25% degats (got ${dmgHit1}, expected ${expectedBuffDmg1})`);
 
-  // Comparaison de pushback sans Duo (baseline)
-  const eBase = new FightEngine({ p1Char: 'charlotte', p2Char: 'ryu' });
-  skipIntro(eBase);
-  eBase.p1.x = 400;
-  eBase.p2.x = 465;
-  eBase.step({ attackA: true }, {});
-  stepFrames(eBase, MOVES.charlotte_neutral_1.startup);
-  const baseVx = eBase.p2.vx;
+  // Enchainer coup 2 -> coup 3 (Onde de choc)
+  engine.p2.x = engine.p1.x + 62;
+  engine.step({ attackA: true }, {});
+  stepFrames(engine, MOVES.charlotte_neutral_2.startup + MOVES.charlotte_neutral_2.hitstop + 1);
+  engine.p2.x = engine.p1.x + 62;
+  const evShock = [];
+  evShock.push(...engine.step({ attackA: true }, {}));
+  evShock.push(...stepFrames(engine, MOVES.charlotte_neutral_3.startup + MOVES.charlotte_neutral_3.hitstop + 2));
+  assert.ok(evShock.some((e) => e.type === 'charles_shockwave'), 'Le 3e coup de Gatling de Charles doit declencher charles_shockwave');
+  assert.equal(engine.p2.state, STATE.KNOCKDOWN, 'L onde de choc doit projeter l adversaire en knockdown');
+  assert.ok(Math.abs(engine.p2.vx) >= 12, `L onde de choc doit repousser loin (vx=${engine.p2.vx})`);
 
-  const hpBefore = engine.p2.health;
-  const evDuoAtk = [];
-  evDuoAtk.push(...engine.step({ attackA: true }, {}));
+  // 34e. Charles absorbe les degats PV (0 PV perdus sur Charles, mais hitstun normal)
+  stepFrames(engine, 60);
+  engine.p1.x = 420;
+  engine.p1.state = STATE.IDLE;
+  engine.p1.currentMove = null;
+  engine.p1.invulnFrames = 0;
+  engine.p2.x = 480;
+  engine.p2.state = STATE.IDLE;
+  engine.p2.currentMove = null;
+  engine.p2.facing = -1;
+  const charlotteHpBefore = engine.p1.health;
+  const evAbsorb = [];
+  evAbsorb.push(...engine.step({}, { light: true }));
+  evAbsorb.push(...stepFrames(engine, MOVES.stand_light.startup + 2));
+  assert.ok(evAbsorb.some((e) => e.type === 'hit' && e.charlesAbsorbed === true), 'Un coup sur Charles doit etre absorbe');
+  assert.equal(engine.p1.health, charlotteHpBefore, 'Charles ne doit faire perdre aucun PV a Charlotte');
+  assert.equal(engine.p1.state, STATE.HITSTUN, 'Charles subit quand meme le hitstun/recul');
 
-  // Pendant l'attaque melee, Charles encercle derriere P2 (doubleAttacking === true)
-  let sawEncirclement = false;
-  let firstHitVx = null;
-  let firstHitFrame = null;
-  let syncHitFrame = null;
-  for (let i = 0; i < 24; i++) {
-    const stepEv = engine.step({}, {});
-    evDuoAtk.push(...stepEv);
-    if (engine.p1.doubleAttacking && engine.p1.doubleX > engine.p2.x) {
-      sawEncirclement = true;
-    }
-    if (firstHitVx === null && stepEv.some((e) => e.type === 'hit')) {
-      firstHitVx = engine.p2.vx;
-      firstHitFrame = engine.p1.stateFrame;
-    }
-    if (syncHitFrame === null && stepEv.some((e) => e.type === 'duo_sync_hit')) {
-      syncHitFrame = engine.p1.stateFrame;
-    }
-  }
-
-  assert.equal(sawEncirclement, true, 'Charles doit encercler derriere l adversaire (doubleAttacking && doubleX > opp.x)');
-  assert.ok(firstHitVx !== null && Math.abs(firstHitVx - baseVx * 0.2) < 0.05, `Le 1er hit en Duo doit reduire le pushback a 0.2x (got ${firstHitVx}, expected ${baseVx * 0.2})`);
-  assert.equal(syncHitFrame - firstHitFrame, 4, 'Le duo_sync_hit de Charles doit survenir exactement 4 frames logiques apres le 1er hit');
-  const duoHits = evDuoAtk.filter((e) => e.type === 'hit' && e.attackerId === 'p1');
-  assert.equal(duoHits.length, 2, 'Une attaque melee en Duo doit infliger 2 hits (Charlotte + Charles miroir)');
-  assert.ok(engine.p2.health < hpBefore - MOVES.charlotte_neutral_1.damage, 'Le hit miroir doit infliger des degats supplementaires');
-
-  // 34d. Expiration propre a doubleTimer === 0
+  // 34f. Expiration naturelle a 10s -> retour sur Charlotte a f.doubleX
+  const savedAnchorX = engine.p1.doubleX;
   const remaining = engine.p1.doubleTimer;
-  stepFrames(engine, remaining + 2);
+  const evEnd = stepFrames(engine, remaining + 12);
   assert.equal(engine.p1.doubleTimer, 0, 'doubleTimer doit expirer proprement a 0');
-  assert.equal(engine.p1.doubleAttacking, false, 'doubleAttacking doit repasser a false a l expiration');
+  assert.ok(evEnd.some((e) => e.type === 'duo_end'), 'duo_end doit etre emis a l expiration');
+  assert.equal(engine.p1.x, savedAnchorX, 'Le controle doit revenir a Charlotte a sa position de danse (doubleX)');
+
+  // 34g. Charlotte vulnerable en retrait : si l adversaire touche Charlotte en retrait, le buff se coupe et inflige de vrais degats !
+  const eBreak = new FightEngine({ p1Char: 'charlotte', p2Char: 'ryu' });
+  skipIntro(eBreak);
+  eBreak.p1.x = 420;
+  eBreak.p2.x = 620;
+  eBreak.p1.meter = 100;
+  eBreak.step({ super: true }, {});
+  stepFrames(eBreak, MOVES.charlotte_super_duo.superFlashFrames + MOVES.charlotte_super_duo.totalFrames + 2);
+  assert.ok(eBreak.p1.doubleTimer > 500);
+  const anchorX = eBreak.p1.doubleX;
+
+  // Ryu contourne Charles et frappe Charlotte directement a anchorX
+  eBreak.p1.x = 680; // Charles loin devant
+  eBreak.p2.x = anchorX + 55;
+  eBreak.p2.facing = -1;
+  const hpBeforeBreak = eBreak.p1.health;
+  const evBreak = [];
+  evBreak.push(...eBreak.step({}, { light: true }));
+  evBreak.push(...stepFrames(eBreak, MOVES.stand_light.startup + 2));
+  assert.ok(evBreak.some((e) => e.type === 'charlotte_buff_broken'), 'Toucher Charlotte en retrait doit emettre charlotte_buff_broken');
+  assert.equal(eBreak.p1.doubleTimer, 0, 'Le buff de 10s doit etre coupe immediatement');
+  assert.ok(eBreak.p1.health < hpBeforeBreak, 'Charlotte doit subir de vrais degats PV');
+  assert.ok(Math.abs(eBreak.p1.x - anchorX) < 40, 'Le controle doit revenir immediatement sur Charlotte en retrait');
 });
 
 test('35. Charlotte : Determinisme & saveState()/loadState() Rollback Netcode avec Duo, Boomerang, Lame Celeste et Contre', () => {

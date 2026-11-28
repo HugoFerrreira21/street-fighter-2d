@@ -141,7 +141,20 @@
       const p1 = engine.p1;
       const p2 = engine.p2;
 
-      const distX = Math.abs(p1.x - p2.x);
+      let minX = Math.min(p1.x, p2.x);
+      let maxX = Math.max(p1.x, p2.x);
+
+      // Garder Charlotte (danse de buff en retrait) visible dans le cadre quand Charles est actif !
+      const duelMid = (minX + maxX) * 0.5;
+      for (const f of [p1, p2]) {
+        if (f.charId === 'charlotte' && (f.doubleTimer || 0) > 0 && typeof f.doubleX === 'number') {
+          const clampedAnchor = Math.max(duelMid - 420, Math.min(duelMid + 420, f.doubleX));
+          if (clampedAnchor < minX) minX = clampedAnchor;
+          if (clampedAnchor > maxX) maxX = clampedAnchor;
+        }
+      }
+
+      const distX = maxX - minX;
       const distY = Math.abs(p1.y - p2.y);
 
       // Plus les joueurs sont proches, plus on zoome (1.35x) ; plus ils s'eloignent, plus on dezoome (0.64x)
@@ -151,7 +164,7 @@
       const zoomY = H / neededH;
       const targetZoom = Math.max(0.64, Math.min(1.35, Math.min(zoomX, zoomY)));
 
-      const midX = (p1.x + p2.x) * 0.5;
+      const midX = (minX + maxX) * 0.5;
       const midY = Math.min(C.GROUND_Y - 110, (p1.y + p2.y) * 0.5 - 95);
 
       // Garder la camera dans les limites du decor elargi

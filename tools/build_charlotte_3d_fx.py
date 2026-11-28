@@ -562,11 +562,11 @@ def build_slash_arc_3d():
                 bm.faces.new((a[k], a[kn], b[kn], b[k]))
         return new_mesh_obj("SlashCrescent", bm, mat)
 
-    # Contour encre noire graphique + corps bleu ciel neon + fil blanc ultra-tranchant + trainee interne pastel
-    parts.append(make_crescent(1.05, 0.72, 0.048, math.radians(174), MAT_INK, 0.02))
-    parts.append(make_crescent(1.02, 0.76, 0.080, math.radians(168), MAT_SKY_NEON, 0.045))
-    parts.append(make_crescent(1.045, 0.93, 0.062, math.radians(160), MAT_WHITE_CORE, 0.0))
-    parts.append(make_crescent(0.73, 0.62, 0.040, math.radians(136), MAT_SKY_PASTEL, -0.055))
+    # Traits ultra-fins et tranchants (grand rayon ~1.05m mais ruban fin style anime, zero bande epaisse !)
+    parts.append(make_crescent(1.050, 1.016, 0.022, math.radians(164), MAT_WHITE_CORE, 0.0))
+    parts.append(make_crescent(1.028, 0.955, 0.028, math.radians(158), MAT_SKY_NEON, 0.022))
+    parts.append(make_crescent(0.962, 0.942, 0.016, math.radians(146), MAT_INK, 0.010))
+    parts.append(make_crescent(0.905, 0.875, 0.014, math.radians(118), MAT_SKY_PASTEL, -0.024))
     return join_and_name(parts, "FX_SlashArc")
 
 

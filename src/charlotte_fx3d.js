@@ -34,23 +34,25 @@ function createProceduralFallback(name) {
   const g = new THREE.Group();
   g.name = name;
 
-  const matSky = new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide });
-  const matSkyLight = new THREE.MeshBasicMaterial({ color: 0xbae6fd, side: THREE.DoubleSide });
+  // Palette authentique Charlotte (VRM) : rose pastel jupe, blanc perle chemise, encre noire gilet, argent lame
+  const matRose = new THREE.MeshBasicMaterial({ color: 0xf48fb1, side: THREE.DoubleSide });
+  const matBlush = new THREE.MeshBasicMaterial({ color: 0xfbcfe8, side: THREE.DoubleSide });
+  const matSky = new THREE.MeshBasicMaterial({ color: 0x7dd3fc, side: THREE.DoubleSide });
   const matWhite = new THREE.MeshBasicMaterial({ color: 0xf8fafc, side: THREE.DoubleSide });
   const matSilver = new THREE.MeshStandardMaterial({
     color: 0xe2e8f0,
     metalness: 0.72,
     roughness: 0.24,
-    emissive: 0x38bdf8,
-    emissiveIntensity: 0.22,
+    emissive: 0x94a3b8,
+    emissiveIntensity: 0.18,
     side: THREE.DoubleSide,
   });
   const matInk = new THREE.MeshBasicMaterial({ color: 0x18181b, side: THREE.DoubleSide });
   const matGold = new THREE.MeshBasicMaterial({ color: 0xfef08a, side: THREE.DoubleSide });
-  const matSkyGlow = new THREE.MeshBasicMaterial({
-    color: 0x60a5fa,
+  const matRoseGlow = new THREE.MeshBasicMaterial({
+    color: 0xf9a8d4,
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.62,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
@@ -63,7 +65,7 @@ function createProceduralFallback(name) {
     grip.rotation.x = Math.PI * 0.5;
     grp.add(grip);
 
-    // Cristal losange bleu ciel a la garde
+    // Cristal losange bleu ciel a la garde (fidele a l'arme)
     const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.032, 0), matSky);
     gem.scale.set(0.75, 0.55, 1.35);
     gem.position.set(0, 0, 0.115);
@@ -87,7 +89,7 @@ function createProceduralFallback(name) {
       seg.rotation.y = mirrorCurve * (0.14 - u * 0.42);
       grp.add(seg);
 
-      const edge = new THREE.Mesh(new THREE.BoxGeometry(w * 0.35, 0.015, 0.075), matSky);
+      const edge = new THREE.Mesh(new THREE.BoxGeometry(w * 0.35, 0.015, 0.075), matWhite);
       edge.position.set(curveX + mirrorCurve * w * 0.42, 0, z);
       edge.rotation.y = seg.rotation.y;
       grp.add(edge);
@@ -108,23 +110,28 @@ function createProceduralFallback(name) {
     g.add(a, b);
   } else if (name === 'FX_SlashArc') {
     const arcOuter = new THREE.Mesh(
-      new THREE.RingGeometry(0.68, 1.04, 28, 1, -Math.PI * 0.46, Math.PI * 0.92),
-      matSky
+      new THREE.RingGeometry(0.955, 1.03, 32, 1, -Math.PI * 0.44, Math.PI * 0.88),
+      matRose
     );
     const arcCore = new THREE.Mesh(
-      new THREE.RingGeometry(0.90, 1.03, 28, 1, -Math.PI * 0.42, Math.PI * 0.84),
+      new THREE.RingGeometry(1.016, 1.05, 32, 1, -Math.PI * 0.42, Math.PI * 0.84),
       matWhite
     );
-    arcCore.position.z = 0.014;
+    arcCore.position.z = 0.010;
     const arcInk = new THREE.Mesh(
-      new THREE.RingGeometry(0.62, 0.72, 24, 1, -Math.PI * 0.44, Math.PI * 0.88),
+      new THREE.RingGeometry(0.94, 0.96, 28, 1, -Math.PI * 0.40, Math.PI * 0.80),
       matInk
     );
-    arcInk.position.z = -0.012;
-    g.add(arcOuter, arcCore, arcInk);
+    arcInk.position.z = -0.008;
+    const arcEcho = new THREE.Mesh(
+      new THREE.RingGeometry(0.875, 0.902, 24, 1, -Math.PI * 0.32, Math.PI * 0.64),
+      matBlush
+    );
+    arcEcho.position.z = -0.012;
+    g.add(arcOuter, arcCore, arcInk, arcEcho);
   } else if (name === 'FX_PierceLance') {
     // Lance d'estoc brise-garde dirigee le long de +X (longueur ~1.4m)
-    const coneOuter = new THREE.Mesh(new THREE.ConeGeometry(0.24, 1.35, 14, 1, true), matSkyGlow);
+    const coneOuter = new THREE.Mesh(new THREE.ConeGeometry(0.24, 1.35, 14, 1, true), matRoseGlow);
     coneOuter.rotation.z = -Math.PI * 0.5;
     coneOuter.position.x = 0.68;
     const coneCore = new THREE.Mesh(new THREE.ConeGeometry(0.10, 1.42, 10), matWhite);
@@ -136,23 +143,23 @@ function createProceduralFallback(name) {
     g.add(coneOuter, coneCore, ring);
   } else if (name === 'FX_CounterCross') {
     // Croix defensive lumineuse X dans le plan XY
-    const bar1 = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.085, 0.04), matSky);
+    const bar1 = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.085, 0.04), matRose);
     bar1.rotation.z = Math.PI * 0.25;
-    const bar2 = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.085, 0.04), matSky);
+    const bar2 = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.085, 0.04), matRose);
     bar2.rotation.z = -Math.PI * 0.25;
     const core1 = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.036, 0.055), matWhite);
     core1.rotation.z = Math.PI * 0.25;
     const core2 = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.036, 0.055), matWhite);
     core2.rotation.z = -Math.PI * 0.25;
-    const diamond = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.40, 4), matSkyLight);
+    const diamond = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.40, 4), matBlush);
     diamond.position.z = -0.02;
     g.add(bar1, bar2, core1, core2, diamond);
   } else if (name === 'FX_BladeSpinRing') {
-    const r1 = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.032, 8, 32), matSkyGlow);
+    const r1 = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.032, 8, 32), matRoseGlow);
     const r2 = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.015, 6, 28), matWhite);
     g.add(r1, r2);
   } else if (name === 'FX_LockReticle') {
-    const outer = new THREE.Mesh(new THREE.RingGeometry(0.30, 0.37, 4), matSky);
+    const outer = new THREE.Mesh(new THREE.RingGeometry(0.30, 0.37, 4), matRose);
     const inner = new THREE.Mesh(new THREE.RingGeometry(0.14, 0.19, 4), matWhite);
     inner.rotation.z = Math.PI * 0.25;
     const hBar = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.03, 0.02), matWhite);
@@ -160,7 +167,7 @@ function createProceduralFallback(name) {
     g.add(outer, inner, hBar, vBar);
   } else if (name === 'FX_DuoAuraRing') {
     // Anneau au sol dans le plan horizontal XZ
-    const ringOuter = new THREE.Mesh(new THREE.RingGeometry(0.54, 0.72, 36), matSkyGlow);
+    const ringOuter = new THREE.Mesh(new THREE.RingGeometry(0.54, 0.72, 36), matRoseGlow);
     ringOuter.rotation.x = -Math.PI * 0.5;
     const ringInner = new THREE.Mesh(new THREE.RingGeometry(0.46, 0.50, 32), matWhite);
     ringInner.rotation.x = -Math.PI * 0.5;
@@ -169,7 +176,7 @@ function createProceduralFallback(name) {
   } else if (name === 'FX_WingOrnament') {
     const main = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), matWhite);
     main.scale.set(1.7, 0.65, 0.42);
-    const feather = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.34, 8), matSkyLight);
+    const feather = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.34, 8), matBlush);
     feather.rotation.z = -Math.PI * 0.42;
     feather.position.set(0.18, 0.04, 0);
     g.add(main, feather);
@@ -178,7 +185,7 @@ function createProceduralFallback(name) {
       const a = (i / 8) * Math.PI * 2;
       const spike = new THREE.Mesh(
         new THREE.ConeGeometry(0.055, i % 2 === 0 ? 0.52 : 0.36, 6),
-        i % 2 === 0 ? matSky : matWhite
+        i % 2 === 0 ? matRose : matWhite
       );
       spike.position.set(Math.cos(a) * 0.16, Math.sin(a) * 0.16, 0);
       spike.rotation.z = a - Math.PI * 0.5;
@@ -188,7 +195,7 @@ function createProceduralFallback(name) {
   } else if (name === 'FX_Star4') {
     const v = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), matWhite);
     v.scale.set(0.32, 1.55, 0.32);
-    const h = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), matSkyLight);
+    const h = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), matBlush);
     h.scale.set(1.55, 0.32, 0.32);
     g.add(v, h);
   }
@@ -213,19 +220,37 @@ export class CharlotteFX3DManager {
     };
 
     // Pool de 4 projectiles lames 3D en vol (blade_boomerang & blade_homing)
+    // Utilise le modele 3D sculpte de la demi-lame (FX_BladeHalfB) + FX fins colles directement sur la lame !
     this.projectilePool = [];
     for (let i = 0; i < 4; i++) {
       const grp = new THREE.Group();
       const bladeHolder = new THREE.Group();
+      const bladeTilt = new THREE.Group();
       const blade = this._clone('FX_BladeHalfB');
-      // Centrer le pivot visuel de la demi-lame pour un tournoiement propre
-      blade.position.set(0, 0, -0.34);
-      bladeHolder.add(blade);
-      // Bascule la lame dans le plan XY camera pour qu'elle tournoie face a l'ecran
-      bladeHolder.rotation.x = Math.PI * 0.5;
+      // Centre le pivot visuel de la demi-lame courbe (FX_BladeHalfB : X ~ -0.08, Z ~ +0.36)
+      blade.position.set(0.08, 0, -0.36);
+      bladeTilt.add(blade);
+      // Bascule la lame a plat dans le plan XY face a la camera ; bladeHolder tournera proprement sur Z !
+      bladeTilt.rotation.set(Math.PI * 0.5, 0, 0);
+      bladeHolder.add(bladeTilt);
+
+      // FX fins attaches directement sur la lame tournoyante (trainees de fil + reflet sur la gemme, zero anneau ferme !)
+      const bladeEdgeTrail = this._createBladeEdgeTrailFX();
+      bladeHolder.add(bladeEdgeTrail);
+
+      const bladeGemGlint = this._clone('FX_Star4');
+      bladeGemGlint.position.set(0.06, -0.14, 0.05);
+      bladeGemGlint.scale.setScalar(0.32);
+      bladeHolder.add(bladeGemGlint);
+
       grp.add(bladeHolder);
 
+      // Lignes de vitesse directionnelles fines dans le sillage de la lame en vol
+      const motionStreaks = this._createBladeMotionStreaksFX();
+      grp.add(motionStreaks);
+
       const spinRing = this._clone('FX_BladeSpinRing');
+      spinRing.visible = false;
       grp.add(spinRing);
 
       const lockReticle = this._clone('FX_LockReticle');
@@ -234,11 +259,10 @@ export class CharlotteFX3DManager {
 
       const boostHalo = this._clone('FX_BladeSpinRing');
       boostHalo.visible = false;
-      boostHalo.scale.setScalar(1.22);
       grp.add(boostHalo);
 
       const stars = [];
-      for (let s = 0; s < 2; s++) {
+      for (let s = 0; s < 3; s++) {
         const st = this._clone('FX_Star4');
         st.visible = false;
         grp.add(st);
@@ -250,6 +274,9 @@ export class CharlotteFX3DManager {
       this.projectilePool.push({
         group: grp,
         bladeHolder,
+        bladeEdgeTrail,
+        bladeGemGlint,
+        motionStreaks,
         spinRing,
         lockReticle,
         boostHalo,
@@ -280,28 +307,63 @@ export class CharlotteFX3DManager {
       }
     }
 
-    // Calibre materiaux + normalisation d'axes pour un rendu anime 3D lumineux et coherent
+    // Calibre materiaux + palette fidele au modele 3D de Charlotte (blanc perle, rose pastel jupe, encre noire gilet)
+    // Sans toucher aux 3 meshes d'arme (FX_BladeHalfA/B/Combined) qui gardent leur acier/carbone/gemme saphir !
+    const isWeaponTemplate = (n) =>
+      n === 'FX_BladeHalfA' || n === 'FX_BladeHalfB' || n === 'FX_BladeCombined';
+
     for (const [name, tpl] of Object.entries(this.templates)) {
       const isAdditive =
         name === 'FX_BladeSpinRing' ||
         name === 'FX_DuoAuraRing' ||
         name === 'FX_LockReticle';
+      const recolorToPalette = !isWeaponTemplate(name);
 
       tpl.traverse((child) => {
         if (!child.isMesh || !child.material) return;
-        const mats = Array.isArray(child.material) ? child.material : [child.material];
-        for (const m of mats) {
+        const origMats = Array.isArray(child.material) ? child.material : [child.material];
+        const clonedMats = origMats.map((orig) => {
+          const m = recolorToPalette ? orig.clone() : orig;
           m.side = THREE.DoubleSide;
+
+          if (recolorToPalette) {
+            const matName = (m.name || '').toLowerCase();
+            if (matName.includes('skyneon') || matName.includes('crystal')) {
+              // Rose pastel fidele a la jupe plissee de Charlotte (finit le cyan fluo !)
+              if (m.color) m.color.setHex(0xf48fb1);
+              if (m.emissive) m.emissive.setHex(0xf9a8d4);
+              if (m.emissiveIntensity !== undefined) m.emissiveIntensity = 0.62;
+            } else if (matName.includes('skypastel') || matName.includes('skyglow') || matName.includes('auradisc')) {
+              // Blanc-rose perle doux
+              if (m.color) m.color.setHex(0xfce7f3);
+              if (m.emissive) m.emissive.setHex(0xfbcfe8);
+              if (m.emissiveIntensity !== undefined) m.emissiveIntensity = 0.52;
+            } else if (matName.includes('whitecore')) {
+              // Blanc pur chemise/collants, lumineux sans eblouir
+              if (m.color) m.color.setHex(0xf8fafc);
+              if (m.emissive) m.emissive.setHex(0xffffff);
+              if (m.emissiveIntensity !== undefined) m.emissiveIntensity = 0.78;
+            } else if (matName.includes('darkink') || matName.includes('carbon')) {
+              // Encre noire nette fidele au gilet/chaussures
+              if (m.color) m.color.setHex(0x18181b);
+              if (m.emissive) m.emissive.setHex(0x09090b);
+              if (m.emissiveIntensity !== undefined) m.emissiveIntensity = 0.14;
+            } else if (m.emissive && m.emissiveIntensity !== undefined) {
+              m.emissiveIntensity = Math.max(0.35, Math.min(1.0, m.emissiveIntensity));
+            }
+          } else if (m.emissive && m.emissiveIntensity !== undefined) {
+            m.emissiveIntensity = Math.max(0.4, Math.min(1.25, m.emissiveIntensity));
+          }
+
           if (isAdditive || (name === 'FX_PierceLance' && m.transparent)) {
             m.transparent = true;
             m.depthWrite = false;
             m.blending = THREE.AdditiveBlending;
-            if (name === 'FX_DuoAuraRing') m.opacity = Math.min(m.opacity || 0.85, 0.88);
+            if (name === 'FX_DuoAuraRing') m.opacity = Math.min(m.opacity || 0.75, 0.72);
           }
-          if (m.emissive && m.emissiveIntensity !== undefined) {
-            m.emissiveIntensity = Math.max(0.55, Math.min(1.8, m.emissiveIntensity));
-          }
-        }
+          return m;
+        });
+        child.material = Array.isArray(child.material) ? clonedMats : clonedMats[0];
       });
 
       // Normalisation automatique d'axe si un mesh Blender differe de la convention attendue
@@ -351,6 +413,81 @@ export class CharlotteFX3DManager {
       wrapper.add(inner);
       this.templates[name] = wrapper;
     }
+  }
+
+  _createBladeEdgeTrailFX() {
+    // Deux fines trainees d'energie effilees collees a la pointe et au fil de la demi-lame (tournent AVEC la lame !)
+    const grp = new THREE.Group();
+    const makeTaperedArc = (rOuter, width, startAngle, spanAngle, colorHex, opacity, zOff) => {
+      const segs = 20;
+      const positions = [];
+      const indices = [];
+      for (let i = 0; i <= segs; i++) {
+        const u = i / segs;
+        const a = startAngle + u * spanAngle;
+        // Pointe ultra-fine aux deux extremites, legerement plus large pres du fil de la lame
+        const taper = Math.pow(Math.sin(u * Math.PI), 0.85) * (0.35 + 0.65 * u);
+        const rOut = rOuter;
+        const rIn = rOuter - width * taper;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        positions.push(ca * rOut, sa * rOut, zOff);
+        positions.push(ca * rIn, sa * rIn, zOff);
+        if (i < segs) {
+          const base = i * 2;
+          indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+        }
+      }
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geom.setIndex(indices);
+      const mat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      });
+      return new THREE.Mesh(geom, mat);
+    };
+
+    // Trainee principale qui file dans le sillage de la pointe courbe de la lame (rose pastel + fil blanc pur)
+    grp.add(makeTaperedArc(0.42, 0.048, -Math.PI * 0.92, Math.PI * 0.62, 0xf9a8d4, 0.68, 0.018));
+    grp.add(makeTaperedArc(0.425, 0.018, -Math.PI * 0.84, Math.PI * 0.52, 0xffffff, 0.88, 0.026));
+    // Contre-trainee fine cote pommeau pour equilibrer la rotation rapide sans fermer de cercle !
+    grp.add(makeTaperedArc(0.36, 0.032, Math.PI * 0.14, Math.PI * 0.44, 0xfbcfe8, 0.46, 0.012));
+    return grp;
+  }
+
+  _createBladeMotionStreaksFX() {
+    // 3 fines aiguilles de vitesse orientees selon la trajectoire (vx, vy) derriere la lame
+    const grp = new THREE.Group();
+    const specs = [
+      { y: 0.16, len: 0.52, w: 0.016, col: 0xffffff, op: 0.72 },
+      { y: 0.0, len: 0.68, w: 0.022, col: 0xf9a8d4, op: 0.64 },
+      { y: -0.15, len: 0.44, w: 0.014, col: 0xfbcfe8, op: 0.56 },
+    ];
+    for (const sp of specs) {
+      const geom = new THREE.BufferGeometry();
+      // Triangle tres effile pointant vers +X (la lame) avec queue fine vers -X
+      const verts = new Float32Array([
+        0.04, sp.y + sp.w * 0.5, 0.02,
+        0.04, sp.y - sp.w * 0.5, 0.02,
+        -sp.len, sp.y, 0.02,
+      ]);
+      geom.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+      const mat = new THREE.MeshBasicMaterial({
+        color: sp.col,
+        transparent: true,
+        opacity: sp.op,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      });
+      grp.add(new THREE.Mesh(geom, mat));
+    }
+    return grp;
   }
 
   _clone(name) {
@@ -520,84 +657,109 @@ export class CharlotteFX3DManager {
         Boolean(matchChars && ev.ownerId && matchChars[ev.ownerId] === 'sonya');
 
       if (ev.type === 'hit' && !isSonyaEvent) {
-        this._spawnBurst('FX_ImpactBurst', wx, wy, 0.20, ev.heavy ? 1.48 : 0.96, 0.22);
-        const starCount = ev.heavy ? 6 : 3;
+        this._spawnBurst('FX_ImpactBurst', wx, wy, 0.20, ev.heavy ? 0.86 : 0.54, 0.20);
+        const starCount = ev.heavy ? 4 : 2;
         for (let i = 0; i < starCount; i++) {
           const a = (i / starCount) * Math.PI * 2 + Math.random() * 0.5;
-          const spd = 2.4 + Math.random() * 2.8;
-          this._spawnBurst('FX_Star4', wx, wy, 0.18, ev.heavy ? 0.92 : 0.64, 0.30, {
+          const spd = 2.2 + Math.random() * 2.4;
+          this._spawnBurst('FX_Star4', wx, wy, 0.18, ev.heavy ? 0.46 : 0.30, 0.26, {
             vx: Math.cos(a) * spd,
             vy: Math.sin(a) * spd,
-            vz: (Math.random() - 0.5) * 1.5,
-            spin: 13,
+            vz: (Math.random() - 0.5) * 1.2,
+            spin: 12,
           });
         }
       } else if (ev.type === 'block' && !isSonyaEvent) {
-        this._spawnBurst('FX_BladeSpinRing', wx, wy, 0.20, 0.72, 0.20, { spin: 12 });
-        for (let i = 0; i < 3; i++) {
-          const a = (i / 3) * Math.PI * 2;
-          this._spawnBurst('FX_Star4', wx, wy, 0.18, 0.52, 0.22, {
-            vx: Math.cos(a) * 1.9,
-            vy: Math.sin(a) * 1.9,
+        this._spawnBurst('FX_CounterCross', wx, wy, 0.20, 0.42, 0.18, { spin: 5 });
+        for (let i = 0; i < 2; i++) {
+          const a = (i / 2) * Math.PI * 2 + 0.4;
+          this._spawnBurst('FX_Star4', wx, wy, 0.18, 0.28, 0.20, {
+            vx: Math.cos(a) * 1.6,
+            vy: Math.sin(a) * 1.6,
             spin: 10,
           });
         }
       } else if (ev.type === 'guard_break') {
-        // Huge cyan/gold burst + expanding ring + flying stars!
-        this._spawnBurst('FX_ImpactBurst', wx, wy, 0.26, 2.25, 0.38, { spin: 14 });
-        this._spawnBurst('FX_LockReticle', wx, wy, 0.24, 1.75, 0.34, { spin: -10 });
-        this._spawnBurst('FX_BladeSpinRing', wx, wy, 0.22, 1.9, 0.32, { spin: 16 });
-        for (let i = 0; i < 8; i++) {
-          const a = (i / 8) * Math.PI * 2;
-          const spd = 3.2 + (i % 2) * 1.6;
-          this._spawnBurst('FX_Star4', wx, wy, 0.24, 1.05, 0.44, {
+        // Eclat brise-garde net sans cercle encombrant
+        this._spawnBurst('FX_ImpactBurst', wx, wy, 0.26, 1.45, 0.34, { spin: 14 });
+        this._spawnBurst('FX_LockReticle', wx, wy, 0.24, 1.05, 0.30, { spin: -10 });
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2;
+          const spd = 2.8 + (i % 2) * 1.4;
+          this._spawnBurst('FX_Star4', wx, wy, 0.24, 0.62, 0.38, {
             vx: Math.cos(a) * spd,
             vy: Math.sin(a) * spd,
-            vz: (Math.random() - 0.5) * 1.8,
-            spin: 16,
+            vz: (Math.random() - 0.5) * 1.4,
+            spin: 15,
           });
         }
       } else if (ev.type === 'counter_parry' || ev.type === 'projectile_parry') {
-        this._spawnBurst('FX_CounterCross', wx, wy, 0.26, ev.type === 'counter_parry' ? 1.55 : 1.25, 0.30, {
+        this._spawnBurst('FX_CounterCross', wx, wy, 0.26, ev.type === 'counter_parry' ? 0.92 : 0.72, 0.26, {
           spin: 3.5,
         });
-        this._spawnBurst('FX_ImpactBurst', wx, wy, 0.22, 1.25, 0.24, { spin: 10 });
-        for (let i = 0; i < 6; i++) {
-          const a = (i / 6) * Math.PI * 2;
-          this._spawnBurst('FX_Star4', wx, wy, 0.24, 0.85, 0.36, {
-            vx: Math.cos(a) * 2.9,
-            vy: Math.sin(a) * 2.9,
-            vz: (Math.random() - 0.5) * 1.2,
+        this._spawnBurst('FX_ImpactBurst', wx, wy, 0.22, 0.78, 0.22, { spin: 10 });
+        for (let i = 0; i < 4; i++) {
+          const a = (i / 4) * Math.PI * 2;
+          this._spawnBurst('FX_Star4', wx, wy, 0.24, 0.48, 0.30, {
+            vx: Math.cos(a) * 2.5,
+            vy: Math.sin(a) * 2.5,
+            vz: (Math.random() - 0.5) * 1.0,
             spin: 14,
           });
         }
       } else if (ev.type === 'blade_throw') {
-        this._spawnBurst('FX_BladeSpinRing', wx, wy, 0.18, 0.82, 0.20, { spin: 18 });
-        for (let i = 0; i < 3; i++) {
-          const a = (i / 3) * Math.PI * 2;
-          this._spawnBurst('FX_Star4', wx, wy, 0.20, 0.62, 0.24, {
-            vx: Math.cos(a) * 2.0,
-            vy: Math.sin(a) * 2.0,
-            spin: 12,
+        // Lancer epure : zero anneau moche, uniquement 2 fines etincelles au depart de la lame
+        for (let i = 0; i < 2; i++) {
+          const a = (i / 2) * Math.PI * 2 + 0.5;
+          this._spawnBurst('FX_Star4', wx, wy, 0.20, 0.28, 0.20, {
+            vx: Math.cos(a) * 1.6,
+            vy: Math.sin(a) * 1.6,
+            spin: 11,
           });
         }
       } else if (ev.type === 'duo_spawn') {
-        this._spawnBurst('FX_DuoAuraRing', wx, 0.04, 0.02, 1.85, 0.52, { spin: 6 });
-        this._spawnBurst('FX_ImpactBurst', wx, wy, 0.24, 1.9, 0.36, { spin: 9 });
-        for (const side of [-1, 1]) {
-          this._spawnBurst('FX_WingOrnament', wx + side * 0.42, wy + 0.12, 0.20, 1.25, 0.56, {
-            vx: side * 1.8,
-            vy: 1.1,
-            spin: side * 4,
+        // Effet d'invocation propre et lisible (anneau plat au sol + etincelles sans masquer le visage)
+        this._spawnBurst('FX_DuoAuraRing', wx, 0.03, 0.0, 1.35, 0.42, { spin: 5 });
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2;
+          this._spawnBurst('FX_Star4', wx + Math.cos(a) * 0.45, 0.28, 0.16, 0.65, 0.36, {
+            vx: Math.cos(a) * 1.9,
+            vy: 1.8 + Math.random() * 0.8,
+            spin: 12,
           });
         }
-        for (let i = 0; i < 8; i++) {
-          const a = (i / 8) * Math.PI * 2;
-          this._spawnBurst('FX_Star4', wx, wy, 0.24, 0.95, 0.48, {
+      } else if (ev.type === 'charles_shockwave') {
+        // Onde de choc puissante sur le 3e coup de Gatling de Charles (repousse loin l'ennemi)
+        this._spawnBurst('FX_BladeSpinRing', wx, wy, 0.24, 1.85, 0.28, { spin: 18 });
+        this._spawnBurst('FX_ImpactBurst', wx, wy, 0.26, 1.95, 0.26, { spin: 14 });
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2;
+          this._spawnBurst('FX_Star4', wx, wy, 0.24, 0.88, 0.34, {
+            vx: Math.cos(a) * 3.4,
+            vy: Math.sin(a) * 2.6,
+            spin: 16,
+          });
+        }
+      } else if (ev.type === 'charlotte_buff_broken') {
+        // Buff brise (Charlotte touchee en retrait) : eclat net !
+        this._spawnBurst('FX_CounterCross', wx, wy, 0.24, 1.45, 0.32, { spin: 6 });
+        this._spawnBurst('FX_ImpactBurst', wx, wy, 0.26, 1.65, 0.28, { spin: 12 });
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2;
+          this._spawnBurst('FX_Star4', wx, wy, 0.24, 0.8, 0.36, {
             vx: Math.cos(a) * 2.8,
-            vy: Math.sin(a) * 2.2 + 0.9,
-            vz: (Math.random() - 0.5) * 1.4,
+            vy: Math.sin(a) * 2.4 + 0.6,
             spin: 14,
+          });
+        }
+      } else if (ev.type === 'duo_end') {
+        this._spawnBurst('FX_DuoAuraRing', wx, 0.03, 0.0, 1.15, 0.34, { spin: -5 });
+        for (let i = 0; i < 4; i++) {
+          const a = (i / 4) * Math.PI * 2;
+          this._spawnBurst('FX_Star4', wx, wy + 0.15, 0.2, 0.6, 0.3, {
+            vx: Math.cos(a) * 1.6,
+            vy: 1.5,
+            spin: 10,
           });
         }
       } else if (ev.type === 'duo_sync_hit') {
@@ -697,93 +859,25 @@ export class CharlotteFX3DManager {
         handPos.set(fWorldX + dir * 0.30, fWorldY + 1.0, 0.12);
       }
 
-      // A. Duo 10s Super (f.doubleTimer > 0) : Auras au sol, ailes & aura bleu ciel de Charles + Slash Miroir !
+      // A. Mode Invocation Charles (10s) : visibilite epuree — uniquement deux discrets anneaux plats au sol !
+      //    (Zero gros anneau vertical ou ailes devant les visages !)
       const duoActive = (f.doubleTimer || 0) > 0;
       if (duoActive && !hidden) {
-        const fadeOut = f.doubleTimer < 60 ? Math.max(0.15, f.doubleTimer / 60) : 1.0;
-        const pulse = 1.0 + Math.sin(t * 7.0) * 0.06;
+        const fadeOut = f.doubleTimer < 60 ? Math.max(0.2, f.doubleTimer / 60) : 1.0;
+        const pulse = 1.0 + Math.sin(t * 5.0) * 0.04;
 
-        // Anneau choregraphique sous Charlotte
+        // Discret anneau plat au sol sous Charles (combattant controle a f.x, f.y)
         rig.duoAuraMain.visible = true;
-        rig.duoAuraMain.position.set(fWorldX, 0.03, 0.0);
-        rig.duoAuraMain.rotation.set(0, t * 2.4 * dir, 0);
-        rig.duoAuraMain.scale.setScalar(1.02 * pulse * fadeOut);
+        rig.duoAuraMain.position.set(fWorldX, 0.02, 0.0);
+        rig.duoAuraMain.rotation.set(0, t * 2.0 * dir, 0);
+        rig.duoAuraMain.scale.setScalar(0.72 * pulse * fadeOut);
 
-        // Anneau choregraphique + halo bleu ciel autour de Charles
-        const cX = this._toWorldX(f.doubleX !== undefined ? f.doubleX : f.x - dir * 44, C);
-        const cY = this._toWorldY(f.doubleY !== undefined ? f.doubleY : f.y, C);
-        const cZ = f.doubleAttacking ? -0.06 : -0.34;
-        const cDir = (f.doubleFacing !== undefined ? f.doubleFacing : dir) >= 0 ? 1 : -1;
-
+        // Discret anneau plat au sol sous Charlotte en retrait (danse de buff a f.doubleX)
+        const charX = this._toWorldX(f.doubleX !== undefined ? f.doubleX : f.x - dir * 150, C);
         rig.duoAuraCharles.visible = true;
-        rig.duoAuraCharles.position.set(cX, 0.03, cZ);
-        rig.duoAuraCharles.rotation.set(0, -t * 2.8 * cDir, 0);
-        rig.duoAuraCharles.scale.setScalar(1.06 * pulse * fadeOut);
-
-        // Aura bleu ciel nette derriere Charles (modele solide/opaque + contour lumineux)
-        rig.charlesAuraHalo.visible = true;
-        rig.charlesAuraHalo.position.set(cX, cY + 0.92, cZ - 0.08);
-        rig.charlesAuraHalo.rotation.set(0.18, Math.sin(t * 2.5) * 0.25, t * 4.2);
-        rig.charlesAuraHalo.scale.setScalar(1.38 * fadeOut);
-
-        // Ornements ailes/nuages blancs en duo autour de Charlotte & Charles
-        for (let i = 0; i < 2; i++) {
-          const w = rig.wingOrnaments[i];
-          const side = i === 0 ? -1 : 1;
-          w.visible = true;
-          w.position.set(
-            (i === 0 ? fWorldX : cX) - (i === 0 ? dir : cDir) * 0.28 + side * 0.08,
-            (i === 0 ? fWorldY : cY) + 1.18 + Math.sin(t * 5.0 + i * 2.1) * 0.09,
-            (i === 0 ? -0.08 : cZ - 0.08)
-          );
-          w.rotation.set(0.1, (i === 0 ? dir : cDir) > 0 ? 0.25 : Math.PI - 0.25, Math.sin(t * 6 + i) * 0.18);
-          w.scale.setScalar(0.88 * fadeOut);
-        }
-
-        // Etincelles 4 branches bleu ciel en danse
-        for (let i = 0; i < 4; i++) {
-          const st = rig.arcStars[i];
-          const a = t * 3.8 + (i * Math.PI * 2) / 4;
-          const anchorX = i < 2 ? fWorldX : cX;
-          const anchorY = i < 2 ? fWorldY : cY;
-          const anchorZ = i < 2 ? 0.14 : cZ + 0.12;
-          st.visible = true;
-          st.position.set(
-            anchorX + Math.cos(a) * 0.56,
-            anchorY + 0.45 + ((i * 0.37 + t * 0.45) % 1.05),
-            anchorZ + Math.sin(a) * 0.16
-          );
-          st.scale.setScalar((0.46 + 0.20 * Math.sin(t * 8 + i)) * fadeOut);
-          st.rotation.set(0, t * 5 + i, t * 9);
-        }
-
-        // Slash miroir 3D de Charles pendant l'encerclement sandwich !
-        if (f.doubleAttacking && f.state === STATE.ATTACK && f.currentMove) {
-          const m = f.currentMove;
-          const echoRel = f.stateFrame - (m.startup + 2);
-          if (echoRel >= -2 && echoRel < m.active + 8) {
-            const prog = Math.max(0, Math.min(1, (echoRel + 2) / Math.max(1, m.active + 5)));
-            const slashFade = echoRel < m.active + 4 ? 1.0 : Math.max(0.1, 1 - (echoRel - m.active - 3) / 5);
-            const isDown = m.normalDir === 'down' || m.id.startsWith('charlotte_down_');
-            const isUp = m.normalDir === 'up' || m.id.startsWith('charlotte_up_');
-
-            rig.charlesSlashArc.visible = true;
-            rig.charlesSlashArc.position.set(
-              cX + cDir * 0.24,
-              cY + (isDown ? 0.30 : isUp ? 1.06 : 0.92),
-              cZ + 0.14
-            );
-            if (isUp) {
-              rig.charlesSlashArc.rotation.set(0.2 * cDir, cDir > 0 ? 0 : Math.PI, Math.PI * 0.5 + (0.45 - prog * 0.7));
-            } else if (isDown) {
-              rig.charlesSlashArc.rotation.set(1.12, cDir > 0 ? 0 : Math.PI, -0.3 + prog * 0.6);
-            } else {
-              rig.charlesSlashArc.rotation.set(0.32, cDir > 0 ? 0 : Math.PI, -0.45 + prog * 0.95);
-            }
-            const sc = (0.98 + 0.22 * prog) * slashFade;
-            rig.charlesSlashArc.scale.set(sc, sc, sc);
-          }
-        }
+        rig.duoAuraCharles.position.set(charX, 0.025, 0.0);
+        rig.duoAuraCharles.rotation.set(0, -t * 2.4, 0);
+        rig.duoAuraCharles.scale.setScalar(0.82 * pulse * fadeOut);
       }
 
       if (hidden) continue;
@@ -841,80 +935,63 @@ export class CharlotteFX3DManager {
             }
           }
         }
-        // 2. Special Bas : Posture Defensive & Contre (FX_CounterCross pendant counterWindow)
+        // 2. Special Bas : Posture Defensive & Contre — pose lames croisees epuree (juste un micro-reflet discret)
         else if (id === 'charlotte_special_counter') {
           const cw = m.counterWindow;
           const inCounter = cw ? sf >= cw.start && sf < cw.end : inActive;
           if (inCounter) {
-            const pulse = 0.94 + Math.sin(t * 16) * 0.08;
-            rig.counterCross.visible = true;
-            rig.counterCross.position.set(fWorldX + dir * 0.42, fWorldY + 0.94, 0.22);
-            rig.counterCross.rotation.set(0, dir > 0 ? 0.18 : Math.PI - 0.18, Math.sin(t * 9) * 0.06);
-            rig.counterCross.scale.setScalar(1.08 * pulse);
-
-            rig.counterRing.visible = true;
-            rig.counterRing.position.set(fWorldX + dir * 0.36, fWorldY + 0.94, 0.18);
-            rig.counterRing.rotation.set(0, dir > 0 ? 0.22 : Math.PI - 0.22, t * 5.5);
-            rig.counterRing.scale.setScalar(1.22 * pulse);
-
-            for (let i = 0; i < 2; i++) {
-              const st = rig.arcStars[i];
-              const a = t * 6.5 + i * Math.PI;
-              st.visible = true;
-              st.position.set(
-                fWorldX + dir * 0.42 + Math.cos(a) * 0.42,
-                fWorldY + 0.94 + Math.sin(a) * 0.42,
-                0.26
-              );
-              st.scale.setScalar(0.55);
-              st.rotation.set(0, t * 8, t * 12);
-            }
+            const pulse = 0.88 + Math.sin(t * 14) * 0.14;
+            const st = rig.arcStars[0];
+            st.visible = true;
+            st.position.set(fWorldX + dir * 0.26, fWorldY + 1.00, 0.24);
+            st.scale.setScalar(0.28 * pulse);
+            st.rotation.set(0, 0, t * 4.5);
           }
         }
-        // 3. Riposte Contre : Double Slash Lourd X-Cross lumineux !
+        // 3. Riposte Contre : Double Slash X-Cross vif et proportionne
         else if (id === 'charlotte_counter_riposte') {
           if (inVisualWindow) {
             const prog = Math.min(1, (rel + 1) / Math.max(1, m.active));
             const fade = rel < m.active ? 1.0 : Math.max(0.08, 1 - (rel - m.active + 1) / 5);
 
             rig.slashArc.visible = true;
-            rig.slashArc.position.set(fWorldX + dir * 0.32, fWorldY + 0.96, 0.20);
+            rig.slashArc.position.set(fWorldX + dir * 0.28, fWorldY + 0.94, 0.20);
             rig.slashArc.rotation.set(0.28, dir > 0 ? 0 : Math.PI, 0.55 - prog * 1.15);
-            rig.slashArc.scale.setScalar(1.38 * fade);
+            rig.slashArc.scale.setScalar(0.74 * fade);
 
             rig.slashArc2.visible = true;
-            rig.slashArc2.position.set(fWorldX + dir * 0.36, fWorldY + 0.96, 0.24);
+            rig.slashArc2.position.set(fWorldX + dir * 0.32, fWorldY + 0.94, 0.24);
             rig.slashArc2.rotation.set(-0.28, dir > 0 ? 0 : Math.PI, -0.55 + prog * 1.15);
-            rig.slashArc2.scale.setScalar(1.44 * fade);
+            rig.slashArc2.scale.setScalar(0.78 * fade);
 
             rig.counterCross.visible = true;
-            rig.counterCross.position.set(fWorldX + dir * 0.62, fWorldY + 0.96, 0.26);
-            rig.counterCross.rotation.set(0, dir > 0 ? 0 : Math.PI, prog * 0.4);
-            rig.counterCross.scale.setScalar(1.25 * fade);
+            rig.counterCross.position.set(fWorldX + dir * 0.52, fWorldY + 0.94, 0.26);
+            rig.counterCross.rotation.set(0, dir > 0 ? 0 : Math.PI, prog * 0.35);
+            rig.counterCross.scale.setScalar(0.58 * fade);
 
-            for (let i = 0; i < 6; i++) {
+            for (let i = 0; i < 3; i++) {
               const st = rig.arcStars[i];
-              const a = (i / 6) * Math.PI * 2 + prog * 2.2;
+              const a = (i / 3) * Math.PI * 2 + prog * 2.0;
               st.visible = true;
               st.position.set(
-                fWorldX + dir * 0.55 + Math.cos(a) * 0.65,
-                fWorldY + 0.96 + Math.sin(a) * 0.58,
+                fWorldX + dir * 0.46 + Math.cos(a) * 0.42,
+                fWorldY + 0.94 + Math.sin(a) * 0.38,
                 0.28
               );
-              st.scale.setScalar(0.75 * fade);
+              st.scale.setScalar(0.36 * fade);
               st.rotation.set(0, t * 9, t * 14);
             }
           }
         }
-        // 4. Special Cote (Boomerang) & Special Haut (Lame Celeste) : swirl de lancer
+        // 4. Special Cote (Boomerang) & Special Haut (Lame Celeste) : petit coup de poignet fin (zero cercle!)
         else if (id === 'charlotte_special_boomerang' || id === 'charlotte_special_sky_blade') {
-          if (rel >= -2 && rel < m.active + 4) {
-            const fade = rel < m.active ? 1.0 : Math.max(0.1, 1 - (rel - m.active + 1) / 4);
+          if (rel >= -1 && rel < m.active + 3) {
+            const fade = rel < m.active ? 1.0 : Math.max(0.1, 1 - (rel - m.active + 1) / 3);
             const isSky = id === 'charlotte_special_sky_blade';
             rig.slashArc.visible = true;
             rig.slashArc.position.set(
-              fWorldX + dir * (isSky ? 0.14 : 0.28),
-              fWorldY + (isSky ? 1.12 : 0.92),
+              fWorldX + dir * (isSky ? 0.14 : 0.26),
+              fWorldY + (isSky ? 1.10 : 0.92),
               0.18
             );
             rig.slashArc.rotation.set(
@@ -922,44 +999,23 @@ export class CharlotteFX3DManager {
               dir > 0 ? 0 : Math.PI,
               isSky ? Math.PI * 0.5 : -0.25 + rel * 0.22
             );
-            rig.slashArc.scale.setScalar(0.95 * fade);
-
-            rig.counterRing.visible = true;
-            rig.counterRing.position.set(handPos.x, handPos.y, 0.20);
-            rig.counterRing.rotation.set(0, 0, t * 14);
-            rig.counterRing.scale.setScalar(0.68 * fade);
+            rig.slashArc.scale.setScalar(0.40 * fade);
           }
         }
-        // 5. Super Art Activation (charlotte_super_duo)
+        // 5. Super Art Activation (charlotte_super_duo) : anneau au sol propre sans masquer le modele
         else if (id === 'charlotte_super_duo') {
           const prog = Math.min(1, sf / Math.max(1, m.startup + m.active));
           rig.duoAuraMain.visible = true;
-          rig.duoAuraMain.position.set(fWorldX, 0.04, 0.0);
-          rig.duoAuraMain.rotation.set(0, t * 6.0, 0);
-          rig.duoAuraMain.scale.setScalar(0.8 + prog * 1.1);
-
-          if (inVisualWindow) {
-            rig.impactFlash.visible = true;
-            rig.impactFlash.position.set(fWorldX, fWorldY + 0.98, 0.22);
-            rig.impactFlash.scale.setScalar(1.45);
-            rig.impactFlash.rotation.set(0, 0, t * 10);
-          }
-
-          for (let i = 0; i < 2; i++) {
-            const w = rig.wingOrnaments[i];
-            const side = i === 0 ? -1 : 1;
-            w.visible = true;
-            w.position.set(fWorldX + side * (0.42 + prog * 0.25), fWorldY + 1.15, 0.16);
-            w.rotation.set(0, side > 0 ? 0 : Math.PI, side * 0.22);
-            w.scale.setScalar(1.15);
-          }
+          rig.duoAuraMain.position.set(fWorldX, 0.03, 0.0);
+          rig.duoAuraMain.rotation.set(0, t * 5.0, 0);
+          rig.duoAuraMain.scale.setScalar(0.65 + prog * 0.45);
         }
-        // 6. Normal Haut 1/2/3 : Pirouette ascendante 180 deg anti-air !
+        // 6. Normal Haut 1/2/3 : Grande pirouette ascendante a traits fins et tranchants !
         else if (m.normalDir === 'up' || id.startsWith('charlotte_up_')) {
           if (inVisualWindow) {
             const prog = Math.min(1, (rel + 1) / Math.max(1, m.active));
             const fade = rel < m.active ? 1.0 : Math.max(0.08, 1 - (rel - m.active + 1) / 5);
-            const radius = (0.90 + step * 0.14) * (0.80 + 0.22 * prog);
+            const radius = (0.82 + step * 0.11) * (0.86 + 0.18 * prog);
 
             rig.slashArc.visible = true;
             rig.slashArc.position.set(fWorldX + dir * 0.10, fWorldY + 0.96, 0.16);
@@ -969,48 +1025,47 @@ export class CharlotteFX3DManager {
 
             if (step === 3) {
               rig.slashArc2.visible = true;
-              rig.slashArc2.position.set(fWorldX + dir * 0.08, fWorldY + 1.06, 0.20);
+              rig.slashArc2.position.set(fWorldX + dir * 0.08, fWorldY + 1.04, 0.20);
               rig.slashArc2.rotation.set(-0.35 * dir, dir > 0 ? 0 : Math.PI, Math.PI * 0.5 - prog * 0.7);
-              rig.slashArc2.scale.setScalar(radius * 0.84 * fade);
+              rig.slashArc2.scale.setScalar(radius * 0.86 * fade);
             }
 
-            const tipAngle = Math.PI * (0.90 - prog * 0.80);
-            for (let i = 0; i < 4; i++) {
+            const tipAngle = Math.PI * (0.88 - prog * 0.76);
+            for (let i = 0; i < 2; i++) {
               const st = rig.arcStars[i];
               st.visible = true;
-              const a = tipAngle + i * 0.26;
+              const a = tipAngle + i * 0.28;
               st.position.set(
-                fWorldX + dir * Math.cos(a) * radius * 0.92,
-                fWorldY + 0.96 + Math.sin(a) * radius * 0.92,
-                0.24
+                fWorldX + dir * Math.cos(a) * radius * 0.96,
+                fWorldY + 0.96 + Math.sin(a) * radius * 0.96,
+                0.22
               );
-              st.scale.setScalar((0.72 - i * 0.10) * fade);
+              st.scale.setScalar((0.28 - i * 0.06) * fade);
               st.rotation.set(0, t * 9 + i, t * 13);
             }
           }
         }
-        // 7. Normal Bas 1/2/3 : Glissade choregraphiee au ras du sol !
+        // 7. Normal Bas 1/2/3 : Grand balayage ras du sol a traits fins et elegants
         else if (m.normalDir === 'down' || id.startsWith('charlotte_down_')) {
           if (inVisualWindow) {
             const prog = Math.min(1, (rel + 1) / Math.max(1, m.active));
             const fade = rel < m.active ? 1.0 : Math.max(0.08, 1 - (rel - m.active + 1) / 5);
-            const reachScale = 0.92 + step * 0.18;
+            const reachScale = 0.84 + step * 0.13;
 
             rig.slashArc.visible = true;
-            rig.slashArc.position.set(fWorldX + dir * (0.34 + step * 0.08), fWorldY + 0.22, 0.16);
-            // Incline l'arc presque a l'horizontale pour un balayage ras du sol !
+            rig.slashArc.position.set(fWorldX + dir * (0.32 + step * 0.06), fWorldY + 0.22, 0.16);
             rig.slashArc.rotation.set(1.22, dir > 0 ? 0 : Math.PI, -0.45 + prog * 0.92);
             rig.slashArc.scale.set(reachScale, reachScale * 0.88, reachScale * fade);
 
-            for (let i = 0; i < 3; i++) {
+            for (let i = 0; i < 2; i++) {
               const st = rig.arcStars[i];
               st.visible = true;
               st.position.set(
-                fWorldX + dir * (0.45 + i * 0.34),
-                fWorldY + 0.14 + (i % 2) * 0.08,
+                fWorldX + dir * (0.44 + i * 0.32),
+                fWorldY + 0.14 + (i % 2) * 0.06,
                 0.22
               );
-              st.scale.setScalar(0.62 * fade);
+              st.scale.setScalar(0.24 * fade);
               st.rotation.set(0, t * 8 + i, t * 12);
             }
           }
@@ -1025,73 +1080,64 @@ export class CharlotteFX3DManager {
             rig.slashArc.visible = true;
             rig.slashArc.position.set(fWorldX + dir * 0.20, fWorldY + 0.84, 0.18);
             rig.slashArc.rotation.set(0.35, dir > 0 ? 0 : Math.PI, 0.7 - prog * 1.7);
-            rig.slashArc.scale.setScalar((heavy ? 1.24 : 0.96) * fade);
+            rig.slashArc.scale.setScalar((heavy ? 1.08 : 0.86) * fade);
 
             if (heavy) {
               rig.slashArc2.visible = true;
               rig.slashArc2.position.set(fWorldX + dir * 0.22, fWorldY + 0.84, 0.22);
               rig.slashArc2.rotation.set(-0.45, dir > 0 ? 0 : Math.PI, -0.5 + prog * 1.5);
-              rig.slashArc2.scale.setScalar(1.06 * fade);
+              rig.slashArc2.scale.setScalar(0.94 * fade);
             }
           }
         }
-        // 9. Normal Neutre 1/2/3 & Normal Cote 1/2/3 : Slashs horizontaux/diagonaux fluides
+        // 9. Normal Neutre 1/2/3 & Normal Cote 1/2/3 : Grande amplitude mais traits fins ultra-tranchants !
         else if (inVisualWindow) {
           const isSide = m.normalDir === 'side' || id.startsWith('charlotte_side_');
           const prog = Math.min(1, (rel + 1) / Math.max(1, m.active));
           const fade = rel < m.active ? 1.0 : Math.max(0.08, 1 - (rel - m.active + 1) / 5);
-          const scaleBase = isSide ? 1.08 + step * 0.18 : 0.84 + step * 0.14;
+          const scaleBase = isSide ? 0.96 + step * 0.12 : 0.78 + step * 0.10;
 
           // Alterne l'inclinaison sur la chaine Gatling 1 -> 2 -> 3
           const tiltX = step === 1 ? 0.42 : step === 2 ? -0.42 : 0.24;
           const sweepZ = step === 2 ? -0.5 + prog * 1.0 : 0.5 - prog * 1.0;
 
           rig.slashArc.visible = true;
-          rig.slashArc.position.set(fWorldX + dir * (isSide ? 0.34 : 0.24), fWorldY + 0.96, 0.18);
+          rig.slashArc.position.set(fWorldX + dir * (isSide ? 0.34 : 0.24), fWorldY + 0.95, 0.18);
           rig.slashArc.rotation.set(tiltX, dir > 0 ? 0 : Math.PI, sweepZ);
-          rig.slashArc.scale.set(scaleBase * (0.85 + 0.2 * prog), scaleBase * 0.92, scaleBase * fade);
+          rig.slashArc.scale.set(scaleBase * (0.88 + 0.16 * prog), scaleBase * 0.92, scaleBase * fade);
 
-          // Finisher 3 : double-lame croisee !
+          // Finisher 3 : double-lame croisee propre (sans gros flash parasite)
           if (step === 3) {
             rig.slashArc2.visible = true;
-            rig.slashArc2.position.set(fWorldX + dir * (isSide ? 0.38 : 0.28), fWorldY + 0.96, 0.22);
+            rig.slashArc2.position.set(fWorldX + dir * (isSide ? 0.38 : 0.28), fWorldY + 0.95, 0.22);
             rig.slashArc2.rotation.set(-0.34, dir > 0 ? 0 : Math.PI, -sweepZ);
-            rig.slashArc2.scale.setScalar(scaleBase * 0.88 * fade);
-
-            rig.impactFlash.visible = inActive;
-            rig.impactFlash.position.set(fWorldX + dir * (isSide ? 1.15 : 0.85), fWorldY + 0.96, 0.24);
-            rig.impactFlash.scale.setScalar(0.95 * fade);
-            rig.impactFlash.rotation.set(0, 0, t * 14);
+            rig.slashArc2.scale.setScalar(scaleBase * 0.86 * fade);
           }
 
-          for (let i = 0; i < 3; i++) {
+          for (let i = 0; i < 2; i++) {
             const st = rig.arcStars[i];
             st.visible = true;
-            const a = -0.7 + i * 0.7 + prog * 0.5;
+            const a = -0.45 + i * 0.9 + prog * 0.45;
             st.position.set(
-              fWorldX + dir * (0.30 + Math.cos(a) * scaleBase * 0.78),
-              fWorldY + 0.96 + Math.sin(a) * scaleBase * 0.55,
-              0.24
+              fWorldX + dir * (0.28 + Math.cos(a) * scaleBase * 0.94),
+              fWorldY + 0.95 + Math.sin(a) * scaleBase * 0.62,
+              0.22
             );
-            st.scale.setScalar(0.56 * fade);
+            st.scale.setScalar(0.24 * fade);
             st.rotation.set(0, t * 9 + i, t * 13);
           }
         }
       } else if (f.state === STATE.BLOCKSTUN) {
-        // Garde bleu ciel elegante (croix discrete + anneau rotatif)
-        rig.counterRing.visible = true;
-        rig.counterRing.position.set(fWorldX + dir * 0.34, fWorldY + 0.90, 0.18);
-        rig.counterRing.rotation.set(0, dir > 0 ? 0.28 : Math.PI - 0.28, t * 5.0);
-        rig.counterRing.scale.setScalar(0.92);
-
+        // Garde discrete sans anneau encombrant
         rig.counterCross.visible = true;
-        rig.counterCross.position.set(fWorldX + dir * 0.38, fWorldY + 0.90, 0.20);
+        rig.counterCross.position.set(fWorldX + dir * 0.34, fWorldY + 0.90, 0.20);
         rig.counterCross.rotation.set(0, dir > 0 ? 0.28 : Math.PI - 0.28, 0);
-        rig.counterCross.scale.setScalar(0.72);
+        rig.counterCross.scale.setScalar(0.36);
       }
     }
 
     // 2. Projectiles lames 3D en vol (blade_boomerang & blade_homing)
+    // Modele 3D sculpte de l'arme (FX_BladeHalfB) + FX fins colles directement sur la lame + lignes de vitesse !
     const bladeProjs = (engine.projectiles || []).filter(
       (p) => p && (p.kind === 'blade_boomerang' || p.kind === 'blade_homing')
     );
@@ -1109,56 +1155,71 @@ export class CharlotteFX3DManager {
       const isHoming = p.kind === 'blade_homing';
       const isLock = isHoming && p.phase === 'lock';
       const isDive = isHoming && p.phase === 'dive';
-      const spin = (typeof p.spinAngle === 'number' ? p.spinAngle : 0) + t * (isLock ? 10 : 24);
-      const scaleMult = p.duoBoosted ? 1.18 : 1.0;
+      const spinDir = (p.facing || 1) >= 0 ? -1 : 1;
+      const spin =
+        ((typeof p.spinAngle === 'number' ? p.spinAngle : 0) + t * (isLock ? 8 : 22)) * spinDir;
+      const scaleMult = p.duoBoosted ? 1.14 : 1.0;
 
       slot.group.visible = true;
-      slot.group.position.set(wx, wy, 0.18);
+      slot.group.position.set(wx, wy, 0.20);
 
-      // Demi-lame tournoyante
-      slot.bladeHolder.rotation.set(Math.PI * 0.5, 0, spin);
-      slot.bladeHolder.scale.setScalar(0.84 * scaleMult);
+      // Modele 3D de la demi-lame + ses trainees fines tournoient proprement a plat face camera !
+      slot.bladeHolder.rotation.set(
+        isLock ? 0.06 : 0.14 * Math.sin(spin * 0.5),
+        isLock ? 0.06 : 0.12 * Math.cos(spin * 0.5),
+        spin
+      );
+      slot.bladeHolder.scale.setScalar(1.22 * scaleMult);
 
-      // Anneau de vitesse circulaire autour de la lame
-      slot.spinRing.visible = true;
-      slot.spinRing.rotation.set(0, 0, -spin * 1.25);
-      slot.spinRing.scale.setScalar((isHoming ? 0.96 : 0.86) * scaleMult);
+      // FX sur la lame elle-meme : trainees d'air collees au fil + reflet scintillant sur la gemme
+      slot.bladeEdgeTrail.visible = !isLock;
+      slot.bladeEdgeTrail.scale.setScalar(isDive || p.duoBoosted ? 1.14 : 1.0);
+      slot.bladeGemGlint.visible = true;
+      const gemPulse = isLock ? 1.15 + Math.sin(t * 28) * 0.32 : 0.72 + Math.sin(t * 20) * 0.22;
+      slot.bladeGemGlint.scale.setScalar((isLock ? 0.44 : 0.26) * gemPulse);
+      slot.bladeGemGlint.rotation.set(0, 0, -spin * 0.6 + t * 8);
 
-      // Halo supplementaire si lancee avec le boost Duo 10s
-      slot.boostHalo.visible = Boolean(p.duoBoosted);
-      if (slot.boostHalo.visible) {
-        slot.boostHalo.rotation.set(0, 0, spin * 0.9);
-      }
-
-      // Verrouillage celeste brillant au sommet de la Lame Celeste (phase === 'lock') !
-      if (isLock) {
-        const lockPulse = 1.08 + Math.sin(t * 28) * 0.34;
-        slot.lockReticle.visible = true;
-        slot.lockReticle.rotation.set(0, 0, t * 7.5);
-        slot.lockReticle.scale.setScalar(1.25 * lockPulse);
+      // Fines lignes de vitesse dans le sillage (orientees selon le vecteur vitesse en monde 3D)
+      const vx = typeof p.vx === 'number' ? p.vx : (p.facing || 1) * 8;
+      const vyWorld = typeof p.vy === 'number' ? -p.vy : 0; // Y ecran inverse par rapport a Y monde
+      const speedMag = Math.hypot(vx, vyWorld);
+      if (!isLock && speedMag > 0.6) {
+        slot.motionStreaks.visible = true;
+        slot.motionStreaks.rotation.set(0, 0, Math.atan2(vyWorld, vx));
+        const streakLen = Math.min(1.55, Math.max(0.75, (isDive ? 1.45 : 0.95) * scaleMult));
+        slot.motionStreaks.scale.set(streakLen, 1.0, 1.0);
       } else {
-        slot.lockReticle.visible = false;
+        slot.motionStreaks.visible = false;
       }
 
-      // Etincelles de sillage / verrouillage
+      // Aucun cercle ni anneau ferme autour de la lame !
+      slot.spinRing.visible = false;
+      slot.boostHalo.visible = false;
+      slot.lockReticle.visible = false;
+
+      // Etincelles fines de sillage ou eclat de verrouillage au sommet
       for (let s = 0; s < slot.stars.length; s++) {
         const st = slot.stars[s];
-        st.visible = true;
         if (isLock) {
-          const a = t * 12 + s * Math.PI;
-          st.position.set(Math.cos(a) * 0.44, Math.sin(a) * 0.44, 0.08);
-          st.scale.setScalar(0.75);
+          st.visible = s < 2;
+          const a = t * 10 + s * Math.PI;
+          const r = 0.22 + Math.sin(t * 18) * 0.04;
+          st.position.set(Math.cos(a) * r, Math.sin(a) * r, 0.10);
+          st.scale.setScalar(0.32 - s * 0.06);
+          st.rotation.set(0, 0, t * 10);
         } else {
-          const trailDirX = isDive && p.vx ? -Math.sign(p.vx) * 0.25 : -(p.facing || 1) * 0.25;
-          const trailDirY = isDive && p.vy ? Math.sign(p.vy) * 0.25 : 0;
+          st.visible = s < 2;
+          const dirX = speedMag > 0.1 ? -vx / speedMag : -(p.facing || 1);
+          const dirY = speedMag > 0.1 ? -vyWorld / speedMag : 0;
+          const dist = 0.26 + s * 0.22;
           st.position.set(
-            trailDirX * (s + 1) + Math.cos(t * 14 + s * 3) * 0.08,
-            trailDirY * (s + 1) + Math.sin(t * 14 + s * 3) * 0.08,
-            0.06
+            dirX * dist + Math.cos(t * 16 + s * 2.5) * 0.09,
+            dirY * dist + Math.sin(t * 16 + s * 2.5) * 0.09,
+            0.08
           );
-          st.scale.setScalar(0.55 - s * 0.14);
+          st.scale.setScalar(0.24 - s * 0.06);
+          st.rotation.set(0, t * 10, t * 16);
         }
-        st.rotation.set(0, t * 10, t * 16);
       }
     }
 

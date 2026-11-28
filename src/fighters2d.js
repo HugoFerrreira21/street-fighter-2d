@@ -842,20 +842,20 @@
         ctx.restore();
       } else if (active && m.hitbox) {
         const hb = m.hitbox;
-        const cx = hb.offsetX + hb.width * 0.25;
+        const cx = hb.offsetX + hb.width * 0.22;
         const cy = hb.offsetY + hb.height * 0.5;
-        const rad = Math.max(36, hb.width * 0.55);
+        const rad = Math.max(24, hb.width * 0.38);
         ctx.save();
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.82)';
-        ctx.lineWidth = m.damage >= 70 ? 13 : 8;
+        ctx.strokeStyle = 'rgba(244, 143, 177, 0.76)';
+        ctx.lineWidth = m.damage >= 70 ? 8 : 5;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.arc(cx, cy, rad, -0.95, 0.85);
+        ctx.arc(cx, cy, rad, -0.85, 0.78);
         ctx.stroke();
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 3.5;
+        ctx.lineWidth = 2.4;
         ctx.beginPath();
-        ctx.arc(cx, cy, rad, -0.88, 0.78);
+        ctx.arc(cx, cy, rad, -0.78, 0.72);
         ctx.stroke();
         ctx.restore();
       }
@@ -948,56 +948,37 @@
       const duoActive = (f.doubleTimer || 0) > 0;
 
       if (inCounter && !skip3DCovered) {
-        // Croix lumineuse X de parade devant Charlotte en repli 2D
-        const gx = f.x + f.facing * 36;
-        const gy = f.y - 92;
-        const pulse = 1 + Math.sin(frame * 0.45) * 0.1;
-        ctx.save();
-        ctx.translate(gx, gy);
-        ctx.scale(pulse, pulse);
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.88)';
-        ctx.lineWidth = 8;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(-18, -22);
-        ctx.lineTo(18, 22);
-        ctx.moveTo(18, -22);
-        ctx.lineTo(-18, 22);
-        ctx.stroke();
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.moveTo(-18, -22);
-        ctx.lineTo(18, 22);
-        ctx.moveTo(18, -22);
-        ctx.lineTo(-18, 22);
-        ctx.stroke();
-        ctx.restore();
+        // Micro-reflet discret sur les lames croisees en repli 2D (laisse la pose visible)
+        const gx = f.x + f.facing * 26;
+        const gy = f.y - 96;
+        const pulse = 0.9 + Math.sin(frame * 0.4) * 0.12;
+        drawFourPointStar(ctx, gx, gy, 9 * pulse, '#ffffff');
+        drawFourPointStar(ctx, gx, gy, 5 * pulse, '#f9a8d4');
       }
 
-      let pillY = f.y - 166;
+      let pillY = f.y - 208;
       if (inCounter) {
         _drawStatusPill(
           ctx,
           f.x,
           pillY,
           '✦ COUNTER',
-          'rgba(12, 26, 48, 0.88)',
-          '#38bdf8',
-          '#e0f2fe'
+          'rgba(24, 24, 27, 0.84)',
+          '#f9a8d4',
+          '#fce7f3'
         );
-        pillY -= 22;
       }
-      if (duoActive) {
-        const sec = (f.doubleTimer / C.FPS).toFixed(1);
+      // Pendant l'invocation de Charles : aucune pilule sur le visage de Charles,
+      // uniquement un discret repere '✦ BUFF' bien au-dessus de Charlotte en retrait (cible vulnerable)
+      if (duoActive && typeof f.doubleX === 'number') {
         _drawStatusPill(
           ctx,
-          f.x,
-          pillY,
-          `✦ DUO ${sec}s`,
-          'rgba(15, 32, 62, 0.84)',
-          '#60a5fa',
-          '#ffffff'
+          f.doubleX,
+          C.GROUND_Y - 208,
+          '✦ BUFF · CHARLOTTE',
+          'rgba(12, 26, 48, 0.78)',
+          '#38bdf8',
+          '#bae6fd'
         );
       }
     }
@@ -1908,15 +1889,33 @@
   }
 
   function drawFighter(ctx, f, engine, assets, vfx, use3DFX = false) {
-    if (f.charId === 'charlotte' && (f.doubleTimer || 0) > 0 && !f.doubleAttacking) {
-      drawCharles2D(ctx, f, engine);
-    }
-
     if (f.charId === 'sonya' && assets && assets.sonyaSheet && assets.sonyaSheet.ready && root.SF.SONYA_SHEET) {
       drawSonyaSpriteSheet(ctx, f, engine, assets.sonyaSheet, root.SF.SONYA_SHEET, vfx);
     } else if (f.charId === 'charlotte') {
+      const charlesActive = (f.doubleTimer || 0) > 0;
       const sprite = assets ? assets.charlotte : null;
-      if (sprite && sprite.ready) {
+      if (charlesActive) {
+        // Charlotte danse en retrait a (f.doubleX, GROUND_Y) et le joueur controle Charles a (f.x, f.y)
+        const charlotteBack = Object.assign({}, f, {
+          x: f.doubleX !== undefined ? f.doubleX : f.x - f.facing * 150,
+          y: C.GROUND_Y,
+          facing: f.doubleFacing || f.facing,
+          state: STATE.IDLE,
+          currentMove: null,
+        });
+        if (sprite && sprite.ready) {
+          drawIllustratedFighter(ctx, charlotteBack, engine, sprite, null);
+        } else {
+          drawCharlotteCartoon(ctx, charlotteBack, engine, null);
+        }
+        const charlesFront = Object.assign({}, f, {
+          doubleX: f.x,
+          doubleY: f.y,
+          doubleFacing: f.facing,
+          doubleAttacking: f.state === STATE.ATTACK,
+        });
+        drawCharles2D(ctx, charlesFront, engine);
+      } else if (sprite && sprite.ready) {
         drawIllustratedFighter(ctx, f, engine, sprite, vfx);
       } else {
         drawCharlotteCartoon(ctx, f, engine, vfx);
@@ -1930,10 +1929,6 @@
       } else {
         drawRyuCartoon(ctx, f, engine, vfx);
       }
-    }
-
-    if (f.charId === 'charlotte' && (f.doubleTimer || 0) > 0 && f.doubleAttacking) {
-      drawCharles2D(ctx, f, engine);
     }
 
     drawFighterStatuses(ctx, f, engine.frame, use3DFX);
@@ -1951,119 +1946,42 @@
       ctx.save();
       ctx.translate(p.x, p.y);
 
-      // Trainee comete lors de la plongee de Lame Celeste ou retour Boomerang
+      // Trainee discrete lors de la plongee de Lame Celeste (sans cercle moche!)
       if (isHoming && p.phase === 'dive') {
         const vx = p.vx || 0;
         const vy = p.vy || 1;
         const angle = Math.atan2(vy, vx);
         ctx.save();
         ctx.rotate(angle);
-        const tailGrad = ctx.createLinearGradient(-64, 0, 12, 0);
-        tailGrad.addColorStop(0, 'rgba(56, 189, 248, 0)');
-        tailGrad.addColorStop(0.6, 'rgba(96, 165, 250, 0.55)');
-        tailGrad.addColorStop(1, 'rgba(224, 242, 254, 0.92)');
+        const tailGrad = ctx.createLinearGradient(-56, 0, 10, 0);
+        tailGrad.addColorStop(0, 'rgba(249, 168, 212, 0)');
+        tailGrad.addColorStop(0.6, 'rgba(249, 168, 212, 0.45)');
+        tailGrad.addColorStop(1, 'rgba(255, 255, 255, 0.88)');
         ctx.fillStyle = tailGrad;
         ctx.beginPath();
-        ctx.moveTo(14, 0);
-        ctx.lineTo(-64, -14);
-        ctx.lineTo(-54, 0);
-        ctx.lineTo(-64, 14);
+        ctx.moveTo(10, 0);
+        ctx.lineTo(-56, -10);
+        ctx.lineTo(-46, 0);
+        ctx.lineTo(-56, 10);
         ctx.closePath();
         ctx.fill();
         ctx.restore();
-      } else if (!isHoming && p.phase === 'return') {
-        ctx.save();
-        ctx.strokeStyle = 'rgba(224, 242, 254, 0.55)';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.arc(0, 0, ringRad * 1.18, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
       }
 
-      // Anneau de flou cinetique (motion blur ring)
+      // Demi-lame croissant de l'arme de Charlotte en rotation rapide (sans cercle de flou !)
       ctx.save();
       ctx.rotate(spin);
-      const blurGrad = ctx.createRadialGradient(0, 0, ringRad * 0.35, 0, 0, ringRad);
-      blurGrad.addColorStop(0, 'rgba(224, 242, 254, 0.12)');
-      blurGrad.addColorStop(0.7, boosted ? 'rgba(56, 189, 248, 0.48)' : 'rgba(96, 165, 250, 0.36)');
-      blurGrad.addColorStop(1, 'rgba(255, 255, 255, 0.72)');
-      ctx.fillStyle = blurGrad;
-      ctx.beginPath();
-      ctx.arc(0, 0, ringRad, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = boosted ? '#e0f2fe' : '#38bdf8';
-      ctx.lineWidth = boosted ? 3.5 : 2.6;
-      ctx.setLineDash([14, 8]);
-      ctx.beginPath();
-      ctx.arc(0, 0, ringRad * 0.94, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // Lame croissant argent/bleu ciel en rotation rapide
-      ctx.fillStyle = '#f1f5f9';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.arc(0, 0, ringRad * 0.88, -Math.PI * 0.65, Math.PI * 0.45);
-      ctx.quadraticCurveTo(ringRad * 0.25, ringRad * 0.1, ringRad * -0.42, -ringRad * 0.78);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Arete lumineuse bleu ciel
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.arc(0, 0, ringRad * 0.85, -Math.PI * 0.6, Math.PI * 0.4);
-      ctx.stroke();
-
-      // Manche central + cristal bleu ciel
-      ctx.fillStyle = '#18181b';
-      ctx.beginPath();
-      ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-      ctx.fillStyle = '#38bdf8';
-      ctx.beginPath();
-      ctx.moveTo(0, -4.5);
-      ctx.lineTo(4.5, 0);
-      ctx.lineTo(0, 4.5);
-      ctx.lineTo(-4.5, 0);
-      ctx.closePath();
-      ctx.fill();
+      ctx.scale(boosted ? 1.15 : 1.0, boosted ? 1.15 : 1.0);
+      _drawCrescentBlade2D(ctx, 1.05, false);
       ctx.restore();
 
-      // Reticule lumineux de verrouillage au sommet de Lame Celeste (phase === 'lock')
+      // Eclat d'acier au sommet de Lame Celeste (phase === 'lock')
       if (isHoming && p.phase === 'lock') {
         const pulse = 1 + Math.sin(frame * 0.7) * 0.16;
         ctx.save();
         ctx.scale(pulse, pulse);
-        ctx.shadowColor = '#38bdf8';
-        ctx.shadowBlur = 14;
-        ctx.strokeStyle = '#e0f2fe';
-        ctx.lineWidth = 2.4;
-        ctx.beginPath();
-        ctx.arc(0, 0, ringRad * 1.22, 0, Math.PI * 2);
-        ctx.stroke();
-
-        ctx.rotate(frame * 0.18);
-        ctx.strokeStyle = '#fde047';
-        ctx.lineWidth = 2.2;
-        const d = ringRad * 1.35;
-        ctx.beginPath();
-        ctx.moveTo(0, -d);
-        ctx.lineTo(d, 0);
-        ctx.lineTo(0, d);
-        ctx.lineTo(-d, 0);
-        ctx.closePath();
-        ctx.stroke();
-
-        drawFourPointStar(ctx, 0, 0, 14, '#ffffff');
-        drawFourPointStar(ctx, 0, 0, 8, '#38bdf8');
+        drawFourPointStar(ctx, 0, 0, 13, '#ffffff');
+        drawFourPointStar(ctx, 0, 0, 7, '#f9a8d4');
         ctx.restore();
       }
 

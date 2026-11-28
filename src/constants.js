@@ -63,6 +63,10 @@
 
     // Charlotte Mechanics (Apollon · Twin-Blade Dancer)
     CHARLOTTE_DOUBLE_DURATION: 600, // 10 secondes @ 60 FPS
+    CHARLOTTE_BUFF_DAMAGE_MULT: 1.25, // +25% degats pour Charles
+    CHARLOTTE_BUFF_SPEED_MULT: 1.2, // +20% vitesse pour Charles
+    CHARLOTTE_BACKLINE_OFFSET: 150, // Ecart initial de Charlotte en retrait pendant le buff
+    CHARLOTTE_SHOCKWAVE_PUSHBACK: 16.5, // Onde de choc 3e coup Gatling de Charles
     CHARLOTTE_DUO_DAMAGE_MULT: 0.45,
     CHARLOTTE_DUO_RANGE_BONUS: 30,
 

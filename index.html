@@ -3,42 +3,182 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SF-PROTO 2D — Sonya (Love Song)</title>
+    <title>SF-PROTO 2D — Love Song</title>
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <header class="topbar">
-      <div class="brand">
-        <h1>SF-PROTO 2D</h1>
-        <span class="badge">Roster · Sonya</span>
-      </div>
-      <div class="controls-bar">
-        <button id="select-btn" type="button">Personnages</button>
-        <select id="mode-select" aria-label="Mode de jeu">
-          <option value="pve" selected>1P vs IA (PvE)</option>
-          <option value="local2p">2P Local</option>
-        </select>
-        <select id="difficulty-select" aria-label="Difficulté de l'IA">
-          <option value="easy">IA : Facile</option>
-          <option value="normal" selected>IA : Normal</option>
-          <option value="hard">IA : Difficile</option>
-        </select>
-        <button id="debug-btn" type="button" aria-pressed="false">Hitboxes: OFF (H)</button>
-        <button id="mute-btn" type="button" aria-pressed="false">Son: ON (M)</button>
-        <button id="pause-btn" type="button" aria-pressed="false">Pause (P)</button>
-        <button id="restart-btn" type="button">Recommencer (R)</button>
-      </div>
-    </header>
+    <main id="stage-wrap" class="app-shell">
+      <!-- Fond ambiant assorti à l'arène pour les écrans ultra-larges -->
+      <div id="stage-backdrop" class="stage-backdrop" aria-hidden="true"></div>
 
-    <main id="stage-wrap" class="stage-wrap">
-      <canvas id="game-canvas" width="960" height="540" aria-label="Arène de combat 2D"></canvas>
+      <!-- Canvas de jeu 16:9 plein écran -->
+      <div class="canvas-viewport">
+        <canvas id="game-canvas" width="960" height="540" aria-label="Arène de combat 2D"></canvas>
+      </div>
 
-      <div id="select-overlay" class="select-overlay" role="dialog" aria-modal="true" aria-label="Sélection des personnages">
-        <div class="select-card">
-          <div class="select-header">
-            <h2>SÉLECTION DES COMBATTANTS</h2>
-            <p>Choisis P1 et P2 puis lance le combat</p>
+      <!-- Pilule discrète en combat (Pause / Paramètres / Audio / Manettes) -->
+      <div id="fight-hud-bar" class="fight-hud-bar" hidden>
+        <div id="gamepad-badges-fight" class="gamepad-badges" aria-live="polite"></div>
+        <button id="hud-online-btn" type="button" class="hud-chip" hidden>
+          <span id="online-dot" class="status-dot"></span>En ligne
+        </button>
+        <button id="hud-mute-btn" type="button" class="hud-chip" aria-pressed="false" title="Son (M)">🔊</button>
+        <button id="hud-music-btn" type="button" class="hud-chip" aria-pressed="true" title="Musique">🎵</button>
+        <button id="hud-settings-btn" type="button" class="hud-chip" title="Paramètres">⚙</button>
+        <button id="hud-pause-btn" type="button" class="hud-chip primary" title="Menu / Pause (P / Échap)">☰ Menu</button>
+      </div>
+
+      <!-- Barre flottante Mode Entraînement (uniquement en combat Training) -->
+      <section id="training-toolbar" class="training-toolbar" aria-label="Options du mode entraînement" hidden>
+        <span class="training-tag">TRAINING</span>
+        <label class="training-field">
+          <span>Mannequin :</span>
+          <select id="train-dummy-select" aria-label="Comportement du mannequin">
+            <option value="stand" selected>Immobile</option>
+            <option value="crouch">Accroupi</option>
+            <option value="auto_block">Garde Auto</option>
+            <option value="block_all">Garde Totale</option>
+            <option value="jump">Saut</option>
+            <option value="counter_jab">Contre-Attaque</option>
+          </select>
+        </label>
+        <button id="train-regen-btn" type="button" aria-pressed="true">Regen PV: ON</button>
+        <button id="train-meter-btn" type="button" aria-pressed="true">Jauge ∞: ON</button>
+        <button id="train-framedata-btn" type="button" aria-pressed="true">Frame Data: ON</button>
+        <button id="train-inputs-btn" type="button" aria-pressed="true">Inputs: ON</button>
+        <button id="train-reset-btn" type="button" class="train-reset-btn">Reset</button>
+      </section>
+
+      <!-- Pilule de progression chargement 3D VRM -->
+      <div id="vrm-loading" class="vrm-loading" role="status" aria-live="polite" hidden>
+        <div class="vrm-loading-head">
+          <span id="vrm-loading-label">Chargement 3D...</span>
+          <span id="vrm-loading-pct">0%</span>
+        </div>
+        <div class="vrm-loading-track">
+          <div id="vrm-loading-fill" class="vrm-loading-fill" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <!-- Écran interactif de fin de match (K.O. final / Time Over) -->
+      <section id="match-end-overlay" class="match-end-overlay" aria-label="Fin de match" hidden>
+        <div class="match-end-card">
+          <span id="end-mode-badge" class="badge">FIN DE MATCH</span>
+          <h2 id="end-winner-title" class="end-winner-title">VICTOIRE !</h2>
+          <p id="end-score-line" class="end-score-line">2 — 0</p>
+          <p id="end-net-status" class="end-net-status" hidden></p>
+          <div class="end-actions">
+            <button id="end-rematch-btn" type="button" class="menu-btn menu-btn-primary">
+              <span class="menu-btn-label">REVANCHE</span>
+              <span class="menu-btn-meta">Relancer immédiatement (R)</span>
+            </button>
+            <button id="end-stage-btn" type="button" class="menu-btn">
+              <span class="menu-btn-label">CHANGER DE SCÈNE</span>
+              <span class="menu-btn-meta">Choisir une autre arène</span>
+            </button>
+            <button id="end-char-btn" type="button" class="menu-btn">
+              <span class="menu-btn-label">CHANGER DE PERSONNAGES</span>
+              <span class="menu-btn-meta">Modifier P1 / P2</span>
+            </button>
+            <button id="end-home-btn" type="button" class="menu-btn menu-btn-danger">
+              <span class="menu-btn-label">ACCUEIL</span>
+              <span class="menu-btn-meta">Retour au menu principal</span>
+            </button>
           </div>
+        </div>
+      </section>
+
+      <!-- ================================================================ -->
+      <!-- ÉCRAN 1 : ACCUEIL PLEIN ÉCRAN                                    -->
+      <!-- ================================================================ -->
+      <section id="screen-home" class="screen screen-home" aria-label="Écran d'accueil">
+        <div class="home-scrim"></div>
+        <div class="home-layout">
+          <div class="home-hero">
+            <div class="home-eyebrow">
+              <span class="badge">2.5D FIGHTING ENGINE · VRM 3D</span>
+              <div id="gamepad-badges-home" class="gamepad-badges" aria-live="polite"></div>
+            </div>
+            <h1 class="home-title">
+              SF-PROTO <span class="title-accent">2D</span>
+            </h1>
+            <p class="home-subtitle">
+              Love Song Edition — Combats rapides Gatling 3 coups, arènes mythologiques et PvP Rollback Netcode.
+            </p>
+
+            <nav class="home-menu" aria-label="Menu principal">
+              <button id="home-play-pve" type="button" class="menu-btn menu-btn-primary">
+                <span class="menu-btn-label">JOUER · 1P vs IA</span>
+                <span class="menu-btn-meta">Combat contre l'IA tactique</span>
+              </button>
+              <button id="home-play-2p" type="button" class="menu-btn">
+                <span class="menu-btn-label">2P LOCAL</span>
+                <span class="menu-btn-meta">Versus sur le même écran · Clavier &amp; Manettes</span>
+              </button>
+              <button id="home-play-training" type="button" class="menu-btn">
+                <span class="menu-btn-label">MODE ENTRAÎNEMENT</span>
+                <span class="menu-btn-meta">Frame data live, historique d'inputs &amp; mannequin</span>
+              </button>
+              <div class="home-menu-row">
+                <button id="home-online-btn" type="button" class="menu-btn menu-btn-online">
+                  <span class="menu-btn-label">
+                    <span id="home-online-dot" class="status-dot"></span>MODE EN LIGNE
+                  </span>
+                  <span class="menu-btn-meta">PvP WebRTC Rollback Netcode</span>
+                </button>
+                <button id="home-settings-btn" type="button" class="menu-btn menu-btn-settings">
+                  <span class="menu-btn-label">PARAMÈTRES</span>
+                  <span class="menu-btn-meta">Audio, IA, Hitboxes &amp; Commandes</span>
+                </button>
+              </div>
+            </nav>
+          </div>
+
+          <div class="home-showcase" aria-hidden="true">
+            <div class="showcase-glow"></div>
+            <img class="showcase-art" src="assets/sprites/sonya_idle.png" alt="" />
+            <div class="showcase-plate">
+              <span class="plate-name">SONYA</span>
+              <span class="plate-role">Aphrodite · Whip Zoner</span>
+            </div>
+          </div>
+        </div>
+
+        <footer class="home-footer">
+          <span><kbd>Entrée</kbd> Jouer rapidement · <kbd>H</kbd> Hitboxes · <kbd>M</kbd> Son</span>
+          <span id="home-stage-pill" class="home-stage-pill">5 Arènes jouables · Manettes Xbox/PS supportées</span>
+        </footer>
+      </section>
+
+      <!-- ================================================================ -->
+      <!-- ÉCRAN 2 : CHOIX DES PERSONNAGES                                  -->
+      <!-- ================================================================ -->
+      <section id="screen-char-select" class="screen screen-flow" aria-label="Sélection des personnages" hidden>
+        <div class="flow-topbar">
+          <button id="char-back-btn" type="button" class="flow-back-btn">← Accueil</button>
+          <div class="flow-steps" aria-label="Étapes">
+            <span class="step-chip active">1. Personnages</span>
+            <span class="step-sep">›</span>
+            <span class="step-chip">2. Arène</span>
+            <span class="step-sep">›</span>
+            <span class="step-chip">3. Combat</span>
+          </div>
+          <div class="flow-right-controls">
+            <span id="char-mode-badge" class="mode-pill">1P vs IA</span>
+            <select id="char-difficulty-select" class="flow-select" aria-label="Difficulté de l'IA">
+              <option value="easy">IA : Facile</option>
+              <option value="normal" selected>IA : Normal</option>
+              <option value="hard">IA : Difficile</option>
+            </select>
+            <button id="char-settings-btn" type="button" class="flow-icon-btn" title="Paramètres">⚙</button>
+          </div>
+        </div>
+
+        <div class="flow-body">
+          <header class="flow-header">
+            <h2>CHOIX DES COMBATTANTS</h2>
+            <p>Sélectionne le combattant P1 et son adversaire puis passe au choix de l'arène</p>
+          </header>
 
           <div class="select-columns">
             <div class="player-col">
@@ -55,33 +195,266 @@
               <ul id="p2-summary" class="char-summary"></ul>
             </div>
           </div>
+        </div>
 
-          <div class="select-footer">
-            <button id="start-fight-btn" class="start-btn" type="button">COMBATTRE ! (Entrée)</button>
+        <footer class="flow-footer">
+          <button id="char-next-btn" type="button" class="cta-btn">
+            CHOISIR LA SCÈNE → <span class="cta-kbd">(Entrée)</span>
+          </button>
+        </footer>
+      </section>
+
+      <!-- ================================================================ -->
+      <!-- ÉCRAN 3 : CHOIX DE LA SCÈNE / ARÈNE                              -->
+      <!-- ================================================================ -->
+      <section id="screen-stage-select" class="screen screen-flow" aria-label="Sélection de l'arène" hidden>
+        <div class="flow-topbar">
+          <button id="stage-back-btn" type="button" class="flow-back-btn">← Personnages</button>
+          <div class="flow-steps" aria-label="Étapes">
+            <span class="step-chip done">1. Personnages ✓</span>
+            <span class="step-sep">›</span>
+            <span class="step-chip active">2. Arène</span>
+            <span class="step-sep">›</span>
+            <span class="step-chip">3. Combat</span>
+          </div>
+          <div class="flow-right-controls">
+            <span id="stage-matchup-pill" class="mode-pill">SONYA vs RYU-PROTO</span>
+            <button id="stage-settings-btn" type="button" class="flow-icon-btn" title="Paramètres">⚙</button>
           </div>
         </div>
-      </div>
+
+        <div class="flow-body stage-flow-body">
+          <div class="stage-hero-preview">
+            <img id="stage-hero-img" class="stage-hero-img" src="assets/stage_bg.jpg" alt="Aperçu de l'arène sélectionnée" />
+            <div class="stage-hero-overlay">
+              <span id="stage-hero-char" class="stage-hero-char">Sonya · Aphrodite</span>
+              <h2 id="stage-hero-name">Love Song Arena</h2>
+              <p id="stage-hero-sub">Scène Pop-Rock Y2K · Concert Nocturne</p>
+            </div>
+          </div>
+
+          <div id="stage-grid" class="stage-gallery" role="radiogroup" aria-label="Choix de l'arène"></div>
+        </div>
+
+        <footer class="flow-footer">
+          <button id="start-fight-btn" type="button" class="cta-btn cta-fight">
+            COMBATTRE ! <span class="cta-kbd">(Entrée)</span>
+          </button>
+        </footer>
+      </section>
     </main>
 
-    <section class="help-grid" aria-label="Commandes et mécaniques">
-      <div class="help-card">
-        <h2>Mouvements &amp; Défense</h2>
-        <p><strong>Course :</strong> <kbd>Q</kbd> / <kbd>D</kbd> · <strong>Saut :</strong> <kbd>Espace</kbd> · <strong>Viser Haut :</strong> <kbd>Z</kbd> · <strong>Bas :</strong> <kbd>S</kbd></p>
-        <p><strong>Bouclier :</strong> Maintenir <kbd>Shift</kbd> (bloque tout)</p>
-        <p><strong>Esquive :</strong> <kbd>Shift</kbd> + <kbd>Q</kbd>/<kbd>D</kbd> = Roulade · <kbd>Shift</kbd> en l'air = Air Dodge</p>
+    <!-- ================================================================ -->
+    <!-- DIALOGUE NATIF : PARAMÈTRES & COMMANDES                          -->
+    <!-- ================================================================ -->
+    <dialog id="settings-modal" class="app-dialog" closedby="any" aria-labelledby="settings-title">
+      <div class="dialog-card settings-card">
+        <header class="dialog-header">
+          <h1 id="settings-title">PARAMÈTRES &amp; COMMANDES</h1>
+          <form method="dialog">
+            <button type="submit" value="close" class="icon-close-btn" aria-label="Fermer">✕</button>
+          </form>
+        </header>
+
+        <div class="settings-grid">
+          <div class="settings-section">
+            <h2>Audio &amp; Jeu</h2>
+            <div class="setting-row">
+              <div>
+                <strong>Effets sonores (Master)</strong>
+                <span class="setting-desc">Coupe ou active tout le son (raccourci <kbd>M</kbd>)</span>
+              </div>
+              <button id="set-mute-btn" type="button" class="toggle-btn" aria-pressed="true" autofocus>Son : ON</button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <strong>Volume SFX</strong>
+                <span class="setting-desc">Coups, fouet, garde, voix &amp; impacts</span>
+              </div>
+              <label class="vol-control">
+                <input id="set-sfx-vol" type="range" min="0" max="100" step="5" value="90" aria-label="Volume SFX" />
+                <strong id="set-sfx-vol-val">90%</strong>
+              </label>
+            </div>
+            <div class="setting-row">
+              <div>
+                <strong>Musique dynamique</strong>
+                <span class="setting-desc">Boucle Pop-Rock adaptative selon le round</span>
+              </div>
+              <button id="set-music-btn" type="button" class="toggle-btn" aria-pressed="true">Musique : ON</button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <strong>Volume Musique</strong>
+                <span class="setting-desc">Niveau indépendant de la bande-son</span>
+              </div>
+              <label class="vol-control">
+                <input id="set-music-vol" type="range" min="0" max="100" step="5" value="68" aria-label="Volume Musique" />
+                <strong id="set-music-vol-val">68%</strong>
+              </label>
+            </div>
+            <div class="setting-row">
+              <div>
+                <strong>Difficulté de l'IA (1P vs IA)</strong>
+                <span class="setting-desc">Ajuste la réactivité, les combos et esquives</span>
+              </div>
+              <select id="difficulty-select" class="dialog-select" aria-label="Difficulté de l'IA">
+                <option value="easy">Facile</option>
+                <option value="normal" selected>Normal</option>
+                <option value="hard">Difficile</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div>
+                <strong>Debug Hitboxes &amp; Frame Data</strong>
+                <span class="setting-desc">Affiche hurtboxes, hitboxes et avantage (raccourci <kbd>H</kbd>)</span>
+              </div>
+              <button id="set-debug-btn" type="button" class="toggle-btn" aria-pressed="false">Hitboxes : OFF</button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <strong>Plein écran navigateur</strong>
+                <span class="setting-desc">Bascule la fenêtre en mode plein écran natif</span>
+              </div>
+              <button id="set-fullscreen-btn" type="button" class="toggle-btn" aria-pressed="false">Plein écran</button>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <div class="remap-header">
+              <h2>Touches &amp; Remapping</h2>
+              <div class="remap-tabs" role="group" aria-label="Joueur à remapper">
+                <button id="remap-tab-p1" type="button" class="role-btn active" aria-pressed="true">P1</button>
+                <button id="remap-tab-p2" type="button" class="role-btn" aria-pressed="false">P2 Local</button>
+                <button id="remap-reset-btn" type="button" class="btn-ghost-sm">Défaut</button>
+              </div>
+            </div>
+            <p id="remap-hint" class="setting-desc">Clique sur une action puis appuie sur la touche souhaitée (Échap pour annuler).</p>
+            <div id="remap-grid" class="remap-grid"></div>
+            <div class="controls-doc">
+              <div class="controls-block">
+                <h3>Souris (P1) &amp; Manette (Xbox / PS)</h3>
+                <p><strong>Souris :</strong> Clic G = Normal Gatling · Clic D = Spécial · Molette = Super</p>
+                <p><strong>Manette :</strong> Stick/D-Pad = Naviguer/Bouger · <kbd>A</kbd>/<kbd>✕</kbd> Valider/Saut · <kbd>B</kbd>/<kbd>○</kbd> Retour/Spécial · <kbd>X</kbd>/<kbd>□</kbd> Normal · <kbd>Y</kbd>/<kbd>△</kbd> Super · <kbd>LB/RB/LT/RT</kbd> Roulade/Air Dodge · <kbd>Start</kbd> Pause</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <footer class="dialog-footer">
+          <div id="settings-gp-status" class="dialog-hint">Aucune manette détectée</div>
+          <form method="dialog">
+            <button type="submit" value="done" class="btn-primary-sm">Fermer</button>
+          </form>
+        </footer>
       </div>
-      <div class="help-card">
-        <h2>4 Normaux Gatling (3 coups) &amp; 4 Spéciaux (Sonya)</h2>
-        <p><strong>Clic Gauche (Gatling 1→2→3) :</strong> Neutre = Mic Punch · <kbd>Q</kbd>/<kbd>D</kbd> = Mic Throw · <kbd>Z</kbd> = Arc Whip · <kbd>S</kbd> = Whip Trip</p>
-        <p><strong>Clic Droit (4 Spéciaux) :</strong> Neutre = Heart Lasso · <kbd>Q</kbd>/<kbd>D</kbd> = Vocal Wave (3 hits) · <kbd>S</kbd> = Nuage Rose 5s · <kbd>Z</kbd> = Spotlight Grapple</p>
-        <p><strong>Super Art (100%) :</strong> <kbd>Molette</kbd> / <kbd>F</kbd> = Love Song Finale (Stun 5s + 1er combo +25%)</p>
+    </dialog>
+
+    <!-- ================================================================ -->
+    <!-- DIALOGUE NATIF : MODE EN LIGNE (PVP ROLLBACK NETCODE)            -->
+    <!-- ================================================================ -->
+    <dialog id="online-modal" class="app-dialog" closedby="any" aria-labelledby="online-title">
+      <div class="dialog-card online-card">
+        <header class="dialog-header">
+          <div class="online-title-wrap">
+            <h1 id="online-title">PVP EN LIGNE · ROLLBACK NETCODE</h1>
+            <span id="net-status-badge" class="net-badge disconnected">Déconnecté</span>
+          </div>
+          <form method="dialog">
+            <button type="submit" value="close" class="icon-close-btn" aria-label="Fermer">✕</button>
+          </form>
+        </header>
+
+        <div class="online-config-row">
+          <div class="role-toggle" role="group" aria-label="Rôle réseau">
+            <button id="net-role-host" type="button" class="role-btn active" aria-pressed="true" autofocus>Hôte (P1)</button>
+            <button id="net-role-join" type="button" class="role-btn" aria-pressed="false">Invité (P2)</button>
+          </div>
+          <label class="delay-control">
+            <span>Input Delay : <strong id="net-delay-val">2f</strong></span>
+            <input id="net-delay-slider" type="range" min="0" max="6" step="1" value="2" />
+          </label>
+        </div>
+
+        <div class="online-methods">
+          <div class="online-panel">
+            <h2>Option A · P2P Direct (Sans serveur)</h2>
+            <p class="online-hint">Échange direct de code WebRTC (Offre → Réponse) par copier-coller.</p>
+            <div class="p2p-actions">
+              <button id="net-gen-offer" type="button" class="btn-primary-sm">1. Générer Offre (P1)</button>
+              <button id="net-gen-answer" type="button" class="btn-secondary-sm">2. Répondre (P2)</button>
+              <button id="net-copy-sdp" type="button" class="btn-ghost-sm">Copier code</button>
+            </div>
+            <textarea id="net-local-sdp" class="sdp-box" rows="2" readonly placeholder="Ton code Offre / Réponse apparaîtra ici..."></textarea>
+            <div class="p2p-apply-row">
+              <textarea id="net-remote-sdp" class="sdp-box" rows="2" placeholder="Colle ici le code de l'adversaire..."></textarea>
+              <button id="net-apply-sdp" type="button" class="btn-accent-sm">Connecter</button>
+            </div>
+          </div>
+
+          <div class="online-panel">
+            <h2>Option B · Salon Local / LAN</h2>
+            <p class="online-hint">Avec serveur de signalisation (<code>npm start</code>) — code de salon à 4 lettres.</p>
+            <label class="net-field">
+              <span>Serveur</span>
+              <input id="net-signal-url" type="text" placeholder="http://localhost:8080" autocomplete="off" />
+            </label>
+            <div class="room-row">
+              <input id="net-room-code" type="text" maxlength="8" placeholder="CODE (ex: SONY)" autocomplete="off" />
+              <button id="net-room-create" type="button" class="btn-primary-sm">Créer</button>
+              <button id="net-room-join" type="button" class="btn-secondary-sm">Rejoindre</button>
+            </div>
+            <div id="net-room-info" class="net-room-info"></div>
+          </div>
+        </div>
+
+        <footer class="dialog-footer">
+          <span id="net-status-detail" class="dialog-hint">Choisis ton rôle puis connecte-toi via Salon ou P2P Direct.</span>
+          <div class="online-footer-btns">
+            <button id="net-choose-roster-btn" type="button" class="btn-ghost-sm">Choisir Persos &amp; Arène</button>
+            <button id="net-disconnect-btn" type="button" class="btn-danger-sm" disabled>Déconnecter</button>
+            <form method="dialog">
+              <button type="submit" value="close" class="btn-secondary-sm">Fermer</button>
+            </form>
+          </div>
+        </footer>
       </div>
-      <div class="help-card">
-        <h2>Mode 2P Local &amp; Debug</h2>
-        <p><strong>P2 (2P Local) :</strong> Flèches + <kbd>1</kbd> Léger · <kbd>2</kbd> Lourd · <kbd>3</kbd> Spécial · <kbd>0</kbd>/<kbd>4</kbd> Super</p>
-        <p><strong>Debug Hitboxes :</strong> touche <kbd>H</kbd> (Vert = Hurtbox, Rouge = Hitbox, + Frame Advantage)</p>
+    </dialog>
+
+    <!-- ================================================================ -->
+    <!-- DIALOGUE NATIF : MENU PAUSE EN COMBAT                            -->
+    <!-- ================================================================ -->
+    <dialog id="pause-modal" class="app-dialog" closedby="any" aria-labelledby="pause-title">
+      <div class="dialog-card pause-card">
+        <header class="dialog-header">
+          <h1 id="pause-title">PAUSE</h1>
+          <form method="dialog">
+            <button type="submit" value="resume" class="icon-close-btn" aria-label="Reprendre">✕</button>
+          </form>
+        </header>
+        <div class="pause-actions">
+          <button id="pause-resume-btn" type="button" class="menu-btn menu-btn-primary" autofocus>
+            <span class="menu-btn-label">REPRENDRE LE COMBAT</span>
+          </button>
+          <button id="pause-restart-btn" type="button" class="menu-btn">
+            <span class="menu-btn-label">RECOMMENCER LE MATCH</span>
+            <span class="menu-btn-meta">Raccourci : R</span>
+          </button>
+          <button id="pause-stage-btn" type="button" class="menu-btn">
+            <span class="menu-btn-label">CHANGER DE SCÈNE</span>
+          </button>
+          <button id="pause-char-btn" type="button" class="menu-btn">
+            <span class="menu-btn-label">CHANGER DE PERSONNAGES</span>
+          </button>
+          <button id="pause-settings-btn" type="button" class="menu-btn">
+            <span class="menu-btn-label">PARAMÈTRES &amp; COMMANDES</span>
+          </button>
+          <button id="pause-home-btn" type="button" class="menu-btn menu-btn-danger">
+            <span class="menu-btn-label">RETOUR À L'ACCUEIL</span>
+          </button>
+        </div>
       </div>
-    </section>
+    </dialog>
 
     <script type="importmap">
       {
@@ -97,10 +470,16 @@
     <script defer src="src/moves.js"></script>
     <script defer src="src/characters.js"></script>
     <script defer src="assets/sprites/sonya_sheet.js"></script>
+    <script defer src="src/stages.js"></script>
     <script defer src="src/engine.js"></script>
+    <script defer src="src/netcode.js"></script>
+    <script defer src="src/training.js"></script>
     <script defer src="src/ai.js"></script>
     <script defer src="src/input.js"></script>
     <script defer src="src/audio.js"></script>
+    <script defer src="src/vfx2d.js"></script>
+    <script defer src="src/fighters2d.js"></script>
+    <script defer src="src/hud.js"></script>
     <script defer src="src/renderer.js"></script>
     <script defer src="src/main.js"></script>
   </body>

@@ -28,10 +28,7 @@
     GROUND_FRICTION: 0.84,
     AIR_FRICTION: 0.985,
 
-    // Bouclier & Esquives (Smash Bros)
-    MAX_SHIELD: 100,
-    SHIELD_DRAIN_PER_FRAME: 0.35,
-    SHIELD_REGEN_PER_FRAME: 0.55,
+    // Esquives (Roulade & Air Dodge)
     ROLL_FRAMES: 20,
     ROLL_INVULN_FRAMES: 13,
     ROLL_SPEED: 10.5,
@@ -57,6 +54,7 @@
     // Wakeup / Knockdown & Sonya Mechanics
     KNOCKDOWN_FRAMES: 38,
     WAKEUP_INVULN_FRAMES: 10,
+    INPUT_BUFFER_FRAMES: 6,
     GATLING_MAX_CHAIN: 3,
     PINK_CLOUD_DURATION: 300, // 5 secondes @ 60 FPS
     PINK_CLOUD_RADIUS_X: 118,
@@ -70,7 +68,6 @@
       WALK_BACK: 'WALK_BACK',
       CROUCH: 'CROUCH',
       JUMP: 'JUMP',
-      SHIELD: 'SHIELD',
       ROLL: 'ROLL',
       AIR_DODGE: 'AIR_DODGE',
       ATTACK: 'ATTACK',

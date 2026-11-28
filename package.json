@@ -7,7 +7,9 @@
     "test": "tests"
   },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test tests/engine.test.js tests/netcode.test.js",
+    "start": "node tools/signaling_server.js",
+    "signal": "node tools/signaling_server.js --port 8787"
   },
   "keywords": [],
   "author": "",

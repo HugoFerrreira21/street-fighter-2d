@@ -47,9 +47,9 @@
       },
       summary: [
         '900 PV · Rapide · Chaîne Gatling 3 coups sur 4 Normaux (Neutre / Côté / Z=Haut / S=Bas)',
-        'Espace = Saut · Z = Viser Haut · Shift = Bouclier / Roulade',
-        'Clic Droit : Heart Lasso (Neutre) · Vocal Wave 3 hits (Q/D) · Nuage Rose 5s (S) · Spotlight Grapple (Z)',
-        'Molette / F (100%) : Love Song Finale (Stun 5s + 1er combo boosté +25%)',
+        'Espace = Saut · Arrière / S+Arrière = Garde · Shift+Q/D = Roulade · Shift (Air) = Air Dodge',
+        'Clic Droit / E : Heart Lasso (Neutre) · Vocal Wave 3 hits (Q/D) · Nuage Rose 5s (S) · Spotlight Grapple (Z)',
+        'Molette / F (100%) : Love Song Finale (Stun 5s + 1er combo +25%) · Clavier / Souris / Manette',
       ],
     },
 
@@ -83,9 +83,9 @@
         super: 'super_beam',
       },
       summary: [
-        '1000 PV · Équilibré · Classique Street Fighter',
-        'Clic G / Clic D : Coups normaux · Clic Molette (ou E) : Hadouken',
-        'Z+Molette : Shoryuken · S+Molette : Tatsumaki · Molette (ou F) : Super',
+        '1000 PV · Équilibré · Classique Street Fighter · Clavier / Souris / Manette',
+        'Clic G (ou J/K) : Normaux · Arrière / S+Arrière = Garde · Shift+Q/D = Roulade · Shift (Air) = Air Dodge',
+        'Clic Droit (ou E/L) : Hadouken · Z+Spécial : Shoryuken · S+Spécial : Tatsumaki · Molette / F : Super',
       ],
     },
   };

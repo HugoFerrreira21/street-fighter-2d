@@ -16,31 +16,54 @@
     easy: {
       reactionEvery: 14,
       blockChance: 0.28,
-      antiAirChance: 0.15,
-      aggression: 0.32,
+      antiAirChance: 0.16,
+      aggression: 0.34,
       fireballChance: 0.18,
-      cancelChance: 0.1,
+      cancelChance: 0.14,
+      gatlingChance: 0.22,
       superChance: 0.35,
+      rollChance: 0.06,
+      airDodgeChance: 0.06,
+      cornerEscapeChance: 0.15,
+      whiffPunishChance: 0.12,
+      cloudMixupChance: 0.25,
     },
     normal: {
-      reactionEvery: 8,
+      reactionEvery: 7,
       blockChance: 0.62,
-      antiAirChance: 0.48,
-      aggression: 0.55,
+      antiAirChance: 0.52,
+      aggression: 0.58,
       fireballChance: 0.32,
-      cancelChance: 0.45,
-      superChance: 0.65,
+      cancelChance: 0.48,
+      gatlingChance: 0.64,
+      superChance: 0.68,
+      rollChance: 0.36,
+      airDodgeChance: 0.38,
+      cornerEscapeChance: 0.55,
+      whiffPunishChance: 0.48,
+      cloudMixupChance: 0.62,
     },
     hard: {
-      reactionEvery: 4,
+      reactionEvery: 3,
       blockChance: 0.86,
-      antiAirChance: 0.8,
-      aggression: 0.78,
+      antiAirChance: 0.84,
+      aggression: 0.8,
       fireballChance: 0.42,
-      cancelChance: 0.78,
-      superChance: 0.9,
+      cancelChance: 0.82,
+      gatlingChance: 0.9,
+      superChance: 0.92,
+      rollChance: 0.66,
+      airDodgeChance: 0.74,
+      cornerEscapeChance: 0.85,
+      whiffPunishChance: 0.82,
+      cloudMixupChance: 0.88,
     },
   };
+
+  function setDodge(input) {
+    input.dodge = true;
+    input.shield = true;
+  }
 
   class FighterAI {
     constructor(fighterId = 'p2', difficulty = 'normal') {
@@ -51,6 +74,7 @@
       this.blockFrames = 0;
       this.blockLow = false;
       this.cooldown = 0;
+      this.gatlingPlan = null;
     }
 
     setDifficulty(level) {
@@ -60,7 +84,7 @@
 
     getInput(engine) {
       const input = emptyInput();
-      if (engine.phase !== PHASE.FIGHT) return input;
+      if (!engine || engine.phase !== PHASE.FIGHT) return input;
 
       const self = this.fighterId === 'p1' ? engine.p1 : engine.p2;
       const opp = this.fighterId === 'p1' ? engine.p2 : engine.p1;
@@ -70,10 +94,27 @@
       const dist = Math.abs(dx);
       const towards = self.facing === 1 ? 'right' : 'left';
       const away = self.facing === 1 ? 'left' : 'right';
+      const isSonya = self.charId === 'sonya';
+      const prev = self.prevInput || emptyInput();
+
+      const inLeftCorner = self.x < C.STAGE_LEFT + 140;
+      const inRightCorner = self.x > C.STAGE_RIGHT - 140;
+      const isCornered = inLeftCorner || inRightCorner;
+      const toCenter = inLeftCorner ? 'right' : 'left';
+
+      const isFreeGround =
+        self.grounded &&
+        (self.state === STATE.IDLE ||
+          self.state === STATE.WALK_FWD ||
+          self.state === STATE.WALK_BACK ||
+          self.state === STATE.CROUCH);
 
       if (this.cooldown > 0) this.cooldown--;
+      if (self.state !== STATE.ATTACK) {
+        this.gatlingPlan = null;
+      }
 
-      // 0. Invisibilite totale hardcore (Nuage Rose) : l'IA perd completement sa cible !
+      // 0. Invisibilite totale (Nuage Rose) : si l'adversaire est cache dedans, l'IA perd sa cible !
       const oppHidden =
         typeof engine.isFighterInPinkCloud === 'function' &&
         engine.isFighterInPinkCloud(opp);
@@ -85,58 +126,188 @@
           this.intent = r < 0.35 ? 'hesitate_guard' : r < 0.65 ? 'retreat' : 'neutral';
           this.intentFrames = 18;
         }
-        if (this.intent === 'hesitate_guard') {
-          input[away] = true;
-        } else if (this.intent === 'retreat') {
+        if (this.intent === 'hesitate_guard' || this.intent === 'retreat') {
           input[away] = true;
         } else if (this.cooldown === 0 && engine.frame % 36 === 0 && Math.random() < 0.25) {
-          input.light = true; // Coup prudent dans le vide
+          input.light = true; // Coup prudent dans le vide (jamais heavy/special)
           this.cooldown = 30;
         }
         return input;
       }
 
-      // 1. Cancel 2-in-1 si l'IA vient de toucher avec un normal cancelable
-      if (
-        self.state === STATE.ATTACK &&
-        self.currentMove &&
-        self.currentMove.cancelable &&
-        self.moveConnected &&
-        self.grounded &&
-        !self.prevInput.special &&
-        Math.random() < p.cancelChance
-      ) {
-        if (self.meter >= 100 && Math.random() < p.superChance) {
-          input.super = true;
-          return input;
+      // 1. Enchainements Gatling (Sonya) & Cancels 2-in-1 (Sonya + Ryu) sur coup connecte
+      if (self.state === STATE.ATTACK && self.currentMove && self.moveConnected && self.grounded) {
+        const m = self.currentMove;
+
+        // 1a. Sonya Gatling 3 coups + Cancel Special / Super
+        if (isSonya && m.category === 'normal') {
+          const chain = self.gatlingChain || 1;
+
+          // Cancel en Super ou Special sur le 3e coup (ou 2e coup si opportunite forte)
+          if (
+            m.cancelable &&
+            (chain >= C.GATLING_MAX_CHAIN || (chain === 2 && this.gatlingPlan === 'early_cancel'))
+          ) {
+            if (self.meter >= 100 && dist < 235 && !prev.super && Math.random() < p.superChance) {
+              input.super = true;
+              this.gatlingPlan = null;
+              return input;
+            }
+            if (!prev.special && Math.random() < p.cancelChance) {
+              if (dist < 175 && Math.random() < 0.65) {
+                input[towards] = true;
+                input.special = true; // Vocal Wave 3 hits
+                this.gatlingPlan = null;
+                return input;
+              }
+              if (dist < 205) {
+                input.special = true; // Heart Lasso
+                this.gatlingPlan = null;
+                return input;
+              }
+            }
+          }
+
+          // Chaine Gatling (coup 1 -> coup 2 -> coup 3)
+          if (chain > 0 && chain < C.GATLING_MAX_CHAIN) {
+            if (this.gatlingPlan === null) {
+              this.gatlingPlan = this._pickSonyaGatlingPlan(m, dist, self, opp, p);
+            }
+
+            if (this.gatlingPlan && this.gatlingPlan !== 'none') {
+              // Relacher attackA 1 frame si maintenu precedemment pour declencher justPressed
+              if (prev.attackA) {
+                input.noUpJump = true;
+                return input;
+              }
+
+              const nextDir = this._nextSonyaGatlingDir(this.gatlingPlan, chain, dist, opp);
+              input.attackA = true;
+              input.noUpJump = true;
+              if (nextDir === 'side') input[towards] = true;
+              else if (nextDir === 'down') input.down = true;
+              else if (nextDir === 'up') input.up = true;
+              return input;
+            }
+          }
         }
-        input.special = true;
-        if (dist < 110 && Math.random() < 0.45) {
-          input.up = true; // Shoryuken cancel
+
+        // 1b. Cancel 2-in-1 classique (Ryu ou normal cancelable)
+        if (!isSonya && m.cancelable && Math.random() < p.cancelChance) {
+          if (self.meter >= 100 && !prev.super && Math.random() < p.superChance) {
+            input.super = true;
+            return input;
+          }
+          if (!prev.special) {
+            if (dist < 110 && Math.random() < 0.45) {
+              input.up = true;
+              input.special = true; // Shoryuken cancel
+              return input;
+            }
+            if (dist < 160 && Math.random() < 0.35) {
+              input.down = true;
+              input.special = true; // Tatsumaki cancel
+              return input;
+            }
+            if (!engine.hasActiveProjectile(self.id)) {
+              input.special = true; // Hadouken cancel
+              return input;
+            }
+          }
         }
-        return input;
       }
 
-      // 2. Maintien de la garde en cours
+      // 2. Maintien de la garde classique (arriere / bas-arriere)
+      const oppAttacking = Boolean(opp.state === STATE.ATTACK && opp.currentMove);
       if (this.blockFrames > 0) {
         this.blockFrames--;
+        // Ajustement reactif high/low en cours de garde sur difficulte hard
+        if (this.difficulty === 'hard' && oppAttacking) {
+          if (opp.currentMove.hitLevel === 'low') this.blockLow = true;
+          else if (opp.currentMove.hitLevel === 'high') this.blockLow = false;
+        }
         input[away] = true;
         if (this.blockLow) input.down = true;
         return input;
       }
 
-      // 3. Detection d'un projectile adverse arrivant vers soi
-      const incomingProj = engine.projectiles.find((proj) => {
+      // 3. Detection de projectiles adverses
+      const projectiles = engine.projectiles || [];
+      const incomingProj = projectiles.find((proj) => {
         if (proj.ownerId === self.id) return false;
         const movingTowardSelf =
           (proj.vx > 0 && proj.x < self.x) || (proj.vx < 0 && proj.x > self.x);
-        return movingTowardSelf && Math.abs(proj.x - self.x) < 175;
+        return movingTowardSelf && Math.abs(proj.x - self.x) < 185;
       });
 
-      if (incomingProj && self.grounded) {
-        if (Math.abs(incomingProj.x - self.x) > 110 && Math.random() < 0.22) {
-          // Sauter par-dessus la boule de feu
+      // 4. Defense aerienne : Air Dodge ou Spotlight Grapple aerien hors des situations defavorables
+      if (!self.grounded && self.state === STATE.JUMP) {
+        const oppThreatAir =
+          (oppAttacking && dist < 165) ||
+          (incomingProj && Math.abs(incomingProj.x - self.x) < 130) ||
+          (isCornered && self.vy > 1.5 && dist < 140);
+
+        if (oppThreatAir) {
+          // Sonya en coin dans les airs -> Spotlight Grapple vers le centre
+          if (
+            isSonya &&
+            isCornered &&
+            !self.airSpecialUpUsed &&
+            !prev.special &&
+            Math.random() < p.cornerEscapeChance
+          ) {
+            input.up = true;
+            input[toCenter] = true;
+            input.special = true;
+            this.cooldown = 22;
+            return input;
+          }
+
+          // Air Dodge directionnel pour esquiver anti-air / projectile / piege de coin
+          if (
+            !self.airDodgeUsed &&
+            !prev.dodge &&
+            !prev.shield &&
+            engine.frame % Math.max(2, p.reactionEvery) === 0 &&
+            Math.random() < p.airDodgeChance
+          ) {
+            setDodge(input);
+            input[isCornered ? toCenter : away] = true;
+            if (self.y < C.GROUND_Y - 80) input.down = true;
+            return input;
+          }
+        }
+
+        // Attaque aerienne pendant un jump-in vers l'adversaire
+        if (self.vy > 0 && dist < 145 && !prev.heavy && !prev.attackA) {
+          if (isSonya) {
+            input.attackA = true;
+            input[towards] = true;
+          } else {
+            input.heavy = true;
+          }
+          return input;
+        }
+      }
+
+      // 5. Reaction aux projectiles au sol : Roulade a travers / Saut par-dessus / Garde classique
+      if (incomingProj && isFreeGround) {
+        const projDist = Math.abs(incomingProj.x - self.x);
+        if (
+          projDist < 145 &&
+          !prev.dodge &&
+          !prev.shield &&
+          Math.random() < p.rollChance
+        ) {
+          // Roulade invulnerable vers l'avant a travers le projectile !
+          setDodge(input);
+          input[towards] = true;
+          this.cooldown = 16;
+          return input;
+        }
+        if (projDist > 105 && Math.random() < 0.24) {
           input.up = true;
+          input.jump = true;
           input[towards] = true;
           return input;
         }
@@ -148,9 +319,85 @@
         }
       }
 
-      // 4. Reaction aux attaques adverses a portee
-      const oppAttacking = opp.state === STATE.ATTACK && opp.currentMove;
-      if (oppAttacking && dist < 175 && self.grounded && engine.frame % p.reactionEvery === 0) {
+      // 6. Evasion de coin (Corner Escape) : Spotlight Grapple (Sonya) ou Roulade d'evasion
+      const oppPressing =
+        oppAttacking || opp.state === STATE.WALK_FWD || dist < 125;
+      if (
+        isCornered &&
+        isFreeGround &&
+        dist < 190 &&
+        oppPressing &&
+        this.cooldown === 0 &&
+        engine.frame % p.reactionEvery === 0
+      ) {
+        if (isSonya && !prev.special && Math.random() < p.cornerEscapeChance) {
+          // Spotlight Grapple vers le centre du stage par-dessus l'adversaire !
+          input.up = true;
+          input.noUpJump = true;
+          input[toCenter] = true;
+          input.special = true;
+          this.cooldown = 34;
+          return input;
+        }
+        if (
+          dist < 145 &&
+          !prev.dodge &&
+          !prev.shield &&
+          Math.random() < p.rollChance
+        ) {
+          // Roulade d'evasion vers le centre pour inverser le coin
+          setDodge(input);
+          input[toCenter] = true;
+          this.cooldown = 24;
+          return input;
+        }
+      }
+
+      // 7. Whiff Punishing : punir l'adversaire pendant la recovery d'un coup dans le vide !
+      const oppInRecovery =
+        oppAttacking &&
+        opp.stateFrame >= opp.currentMove.startup + opp.currentMove.active;
+      const oppRemRecovery = oppInRecovery
+        ? opp.currentMove.startup +
+          opp.currentMove.active +
+          opp.currentMove.recovery -
+          opp.stateFrame
+        : 0;
+
+      if (
+        oppInRecovery &&
+        oppRemRecovery >= 5 &&
+        isFreeGround &&
+        this.cooldown === 0 &&
+        dist < 320 &&
+        engine.frame % Math.max(1, Math.floor(p.reactionEvery / 2)) === 0 &&
+        Math.random() < p.whiffPunishChance
+      ) {
+        return this._buildWhiffPunish(input, isSonya, dist, towards, self, engine, p, prev);
+      }
+
+      // 8. Reaction defensive aux attaques adverses actives/startup (Garde classique ou Roulade)
+      const oppThreatening =
+        oppAttacking &&
+        opp.stateFrame < opp.currentMove.startup + opp.currentMove.active;
+      if (
+        oppThreatening &&
+        dist < 185 &&
+        isFreeGround &&
+        engine.frame % p.reactionEvery === 0
+      ) {
+        if (
+          isCornered &&
+          dist < 120 &&
+          !prev.dodge &&
+          !prev.shield &&
+          Math.random() < p.rollChance * 0.55
+        ) {
+          setDodge(input);
+          input[toCenter] = true;
+          this.cooldown = 20;
+          return input;
+        }
         if (Math.random() < p.blockChance) {
           this.blockFrames = 16;
           this.blockLow = opp.currentMove.hitLevel === 'low';
@@ -160,24 +407,105 @@
         }
       }
 
-      // 5. Anti-air (Shoryuken) si l'adversaire saute a proximite
-      if (!opp.grounded && dist < 135 && self.grounded && this.cooldown === 0) {
+      // 9. Anti-air quand l'adversaire saute a proximite
+      if (!opp.grounded && dist < 140 && isFreeGround && this.cooldown === 0) {
         if (engine.frame % p.reactionEvery === 0 && Math.random() < p.antiAirChance) {
-          input.up = true;
-          input.special = true;
-          this.cooldown = 28;
+          if (isSonya) {
+            // Arc Whip (Normal Haut) : anti-air 5f qui enchaine en Gatling !
+            if (!prev.attackA) {
+              input.up = true;
+              input.noUpJump = true;
+              input.attackA = true;
+              this.cooldown = 14;
+              return input;
+            }
+          } else if (!prev.special) {
+            input.up = true;
+            input.special = true; // Shoryuken
+            this.cooldown = 28;
+            return input;
+          }
+        }
+      }
+
+      // 10. Punition optimale sur cible charmee (Love Song Finale 5s -> combo booste +25%)
+      if (opp.charmStunActive && isFreeGround) {
+        if (dist > 88) {
+          input[towards] = true;
+          return input;
+        }
+        if (this.cooldown === 0 && !prev.attackA && !prev.heavy) {
+          if (isSonya) {
+            input.attackA = true;
+            input.noUpJump = true;
+            if (dist > 60) input[towards] = true;
+          } else {
+            input.heavy = true;
+          }
+          this.cooldown = 10;
           return input;
         }
       }
 
-      // 6. Decision tactique periodique
+      // 11. Mixup furtif de Sonya depuis son propre Nuage Rose (invisible pour l'adversaire)
+      const selfInPinkCloud =
+        isSonya &&
+        typeof engine.isFighterInPinkCloud === 'function' &&
+        engine.isFighterInPinkCloud(self);
+
+      if (
+        selfInPinkCloud &&
+        isFreeGround &&
+        this.cooldown === 0 &&
+        engine.frame % p.reactionEvery === 0 &&
+        Math.random() < p.cloudMixupChance
+      ) {
+        const r = Math.random();
+        if (dist < 155 && r < 0.34 && !prev.attackA) {
+          // Mixup bas surprise (Whip Trip) depuis le nuage
+          input.down = true;
+          input.attackA = true;
+          input.noUpJump = true;
+          this.cooldown = 16;
+          return input;
+        }
+        if (dist < 175 && r < 0.58 && !prev.special) {
+          // Vocal Wave surprise
+          input[towards] = true;
+          input.special = true;
+          this.cooldown = 22;
+          return input;
+        }
+        if (dist < 210 && r < 0.78 && !prev.special) {
+          // Heart Lasso depuis la fumee
+          input.special = true;
+          this.cooldown = 24;
+          return input;
+        }
+        if (dist < 200 && r < 0.92 && !prev.special) {
+          // Cross-up aerien Spotlight Grapple depuis le nuage
+          input.up = true;
+          input.noUpJump = true;
+          input[towards] = true;
+          input.special = true;
+          this.cooldown = 28;
+          return input;
+        }
+        // Saut offensif overhead surprise
+        input.up = true;
+        input.jump = true;
+        input[towards] = true;
+        this.cooldown = 20;
+        return input;
+      }
+
+      // 12. Decision tactique periodique (deplacements / footsies / okizeme)
       if (this.intentFrames > 0) {
         this.intentFrames--;
       } else {
-        this._pickIntent(dist, self, opp);
+        this._pickIntent(dist, self, opp, selfInPinkCloud);
       }
 
-      // Appliquer le mouvement d'intention
       if (this.intent === 'approach') {
         input[towards] = true;
       } else if (this.intent === 'retreat') {
@@ -187,26 +515,21 @@
         input.down = true;
       } else if (this.intent === 'jump_in' && self.grounded) {
         input.up = true;
+        input.jump = true;
         input[towards] = true;
         this.intent = 'air_attack';
         this.intentFrames = 18;
       }
 
-      // Attaque en l'air pendant un jump-in
-      if (!self.grounded && self.vy > 0 && dist < 140 && !self.prevInput.heavy) {
-        input.heavy = true;
-        return input;
-      }
-
-      // 7. Actions offensives au sol
-      if (self.grounded && this.cooldown === 0 && engine.frame % p.reactionEvery === 0) {
-        const isSonya = self.charId === 'sonya';
-        const superMaxRange = isSonya ? 210 : 520;
-        const superMinRange = isSonya ? 60 : 110;
+      // 13. Actions offensives au sol
+      if (isFreeGround && this.cooldown === 0 && engine.frame % p.reactionEvery === 0) {
+        const superMaxRange = isSonya ? 230 : 520;
+        const superMinRange = isSonya ? 55 : 110;
 
         // Super Art si jauge pleine et adversaire a portee
         if (
           self.meter >= 100 &&
+          !prev.super &&
           dist >= superMinRange &&
           dist <= superMaxRange &&
           Math.random() < p.superChance * 0.45
@@ -219,41 +542,73 @@
         // Corps-a-corps (< 120px)
         if (dist < 120 && Math.random() < p.aggression) {
           const r = Math.random();
-          if (r < 0.36) {
-            input.light = true;
-          } else if (r < 0.58) {
-            input.down = true;
-            input.light = true;
-          } else if (r < 0.78) {
-            input.heavy = true;
-          } else if (r < 0.92) {
-            input.down = true;
-            input.heavy = true; // Balayette
+          if (isSonya) {
+            if (!prev.attackA) {
+              input.noUpJump = true;
+              if (r < 0.36) {
+                input.attackA = true; // Mic Punch 1 -> Gatling
+              } else if (r < 0.62) {
+                input.down = true;
+                input.attackA = true; // Whip Trip 1 -> Gatling
+              } else if (r < 0.8) {
+                input[towards] = true;
+                input.attackA = true; // Mic Throw 1 -> Gatling
+              } else {
+                input.up = true;
+                input.attackA = true; // Arc Whip 1 -> Gatling launch
+              }
+            }
           } else {
-            input.up = true;
-            input.special = true; // Anti-air
+            if (r < 0.36) {
+              input.light = true;
+            } else if (r < 0.58) {
+              input.down = true;
+              input.light = true;
+            } else if (r < 0.78) {
+              input.heavy = true;
+            } else if (r < 0.92) {
+              input.down = true;
+              input.heavy = true; // Balayette
+            } else {
+              input.up = true;
+              input.special = true; // Shoryuken
+            }
           }
           this.cooldown = this.difficulty === 'hard' ? 10 : 18;
           return input;
         }
 
-        // Mi-distance (120 - 260px) — zone forte de Sonya (Mic Throw, Heart Lasso, Vocal Wave, Nuage Rose)
-        if (dist >= 120 && dist < 260 && Math.random() < p.aggression * (isSonya ? 0.8 : 0.65)) {
+        // Mi-distance (120 - 260px) — zone forte de Sonya
+        if (
+          dist >= 120 &&
+          dist < 260 &&
+          Math.random() < p.aggression * (isSonya ? 0.82 : 0.65)
+        ) {
           const r = Math.random();
           if (isSonya) {
-            if (dist < 175 && r < 0.30) {
+            const hasOwnCloud = (engine.pinkClouds || []).some(
+              (c) => c.ownerId === self.id
+            );
+            if (dist < 175 && r < 0.26 && !prev.special) {
               input[towards] = true;
               input.special = true; // Vocal Wave 3 hits
-            } else if (r < 0.54) {
-              input.heavy = true; // Mic Throw longue portee
-            } else if (r < 0.74) {
+            } else if (r < 0.54 && !prev.attackA) {
+              input[towards] = true;
+              input.attackA = true; // Mic Throw 1 longue portee -> Gatling
+              input.noUpJump = true;
+            } else if (r < 0.72 && !prev.special) {
               input.special = true; // Heart Lasso (pull)
-            } else if (r < 0.88) {
+            } else if (r < 0.86 && !prev.attackA) {
               input.down = true;
-              input.heavy = true; // Whip Trip
-            } else {
+              input.attackA = true; // Whip Trip 1 -> Gatling
+              input.noUpJump = true;
+            } else if (!hasOwnCloud && dist >= 175 && !prev.special) {
               input.down = true;
-              input.special = true; // Pink Mist Cloud
+              input.special = true; // Pink Mist Cloud 5s
+            } else if (!prev.attackA) {
+              input[towards] = true;
+              input.attackA = true;
+              input.noUpJump = true;
             }
           } else if (r < 0.55) {
             input.down = true;
@@ -264,27 +619,144 @@
           } else if (!engine.hasActiveProjectile(self.id)) {
             input.special = true; // Hadouken
           }
-          this.cooldown = isSonya ? 20 : 24;
+          this.cooldown = isSonya ? 18 : 24;
           return input;
         }
 
         // Longue distance (>= 260px)
-        if (dist >= 260 && !engine.hasActiveProjectile(self.id) && Math.random() < p.fireballChance) {
-          input.special = true; // Brume Rose / Hadouken zoning
-          this.cooldown = 32;
-          return input;
+        if (dist >= 260 && Math.random() < p.fireballChance) {
+          if (isSonya) {
+            const hasOwnCloud = (engine.pinkClouds || []).some(
+              (c) => c.ownerId === self.id
+            );
+            if (!hasOwnCloud && !prev.special && Math.random() < 0.55) {
+              input.down = true;
+              input.special = true; // Poser un Nuage Rose a distance sure
+              this.cooldown = 36;
+              return input;
+            }
+          } else if (!engine.hasActiveProjectile(self.id) && !prev.special) {
+            input.special = true; // Hadouken zoning
+            this.cooldown = 32;
+            return input;
+          }
         }
       }
 
       return input;
     }
 
-    _pickIntent(dist, self, opp) {
+    _pickSonyaGatlingPlan(move, dist, self, opp, p) {
+      if (Math.random() > p.gatlingChance) return 'none';
+
+      // Si l'adversaire est en l'air ou frappe par Arc Whip -> chaine Up 1 -> Up 2 -> Up 3 (launch)
+      if (!opp.grounded || move.normalDir === 'up') {
+        return 'launch';
+      }
+
+      // Si Sonya a 100% de jauge et peut convertir en Super -> cancel rapide ou complet
+      if (self.meter >= 100 && dist < 200 && Math.random() < p.superChance) {
+        return Math.random() < 0.5 ? 'early_cancel' : 'special_finish';
+      }
+
+      const r = Math.random();
+      if (r < 0.42) return 'knockdown'; // Neutral/Side 1 -> Side 2 -> Down 3 (Whip Takedown)
+      if (r < 0.72) return 'special_finish'; // Neutral 1 -> Side 2 -> Side 3 -> Vocal Wave / Lasso
+      return 'launch'; // -> Up 2 -> Up 3
+    }
+
+    _nextSonyaGatlingDir(plan, currentChain, dist, opp) {
+      if (plan === 'launch') {
+        return 'up';
+      }
+      if (plan === 'knockdown') {
+        if (currentChain === 1) return dist > 80 ? 'side' : 'neutral';
+        return 'down'; // Coup 3 : Whip Takedown knockdown
+      }
+      if (plan === 'special_finish') {
+        if (currentChain === 1) return 'side';
+        return dist < 95 && opp.grounded ? 'neutral' : 'side';
+      }
+      if (plan === 'early_cancel') {
+        return 'side';
+      }
+      return 'neutral';
+    }
+
+    _buildWhiffPunish(input, isSonya, dist, towards, self, engine, p, prev) {
+      if (isSonya) {
+        if (self.meter >= 100 && dist < 240 && !prev.super && Math.random() < p.superChance) {
+          input.super = true;
+          this.cooldown = 34;
+          return input;
+        }
+        if (dist < 95 && !prev.attackA) {
+          input.attackA = true; // Mic Punch 1 -> combo Gatling complet
+          input.noUpJump = true;
+          this.cooldown = 12;
+          return input;
+        }
+        if (dist < 168) {
+          if (Math.random() < 0.55 && !prev.attackA) {
+            input[towards] = true;
+            input.attackA = true; // Mic Throw 1 whiff punish
+            input.noUpJump = true;
+          } else if (!prev.special) {
+            input[towards] = true;
+            input.special = true; // Vocal Wave 3 hits
+          }
+          this.cooldown = 18;
+          return input;
+        }
+        if (dist < 210 && !prev.special) {
+          input.special = true; // Heart Lasso longue portee
+          this.cooldown = 22;
+          return input;
+        }
+      } else {
+        if (self.meter >= 100 && dist < 480 && !prev.super && Math.random() < p.superChance) {
+          input.super = true;
+          this.cooldown = 34;
+          return input;
+        }
+        if (dist < 105 && !prev.heavy) {
+          input.heavy = true; // Direct Lourd whiff punish
+          this.cooldown = 16;
+          return input;
+        }
+        if (dist < 165) {
+          if (Math.random() < 0.6 && !prev.heavy) {
+            input.down = true;
+            input.heavy = true; // Balayette knockdown
+          } else if (!prev.special) {
+            input.down = true;
+            input.special = true; // Tatsumaki
+          }
+          this.cooldown = 20;
+          return input;
+        }
+        if (dist < 320 && !engine.hasActiveProjectile(self.id) && !prev.special) {
+          input.special = true; // Hadouken
+          this.cooldown = 26;
+          return input;
+        }
+      }
+      return input;
+    }
+
+    _pickIntent(dist, self, opp, selfInPinkCloud = false) {
       const r = Math.random();
       if (opp.state === STATE.KNOCKDOWN) {
-        // Mettre la pression a la relevee (okizeme)
+        // Pression a la relevee (okizeme)
         this.intent = dist > 105 ? 'approach' : 'neutral';
         this.intentFrames = 14;
+        return;
+      }
+
+      if (selfInPinkCloud) {
+        // Depuis son Nuage Rose, Sonya avance pour imposer son mixup
+        this.intent = dist > 130 ? 'approach' : r < 0.5 ? 'neutral' : 'approach';
+        this.intentFrames = 12;
         return;
       }
 
@@ -294,14 +766,14 @@
         else this.intent = 'neutral';
         this.intentFrames = 22;
       } else if (dist > 130) {
-        if (r < 0.45) this.intent = 'approach';
-        else if (r < 0.65) this.intent = 'retreat';
-        else if (r < 0.8) this.intent = 'jump_in';
+        if (r < 0.48) this.intent = 'approach';
+        else if (r < 0.66) this.intent = 'retreat';
+        else if (r < 0.82) this.intent = 'jump_in';
         else this.intent = 'neutral';
         this.intentFrames = 16;
       } else {
-        if (r < 0.35) this.intent = 'retreat';
-        else if (r < 0.55) this.intent = 'crouch_guard';
+        if (r < 0.32) this.intent = 'retreat';
+        else if (r < 0.52) this.intent = 'crouch_guard';
         else this.intent = 'neutral';
         this.intentFrames = 12;
       }

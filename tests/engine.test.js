@@ -540,25 +540,53 @@ test('19. Course fluide : acceleration, inertie et derapage (skid)', () => {
   assert.ok(engine.p1.vx > 0 && engine.p1.vx < beforeStop, 'Inertie douce en relachant la touche');
 });
 
-test('20. Bouclier dedie (Shift) : bloque meme les coups bas et use la jauge', () => {
+test('20. Suppression du bouclier immobile : Shift seul ne bloque pas, garde SF classique + Roll/Air Dodge (dodge/shield)', () => {
+  // Les constantes et etats du bouclier immobile sont supprimes
+  assert.equal(C.STATE.SHIELD, undefined, 'STATE.SHIELD ne doit plus exister');
+  assert.equal(C.MAX_SHIELD, undefined, 'MAX_SHIELD ne doit plus exister');
+  assert.equal(C.SHIELD_DRAIN_PER_FRAME, undefined);
+  assert.equal(C.SHIELD_REGEN_PER_FRAME, undefined);
+
   const engine = new FightEngine({ p1Char: 'sonya', p2Char: 'ryu' });
   skipIntro(engine);
+  assert.equal(engine.p1.shieldHealth, undefined);
 
   engine.p1.x = 380;
   engine.p2.x = 465;
 
-  // P2 maintient Shift (Bouclier) -> bloque la balayette low de Sonya
+  // Shift seul (dodge ou shield) sans gauche/droite ne declenche AUCUN bouclier -> P2 reste IDLE et prend le coup
+  engine.step({}, { dodge: true });
+  assert.equal(engine.p2.state, STATE.IDLE, 'dodge seul ne doit pas activer de bouclier');
   engine.step({}, { shield: true });
-  assert.equal(engine.p2.state, STATE.SHIELD);
-  const shieldBefore = engine.p2.shieldHealth;
+  assert.equal(engine.p2.state, STATE.IDLE, 'shield (alias) seul ne doit pas activer de bouclier');
 
-  const ev = [];
-  ev.push(...engine.step({ down: true, heavy: true }, { shield: true }));
-  ev.push(...stepFrames(engine, 16, { down: true }, { shield: true }));
+  const evHit = [];
+  evHit.push(...engine.step({ down: true, heavy: true }, { dodge: true }));
+  evHit.push(...stepFrames(engine, 16, { down: true }, { dodge: true }));
+  assert.ok(evHit.some((e) => e.type === 'hit'), 'Maintenir Shift seul ne bloque pas une attaque');
+  assert.ok(engine.p2.health < engine.p2.maxHealth);
 
-  assert.ok(ev.some((e) => e.type === 'block'), 'Le bouclier dedie doit bloquer meme un coup bas');
-  assert.equal(engine.p2.health, engine.p2.maxHealth);
-  assert.ok(engine.p2.shieldHealth < shieldBefore, 'Le bouclier doit perdre de la jauge sur impact');
+  // Garde classique Street Fighter (Bas+Arriere bloque un coup Low)
+  const engineGuard = new FightEngine({ p1Char: 'sonya', p2Char: 'ryu' });
+  skipIntro(engineGuard);
+  engineGuard.p1.x = 380;
+  engineGuard.p2.x = 465;
+  const evBlock = [];
+  evBlock.push(...engineGuard.step({ down: true, heavy: true }, { down: true, right: true }));
+  evBlock.push(...stepFrames(engineGuard, 16, { down: true }, { down: true, right: true }));
+  assert.ok(evBlock.some((e) => e.type === 'block'), 'Bas+Arriere doit bloquer un coup bas');
+  assert.equal(engineGuard.p2.health, engineGuard.p2.maxHealth);
+
+  // Roll et Air Dodge fonctionnent avec input.dodge
+  const engineDodge = new FightEngine({ p1Char: 'sonya', p2Char: 'ryu' });
+  skipIntro(engineDodge);
+  engineDodge.step({ dodge: true, right: true }, {});
+  assert.equal(engineDodge.p1.state, STATE.ROLL, 'dodge + droite doit declencher la roulade');
+  stepFrames(engineDodge, C.ROLL_FRAMES + 2);
+  engineDodge.step({ up: true }, {});
+  stepFrames(engineDodge, 5);
+  engineDodge.step({ dodge: true, left: true }, {});
+  assert.equal(engineDodge.p1.state, STATE.AIR_DODGE, 'dodge en l air doit declencher Air Dodge');
 });
 
 test('21. Roulade (Shift+Dir) traverse l adversaire et Air Dodge (Shift en l air)', () => {
@@ -652,4 +680,102 @@ test('24. Sonya spriteTimeline : mapping explicite non-lineaire aligne sur start
       `${m.id} doit declencher instantanement sa pose d'impact exactement sur startup (${m.startup})`
     );
   }
+});
+
+test('25. Determinisme saveState() / loadState() : restauration exacte en plein combat', () => {
+  const engine = new FightEngine({ p1Char: 'sonya', p2Char: 'ryu' });
+  skipIntro(engine);
+
+  // Creer un etat riche : Nuage Rose + ripples + projectile + attaque en cours
+  engine.p1.x = 320;
+  engine.p2.x = 580;
+  engine.step({ down: true, special: true }, { special: true });
+  stepFrames(engine, 16, { right: true }, {});
+  assert.equal(engine.pinkClouds.length, 1);
+  assert.equal(engine.projectiles.length, 1);
+
+  const snap = engine.saveState();
+
+  const futureInputs = [
+    [{ right: true, attackA: true }, { left: true }],
+    [{ right: true }, { left: true, light: true }],
+    [{ dodge: true, left: true }, { down: true, heavy: true }],
+    [{ up: true, noUpJump: true, special: true }, { right: true }],
+  ];
+
+  // Branche A : simuler 40 frames
+  for (let i = 0; i < 40; i++) {
+    const pair = futureInputs[Math.floor(i / 10) % futureInputs.length];
+    engine.step(pair[0], pair[1]);
+  }
+  const stateAfterA = engine.saveState();
+
+  // Restaurer le snapshot et simuler les memes 40 frames (Branche B)
+  engine.loadState(snap);
+  for (let i = 0; i < 40; i++) {
+    const pair = futureInputs[Math.floor(i / 10) % futureInputs.length];
+    engine.step(pair[0], pair[1]);
+  }
+  const stateAfterB = engine.saveState();
+
+  assert.deepEqual(stateAfterB, stateAfterA, 'loadState + resimulation doit etre 100% identique');
+});
+
+test('26. Input Buffer (6f) : Gatling et cancel 2-in-1 declenches meme presses en avance', () => {
+  const engine = new FightEngine({ p1Char: 'sonya', p2Char: 'ryu' });
+  skipIntro(engine);
+
+  engine.p1.x = 400;
+  engine.p2.x = 460;
+
+  // Frame 0 : Sonya lance Mic Punch 1 (startup = 4)
+  engine.step({ attackA: true }, {});
+  assert.equal(engine.p1.currentMove && engine.p1.currentMove.id, 'sonya_neutral_1');
+
+  // Relacher 1 frame puis presser attackA 2 frames AVANT la frame de hit (frame 2 < startup 4)
+  engine.step({}, {});
+  engine.step({ right: true, attackA: true }, {});
+  assert.equal(engine.p1.currentMove && engine.p1.currentMove.id, 'sonya_neutral_1');
+  assert.ok(engine.p1.inputBuffer.attackA >= C.INPUT_BUFFER_FRAMES - 1, 'L entree doit etre mise en buffer');
+
+  // Sans re-appuyer sur attackA, avancer jusqu'apres le hit + hitstop : Mic Throw 2 doit partir tout seul !
+  stepFrames(engine, 10, { right: true }, {});
+  assert.equal(
+    engine.p1.currentMove && engine.p1.currentMove.id,
+    'sonya_side_2',
+    'Le buffer 6 frames doit declencher automatiquement le 2e coup Gatling a l ouverture de la fenetre'
+  );
+});
+
+test('27. Input Buffer (6f) : Reversal en sortie de blockstun + snapshot deterministe', () => {
+  const engine = new FightEngine({ p1Char: 'ryu', p2Char: 'ryu' });
+  skipIntro(engine);
+
+  engine.p1.x = 400;
+  engine.p2.x = 465;
+
+  // P2 met P1 en blockstun avec un Jab (blockstun = 10)
+  engine.step({ left: true }, { light: true });
+  stepFrames(engine, 11, { left: true }, {});
+  assert.equal(engine.p1.state, STATE.BLOCKSTUN);
+
+  // Attendre qu'il reste 3 frames de blockstun, puis presser Special (Hadouken) en avance
+  while (engine.p1.stunFrames > 3) {
+    engine.step({ left: true }, {});
+  }
+  engine.step({ special: true }, {});
+  assert.equal(engine.p1.state, STATE.BLOCKSTUN, 'Encore en blockstun au moment de la pression');
+
+  // Verifier que saveState()/loadState() preserve le buffer
+  const snap = engine.saveState();
+  assert.ok(snap.p1.inputBuffer.special > 0);
+  engine.loadState(snap);
+
+  // Relacher tout : des la sortie de blockstun, le Hadouken doit sortir tout seul !
+  stepFrames(engine, 4, {}, {});
+  assert.equal(
+    engine.p1.currentMove && engine.p1.currentMove.id,
+    'special_fireball',
+    'Le coup mis en buffer pendant le blockstun doit sortir des la 1ere frame libre'
+  );
 });

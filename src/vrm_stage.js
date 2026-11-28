@@ -501,9 +501,9 @@ class SonyaActor {
       if (cfg.hideHandMicOnActive && f.stateFrame >= m.startup && f.stateFrame < m.startup + m.active + 4) {
         hideHandMic = true;
       }
-    } else if (f.state === STATE.BLOCKSTUN || f.state === STATE.SHIELD) {
+    } else if (f.state === STATE.BLOCKSTUN) {
       const act = this._playAction('Push_Loop', 0.08, false);
-      if (act) act.timeScale = f.state === STATE.BLOCKSTUN ? 0.3 : 0.7;
+      if (act) act.timeScale = 0.3;
     } else if (f.state === STATE.VICTORY) {
       const act = this._playAction('Dance_Loop', 0.14, false);
       if (act) act.timeScale = 1.05;
@@ -657,6 +657,16 @@ export class SonyaVRMStage {
     this.ready = false;
     this.failed = false;
 
+    this.loadProgress = {
+      pct: 0,
+      label: 'Chargement 3D...',
+      done: false,
+      failed: false,
+    };
+    this._onProgressCallback = null;
+    this._progressListeners = [];
+    this._vrmArrayBuffer = null;
+
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(CAMERA_FOV_DEG, width / height, 0.1, 80);
 
@@ -674,20 +684,21 @@ export class SonyaVRMStage {
     } catch (err) {
       console.warn('WebGL indisponible, repli sur la spritesheet 2D:', err);
       this.failed = true;
+      this._emitProgress(100, 'WebGL indisponible (repli 2D)', true, true);
       return;
     }
 
     // Eclairage calibre MToon VRM 1.0 (irradiance totale ~1.05 pour couleurs riches et fideles sans surexposition)
-    const keyLight = new THREE.DirectionalLight(0xfffaf5, 0.92);
-    keyLight.position.set(1.8, 2.8, 3.8);
-    this.scene.add(keyLight);
+    this.keyLight = new THREE.DirectionalLight(0xfffaf5, 0.92);
+    this.keyLight.position.set(1.8, 2.8, 3.8);
+    this.scene.add(this.keyLight);
 
-    const ambientLight = new THREE.AmbientLight(0xe8e0ff, 0.16);
-    this.scene.add(ambientLight);
+    this.ambientLight = new THREE.AmbientLight(0xe8e0ff, 0.16);
+    this.scene.add(this.ambientLight);
 
-    const rimLight = new THREE.DirectionalLight(0xf472b6, 0.22);
-    rimLight.position.set(-2.6, 2.2, -3.2);
-    this.scene.add(rimLight);
+    this.rimLight = new THREE.DirectionalLight(0xf472b6, 0.22);
+    this.rimLight.position.set(-2.6, 2.2, -3.2);
+    this.scene.add(this.rimLight);
 
     this.actors = { p1: null, p2: null };
     this._ualGltf = null;
@@ -699,20 +710,143 @@ export class SonyaVRMStage {
     this._initAssets();
   }
 
+  get onProgress() {
+    return this._onProgressCallback;
+  }
+
+  set onProgress(fn) {
+    this._onProgressCallback = typeof fn === 'function' ? fn : null;
+    if (this._onProgressCallback) {
+      this._onProgressCallback({ ...this.loadProgress });
+    }
+  }
+
+  addProgressListener(fn) {
+    if (typeof fn !== 'function') return;
+    this._progressListeners.push(fn);
+    fn({ ...this.loadProgress });
+  }
+
+  _emitProgress(pct, label, done = false, failed = false) {
+    this.loadProgress = {
+      pct: Math.round(Math.max(0, Math.min(100, pct))),
+      label,
+      done,
+      failed,
+    };
+    const snapshot = { ...this.loadProgress };
+    if (typeof this._onProgressCallback === 'function') {
+      try {
+        this._onProgressCallback(snapshot);
+      } catch (_) {}
+    }
+    for (const fn of this._progressListeners) {
+      try {
+        fn(snapshot);
+      } catch (_) {}
+    }
+  }
+
+  /**
+   * Adapte l'eclairage 3D de Sonya (keyLight / ambientLight / rimLight) au stage actif.
+   */
+  setStageLighting(cfg) {
+    if (!cfg) return;
+    if (this.keyLight) {
+      if (cfg.keyColor !== undefined) this.keyLight.color.set(cfg.keyColor);
+      if (typeof cfg.keyIntensity === 'number') this.keyLight.intensity = cfg.keyIntensity;
+    }
+    if (this.ambientLight) {
+      if (cfg.ambientColor !== undefined) this.ambientLight.color.set(cfg.ambientColor);
+      if (typeof cfg.ambientIntensity === 'number') this.ambientLight.intensity = cfg.ambientIntensity;
+    }
+    if (this.rimLight) {
+      if (cfg.rimColor !== undefined) this.rimLight.color.set(cfg.rimColor);
+      if (typeof cfg.rimIntensity === 'number') this.rimLight.intensity = cfg.rimIntensity;
+    }
+  }
+
+  async _fetchArrayBufferWithProgress(url, startPct, endPct, label) {
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} sur ${url}`);
+    }
+    const contentLength = Number(response.headers.get('content-length') || 0);
+    if (!response.body || typeof response.body.getReader !== 'function' || !contentLength) {
+      const buf = await response.arrayBuffer();
+      this._emitProgress(endPct, label, false, false);
+      return buf;
+    }
+
+    const reader = response.body.getReader();
+    const chunks = [];
+    let received = 0;
+    let lastEmitPct = startPct;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      received += value.byteLength;
+      const ratio = Math.min(1, received / contentLength);
+      const pct = startPct + ratio * (endPct - startPct);
+      if (pct - lastEmitPct >= 2 || ratio >= 1) {
+        lastEmitPct = pct;
+        this._emitProgress(pct, label, false, false);
+      }
+    }
+
+    const combined = new Uint8Array(received);
+    let offset = 0;
+    for (const chunk of chunks) {
+      combined.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return combined.buffer;
+  }
+
   async _initAssets() {
     const loader = new GLTFLoader();
     loader.register((parser) => new VRMLoaderPlugin(parser));
 
     try {
-      const [vrmGltf, ualGltf, fxGltf] = await Promise.all([
-        loader.loadAsync('assets/models/sonya.vrm'),
-        loader.loadAsync('assets/animations/ual_standard.gltf'),
-        loader.loadAsync('assets/models/sonya_fx.glb'),
-      ]);
-      this._ualGltf = ualGltf;
-      const vrm = vrmGltf.userData.vrm;
-      if (!vrm) throw new Error('VRM non trouve dans sonya.vrm');
+      this._emitProgress(4, 'Téléchargement modèle 3D Sonya...', false, false);
 
+      // Telecharge SonyaV2.vrm UNE SEULE FOIS en ArrayBuffer (reutilise en cache pour le miroir P2 !)
+      // en parallele avec les animations UAL et les FX 3D Blender
+      let auxDone = 0;
+      const onAuxStep = () => {
+        auxDone++;
+        const base = Math.max(this.loadProgress.pct, 52 + auxDone * 10);
+        this._emitProgress(Math.min(72, base), 'Chargement animations & FX 3D...', false, false);
+      };
+
+      const [vrmBuf, ualGltf, fxGltf] = await Promise.all([
+        this._fetchArrayBufferWithProgress(
+          'assets/models/SonyaV2.vrm',
+          6,
+          56,
+          'Téléchargement modèle 3D Sonya V2...'
+        ),
+        loader.loadAsync('assets/animations/ual_standard.gltf').then((res) => {
+          onAuxStep();
+          return res;
+        }),
+        loader.loadAsync('assets/models/sonya_fx.glb').then((res) => {
+          onAuxStep();
+          return res;
+        }),
+      ]);
+
+      this._vrmArrayBuffer = vrmBuf;
+      this._ualGltf = ualGltf;
+
+      this._emitProgress(78, 'Initialisation rig VRM 1.0...', false, false);
+      const vrmGltf = await loader.parseAsync(this._vrmArrayBuffer.slice(0), 'assets/models/');
+      const vrm = vrmGltf.userData.vrm;
+      if (!vrm) throw new Error('VRM non trouve dans SonyaV2.vrm');
+
+      this._emitProgress(90, 'Préparation des animations & FX 3D...', false, false);
       this.fx3d = new SonyaFX3DManager(this.scene, fxGltf);
       this.fxReady = true;
 
@@ -720,9 +854,11 @@ export class SonyaVRMStage {
       this.scene.add(this.actors.p1.root);
       this.scene.add(this.actors.p1.lookTarget);
       this.ready = true;
+      this._emitProgress(100, 'Modèle 3D prêt !', true, false);
     } catch (err) {
       console.warn('Echec chargement VRM 3D temps reel, repli spritesheet 2D:', err);
       this.failed = true;
+      this._emitProgress(100, 'Repli 2D actif', true, true);
     }
   }
 
@@ -740,8 +876,13 @@ export class SonyaVRMStage {
       this._loadingP2 = true;
       const loader = new GLTFLoader();
       loader.register((parser) => new VRMLoaderPlugin(parser));
-      loader
-        .loadAsync('assets/models/sonya.vrm')
+
+      // Reutilise le buffer SonyaV2.vrm deja en cache (zero re-telechargement en miroir !)
+      const parsePromise = this._vrmArrayBuffer
+        ? loader.parseAsync(this._vrmArrayBuffer.slice(0), 'assets/models/')
+        : loader.loadAsync('assets/models/SonyaV2.vrm');
+
+      parsePromise
         .then((gltf) => {
           const vrm = gltf.userData.vrm;
           if (!vrm) return;

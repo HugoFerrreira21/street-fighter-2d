@@ -754,17 +754,14 @@ export class SonyaFX3DManager {
             n.scale.setScalar(0.95 * fade);
           }
         }
-      } else if (f.state === STATE.SHIELD || f.state === STATE.BLOCKSTUN) {
-        // Bouclier sonore 3D (anneaux d'energie + etoiles 3D en orbite — zero cercle 2D !)
-        const ratio =
-          f.state === STATE.SHIELD && f.shieldHealth > 0
-            ? Math.max(0.32, f.shieldHealth / C.MAX_SHIELD)
-            : 0.78;
+      } else if (f.state === STATE.BLOCKSTUN) {
+        // Anneaux de garde sonore 3D pendant le blockstun (zero bouclier statique)
+        const ratio = 0.78;
         const sr0 = rig.sonicRings[0];
         const sr1 = rig.sonicRings[1];
         sr0.visible = true;
-        sr0.position.set(fWorldX + (f.state === STATE.BLOCKSTUN ? dir * 0.34 : 0), fWorldY + 0.86, 0.16);
-        sr0.rotation.set(t * 4.5, f.state === STATE.BLOCKSTUN ? (dir > 0 ? 0.35 : Math.PI - 0.35) : Math.PI * 0.5, 0);
+        sr0.position.set(fWorldX + dir * 0.34, fWorldY + 0.86, 0.16);
+        sr0.rotation.set(t * 4.5, dir > 0 ? 0.35 : Math.PI - 0.35, 0);
         sr0.scale.setScalar(1.18 * ratio);
 
         sr1.visible = true;

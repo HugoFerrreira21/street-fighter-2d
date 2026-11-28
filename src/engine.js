@@ -28,9 +28,175 @@
       heavy: false,
       special: false,
       super: false,
+      dodge: false,
       shield: false,
       attackA: false,
     };
+  }
+
+  function cloneInput(inp) {
+    return {
+      left: Boolean(inp.left),
+      right: Boolean(inp.right),
+      up: Boolean(inp.up),
+      jump: Boolean(inp.jump),
+      noUpJump: Boolean(inp.noUpJump),
+      down: Boolean(inp.down),
+      light: Boolean(inp.light),
+      heavy: Boolean(inp.heavy),
+      special: Boolean(inp.special),
+      super: Boolean(inp.super),
+      dodge: Boolean(inp.dodge),
+      shield: Boolean(inp.shield),
+      attackA: Boolean(inp.attackA),
+    };
+  }
+
+  function snapshotFighter(f) {
+    const sa = f.spotlightAnchor;
+    return {
+      id: f.id,
+      charId: f.charId,
+      name: f.name,
+      color: f.color,
+      accent: f.accent,
+      secondary: f.secondary,
+      hairColor: f.hairColor,
+      skinColor: f.skinColor,
+      hasNose: f.hasNose,
+      walkForwardSpeed: f.walkForwardSpeed,
+      walkBackwardSpeed: f.walkBackwardSpeed,
+      jumpVelocity: f.jumpVelocity,
+      jumpForwardSpeed: f.jumpForwardSpeed,
+      jumpBackwardSpeed: f.jumpBackwardSpeed,
+      x: f.x,
+      y: f.y,
+      vx: f.vx,
+      vy: f.vy,
+      facing: f.facing,
+      grounded: f.grounded,
+      maxHealth: f.maxHealth,
+      health: f.health,
+      displayHealth: f.displayHealth,
+      meter: f.meter,
+      roundsWon: f.roundsWon,
+      state: f.state,
+      stateFrame: f.stateFrame,
+      stunFrames: f.stunFrames,
+      invulnFrames: f.invulnFrames,
+      airDodgeUsed: f.airDodgeUsed,
+      airSpecialUpUsed: f.airSpecialUpUsed,
+      rollDir: f.rollDir,
+      bewitchedFrames: f.bewitchedFrames,
+      confusedFrames: f.confusedFrames,
+      wrappedFrames: f.wrappedFrames,
+      charmStunActive: f.charmStunActive,
+      charmComboBonus: f.charmComboBonus,
+      tripKnockdownTimer: f.tripKnockdownTimer,
+      spotlightDir: f.spotlightDir,
+      spotlightAnchor: sa ? { x: sa.x, y: sa.y, life: sa.life, maxLife: sa.maxLife } : null,
+      currentMoveId: f.currentMove ? f.currentMove.id : null,
+      gatlingChain: f.gatlingChain,
+      moveHasHit: f.moveHasHit,
+      moveConnected: f.moveConnected,
+      moveHitsDone: f.moveHitsDone,
+      nextHitFrame: f.nextHitFrame,
+      projectileSpawned: f.projectileSpawned,
+      pinkCloudSpawned: f.pinkCloudSpawned,
+      comboCount: f.comboCount,
+      comboTimer: f.comboTimer,
+      lastMoveName: f.lastMoveName,
+      frameAdvantage: f.frameAdvantage,
+      prevInput: cloneInput(f.prevInput),
+      dirHistory: f.dirHistory.slice(),
+      inputBuffer: cloneInputBuffer(f.inputBuffer),
+    };
+  }
+
+  function createEmptyInputBuffer() {
+    return {
+      light: 0,
+      heavy: 0,
+      special: 0,
+      super: 0,
+      attackA: 0,
+      jump: 0,
+      dodge: 0,
+    };
+  }
+
+  function cloneInputBuffer(buf) {
+    if (!buf) return createEmptyInputBuffer();
+    return {
+      light: buf.light || 0,
+      heavy: buf.heavy || 0,
+      special: buf.special || 0,
+      super: buf.super || 0,
+      attackA: buf.attackA || 0,
+      jump: buf.jump || 0,
+      dodge: buf.dodge || 0,
+    };
+  }
+
+  function restoreFighter(target, snap) {
+    const def = CHARACTERS[snap.charId] || CHARACTERS.ryu;
+    target.id = snap.id;
+    target.charId = snap.charId;
+    target.name = snap.name;
+    target.color = snap.color;
+    target.accent = snap.accent;
+    target.secondary = snap.secondary;
+    target.hairColor = snap.hairColor;
+    target.skinColor = snap.skinColor;
+    target.hasNose = snap.hasNose;
+    target.walkForwardSpeed = snap.walkForwardSpeed;
+    target.walkBackwardSpeed = snap.walkBackwardSpeed;
+    target.jumpVelocity = snap.jumpVelocity;
+    target.jumpForwardSpeed = snap.jumpForwardSpeed;
+    target.jumpBackwardSpeed = snap.jumpBackwardSpeed;
+    target.moveMap = def.moves;
+    target.x = snap.x;
+    target.y = snap.y;
+    target.vx = snap.vx;
+    target.vy = snap.vy;
+    target.facing = snap.facing;
+    target.grounded = snap.grounded;
+    target.maxHealth = snap.maxHealth;
+    target.health = snap.health;
+    target.displayHealth = snap.displayHealth;
+    target.meter = snap.meter;
+    target.roundsWon = snap.roundsWon;
+    target.state = snap.state;
+    target.stateFrame = snap.stateFrame;
+    target.stunFrames = snap.stunFrames;
+    target.invulnFrames = snap.invulnFrames;
+    target.airDodgeUsed = snap.airDodgeUsed;
+    target.airSpecialUpUsed = snap.airSpecialUpUsed;
+    target.rollDir = snap.rollDir;
+    target.bewitchedFrames = snap.bewitchedFrames;
+    target.confusedFrames = snap.confusedFrames;
+    target.wrappedFrames = snap.wrappedFrames;
+    target.charmStunActive = snap.charmStunActive;
+    target.charmComboBonus = snap.charmComboBonus;
+    target.tripKnockdownTimer = snap.tripKnockdownTimer;
+    target.spotlightDir = snap.spotlightDir;
+    const sa = snap.spotlightAnchor;
+    target.spotlightAnchor = sa ? { x: sa.x, y: sa.y, life: sa.life, maxLife: sa.maxLife } : null;
+    target.currentMove = snap.currentMoveId ? (MOVES[snap.currentMoveId] || null) : null;
+    target.gatlingChain = snap.gatlingChain;
+    target.moveHasHit = snap.moveHasHit;
+    target.moveConnected = snap.moveConnected;
+    target.moveHitsDone = snap.moveHitsDone;
+    target.nextHitFrame = snap.nextHitFrame;
+    target.projectileSpawned = snap.projectileSpawned;
+    target.pinkCloudSpawned = snap.pinkCloudSpawned;
+    target.comboCount = snap.comboCount;
+    target.comboTimer = snap.comboTimer;
+    target.lastMoveName = snap.lastMoveName;
+    target.frameAdvantage = snap.frameAdvantage;
+    target.prevInput = cloneInput(snap.prevInput);
+    target.dirHistory = snap.dirHistory.slice();
+    target.inputBuffer = cloneInputBuffer(snap.inputBuffer);
   }
 
   function rectsOverlap(a, b) {
@@ -110,8 +276,7 @@
       stunFrames: 0,
       invulnFrames: 0,
 
-      // Bouclier & Esquives facon Smash Bros
-      shieldHealth: C.MAX_SHIELD,
+      // Esquives (Roulade & Air Dodge)
       airDodgeUsed: false,
       airSpecialUpUsed: false,
       rollDir: 0,
@@ -142,6 +307,7 @@
 
       prevInput: emptyInput(),
       dirHistory: [],
+      inputBuffer: createEmptyInputBuffer(),
     };
   }
 
@@ -248,6 +414,161 @@
       this.endReason = '';
       this.projectiles = [];
       this.pinkClouds = [];
+    }
+
+    /**
+     * Capture un instantane complet et independant de l'etat mutable du match
+     * (deterministe, rapide et sans JSON.stringify, pret pour le Rollback Netcode).
+     */
+    saveState() {
+      const projectiles = new Array(this.projectiles.length);
+      for (let i = 0; i < this.projectiles.length; i++) {
+        const p = this.projectiles[i];
+        projectiles[i] = {
+          id: p.id,
+          ownerId: p.ownerId,
+          kind: p.kind,
+          x: p.x,
+          y: p.y,
+          vx: p.vx,
+          width: p.width,
+          height: p.height,
+          facing: p.facing,
+          moveId: p.move ? p.move.id : null,
+          hitsRemaining: p.hitsRemaining,
+          hitCooldown: p.hitCooldown,
+          lifetime: p.lifetime,
+          isSuper: p.isSuper,
+          color: p.color,
+          accent: p.accent,
+        };
+      }
+
+      const pinkClouds = new Array(this.pinkClouds.length);
+      for (let i = 0; i < this.pinkClouds.length; i++) {
+        const c = this.pinkClouds[i];
+        const ripples = new Array(c.ripples.length);
+        for (let r = 0; r < c.ripples.length; r++) {
+          const rp = c.ripples[r];
+          ripples[r] = {
+            x: rp.x,
+            y: rp.y,
+            radius: rp.radius,
+            life: rp.life,
+            maxLife: rp.maxLife,
+          };
+        }
+        pinkClouds[i] = {
+          ownerId: c.ownerId,
+          x: c.x,
+          y: c.y,
+          radiusX: c.radiusX,
+          height: c.height,
+          framesLeft: c.framesLeft,
+          maxFrames: c.maxFrames,
+          ripples,
+        };
+      }
+
+      return {
+        p1CharId: this.p1CharId,
+        p2CharId: this.p2CharId,
+        frame: this.frame,
+        roundNumber: this.roundNumber,
+        phase: this.phase,
+        phaseFrame: this.phaseFrame,
+        roundTimerFrames: this.roundTimerFrames,
+        hitstopFrames: this.hitstopFrames,
+        superFlashFrames: this.superFlashFrames,
+        superFlashOwner: this.superFlashOwner,
+        shakeFrames: this.shakeFrames,
+        shakeIntensity: this.shakeIntensity,
+        winnerId: this.winnerId,
+        roundWinnerId: this.roundWinnerId,
+        endReason: this.endReason,
+        p1: snapshotFighter(this.p1),
+        p2: snapshotFighter(this.p2),
+        projectiles,
+        pinkClouds,
+      };
+    }
+
+    /**
+     * Restaure l'etat exact du moteur a partir d'un instantane produit par saveState().
+     * Clones defensifs inclus : un meme instantane peut etre recharge plusieurs fois sans mutation.
+     */
+    loadState(snapshot) {
+      if (!snapshot) return;
+      this.p1CharId = snapshot.p1CharId;
+      this.p2CharId = snapshot.p2CharId;
+      this.frame = snapshot.frame;
+      this.roundNumber = snapshot.roundNumber;
+      this.phase = snapshot.phase;
+      this.phaseFrame = snapshot.phaseFrame;
+      this.roundTimerFrames = snapshot.roundTimerFrames;
+      this.hitstopFrames = snapshot.hitstopFrames;
+      this.superFlashFrames = snapshot.superFlashFrames;
+      this.superFlashOwner = snapshot.superFlashOwner;
+      this.shakeFrames = snapshot.shakeFrames;
+      this.shakeIntensity = snapshot.shakeIntensity;
+      this.winnerId = snapshot.winnerId;
+      this.roundWinnerId = snapshot.roundWinnerId;
+      this.endReason = snapshot.endReason;
+
+      restoreFighter(this.p1, snapshot.p1);
+      restoreFighter(this.p2, snapshot.p2);
+
+      const projectiles = new Array(snapshot.projectiles.length);
+      for (let i = 0; i < snapshot.projectiles.length; i++) {
+        const p = snapshot.projectiles[i];
+        projectiles[i] = {
+          id: p.id,
+          ownerId: p.ownerId,
+          kind: p.kind,
+          x: p.x,
+          y: p.y,
+          vx: p.vx,
+          width: p.width,
+          height: p.height,
+          facing: p.facing,
+          move: p.moveId ? (MOVES[p.moveId] || null) : null,
+          hitsRemaining: p.hitsRemaining,
+          hitCooldown: p.hitCooldown,
+          lifetime: p.lifetime,
+          isSuper: p.isSuper,
+          color: p.color,
+          accent: p.accent,
+        };
+      }
+      this.projectiles = projectiles;
+
+      const pinkClouds = new Array(snapshot.pinkClouds.length);
+      for (let i = 0; i < snapshot.pinkClouds.length; i++) {
+        const c = snapshot.pinkClouds[i];
+        const ripples = new Array(c.ripples.length);
+        for (let r = 0; r < c.ripples.length; r++) {
+          const rp = c.ripples[r];
+          ripples[r] = {
+            x: rp.x,
+            y: rp.y,
+            radius: rp.radius,
+            life: rp.life,
+            maxLife: rp.maxLife,
+          };
+        }
+        pinkClouds[i] = {
+          ownerId: c.ownerId,
+          x: c.x,
+          y: c.y,
+          radiusX: c.radiusX,
+          height: c.height,
+          framesLeft: c.framesLeft,
+          maxFrames: c.maxFrames,
+          ripples,
+        };
+      }
+      this.pinkClouds = pinkClouds;
+      this.events = [];
     }
 
     getHurtbox(f) {
@@ -440,7 +761,42 @@
       });
     }
 
+    _updateInputBuffer(f, justPressed, input) {
+      const buf = f.inputBuffer || (f.inputBuffer = createEmptyInputBuffer());
+      const windowFrames = C.INPUT_BUFFER_FRAMES || 6;
+      const keys = ['light', 'heavy', 'special', 'super', 'attackA', 'jump', 'dodge'];
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (buf[k] > 0) buf[k]--;
+        if (justPressed[k]) {
+          buf[k] = windowFrames;
+        }
+      }
+      if (!input.noUpJump && justPressed.up) {
+        buf.jump = windowFrames;
+      }
+      return {
+        light: buf.light > 0,
+        heavy: buf.heavy > 0,
+        special: buf.special > 0,
+        super: buf.super > 0,
+        attackA: buf.attackA > 0,
+        jump: buf.jump > 0,
+        dodge: buf.dodge > 0,
+      };
+    }
+
+    _consumeInputBuffer(f, keys) {
+      const buf = f.inputBuffer;
+      if (!buf) return;
+      for (let i = 0; i < keys.length; i++) {
+        buf[keys[i]] = 0;
+      }
+    }
+
     _updateFighter(f, opp, input) {
+      const dodgeHeld = Boolean(input.dodge || input.shield);
+      const prevDodgeHeld = Boolean(f.prevInput.dodge || f.prevInput.shield);
       const justPressed = {
         light: input.light && !f.prevInput.light,
         heavy: input.heavy && !f.prevInput.heavy,
@@ -448,11 +804,11 @@
         super: input.super && !f.prevInput.super,
         up: input.up && !f.prevInput.up,
         jump: input.jump && !f.prevInput.jump,
-        shield: input.shield && !f.prevInput.shield,
+        dodge: dodgeHeld && !prevDodgeHeld,
         attackA: input.attackA && !f.prevInput.attackA,
       };
-      const wantJump = input.jump || (!input.noUpJump && input.up);
-      const justPressedJump = justPressed.jump || (!input.noUpJump && justPressed.up);
+      const buffered = this._updateInputBuffer(f, justPressed, input);
+      const wantJump = input.jump || (!input.noUpJump && input.up) || buffered.jump;
 
       const dir = getNumpadDir(input, f.facing);
       f.dirHistory.push(dir);
@@ -465,11 +821,6 @@
       if (f.spotlightAnchor) {
         f.spotlightAnchor.life--;
         if (f.spotlightAnchor.life <= 0) f.spotlightAnchor = null;
-      }
-
-      // Regeneration douce du bouclier quand on ne l'utilise pas
-      if (f.state !== STATE.SHIELD && f.state !== STATE.BLOCKSTUN) {
-        f.shieldHealth = clamp(f.shieldHealth + C.SHIELD_REGEN_PER_FRAME, 0, C.MAX_SHIELD);
       }
 
       const canTurn =
@@ -505,42 +856,6 @@
         f.vy *= 0.9;
         if (f.grounded || f.stateFrame >= C.AIR_DODGE_FRAMES) {
           f.state = f.grounded ? STATE.IDLE : STATE.JUMP;
-          f.stateFrame = 0;
-        }
-        this._updatePhysics(f);
-        return;
-      }
-
-      // --- BOUCLIER DEDIE (SHIELD) ---
-      if (f.state === STATE.SHIELD) {
-        f.vx *= 0.75;
-        f.shieldHealth = Math.max(0, f.shieldHealth - C.SHIELD_DRAIN_PER_FRAME);
-
-        // Roulade depuis le bouclier avec Gauche ou Droite !
-        if (input.left && !input.right) {
-          this._startRoll(f, -1);
-          this._updatePhysics(f);
-          return;
-        }
-        if (input.right && !input.left) {
-          this._startRoll(f, 1);
-          this._updatePhysics(f);
-          return;
-        }
-
-        // Saut hors du bouclier (Out of Shield jump facon Smash!)
-        if (justPressedJump) {
-          f.grounded = false;
-          f.vy = f.jumpVelocity;
-          f.state = STATE.JUMP;
-          f.stateFrame = 0;
-          this.events.push({ type: 'jump', ownerId: f.id, x: f.x, y: f.y });
-          this._updatePhysics(f);
-          return;
-        }
-
-        if (!input.shield || f.shieldHealth <= 0) {
-          f.state = STATE.IDLE;
           f.stateFrame = 0;
         }
         this._updatePhysics(f);
@@ -596,16 +911,16 @@
       if (f.state === STATE.ATTACK) {
         const m = f.currentMove;
 
-        // 1. Cancel 2-in-1 vers Special / Super sur hit
+        // 1. Cancel 2-in-1 vers Special / Super sur hit (avec Input Buffer 6f)
         if (m.cancelable && f.moveConnected && f.grounded) {
-          const canceled = this._trySpecialOrSuper(f, input, justPressed);
+          const canceled = this._trySpecialOrSuper(f, input, buffered);
           if (canceled) {
             this._updatePhysics(f);
             return;
           }
         }
 
-        // 2. Chaine Gatling libre (3 coups max par serie de Normaux) pour Sonya
+        // 2. Chaine Gatling libre (3 coups max par serie de Normaux) pour Sonya (avec Input Buffer 6f)
         if (
           m.category === 'normal' &&
           f.grounded &&
@@ -616,11 +931,11 @@
           (f.moveConnected || f.stateFrame >= m.startup + m.active)
         ) {
           let nextDir = null;
-          if (justPressed.attackA) {
+          if (buffered.attackA) {
             nextDir = this._resolveNormalDir(input);
-          } else if (justPressed.light) {
+          } else if (buffered.light) {
             nextDir = input.up ? 'up' : input.down ? 'down' : 'neutral';
-          } else if (justPressed.heavy) {
+          } else if (buffered.heavy) {
             nextDir = input.up ? 'up' : input.down ? 'down' : 'side';
           }
           if (nextDir) {
@@ -736,8 +1051,8 @@
 
       // --- ETATS LIBRES ---
       if (f.grounded) {
-        // 0. Bouclier / Roulade (Shift)
-        if (input.shield && f.shieldHealth > 8) {
+        // 0. Roulade au sol (Shift / Dodge + Gauche ou Droite — pas de bouclier immobile)
+        if (dodgeHeld || buffered.dodge) {
           if (input.left && !input.right) {
             this._startRoll(f, -1);
             this._updatePhysics(f);
@@ -748,19 +1063,15 @@
             this._updatePhysics(f);
             return;
           }
-          f.state = STATE.SHIELD;
-          f.stateFrame = 0;
-          this._updatePhysics(f);
-          return;
         }
 
-        if (this._trySpecialOrSuper(f, input, justPressed)) {
+        if (this._trySpecialOrSuper(f, input, buffered)) {
           this._updatePhysics(f);
           return;
         }
 
         // Attaque normale directionnelle facon Smash (Bouton A / Clic Gauche)
-        if (justPressed.attackA) {
+        if (buffered.attackA) {
           if (f.moveMap && f.moveMap.normal_neutral) {
             const nDir = this._resolveNormalDir(input);
             this._startMove(f, this._getGatlingMove(f, nDir, 1), 1);
@@ -779,7 +1090,7 @@
           return;
         }
 
-        if (justPressed.heavy) {
+        if (buffered.heavy) {
           if (f.moveMap && f.moveMap.normal_neutral) {
             const nDir = input.up ? 'up' : input.down ? 'down' : 'side';
             this._startMove(f, this._getGatlingMove(f, nDir, 1), 1);
@@ -789,7 +1100,7 @@
           this._updatePhysics(f);
           return;
         }
-        if (justPressed.light) {
+        if (buffered.light) {
           if (f.moveMap && f.moveMap.normal_neutral) {
             const nDir = input.up ? 'up' : input.down ? 'down' : 'neutral';
             this._startMove(f, this._getGatlingMove(f, nDir, 1), 1);
@@ -801,6 +1112,7 @@
         }
 
         if (wantJump) {
+          this._consumeInputBuffer(f, ['jump']);
           f.grounded = false;
           f.vy = f.jumpVelocity;
           const forward = f.facing === 1 ? input.right : input.left;
@@ -847,7 +1159,7 @@
         }
       } else {
         // En l'air : Special Haut aerien (Spotlight Grapple — 1 fois par saut !)
-        if (justPressed.special && input.up && !f.airSpecialUpUsed) {
+        if (buffered.special && input.up && !f.airSpecialUpUsed) {
           const spUp = this._getMove(f, 'special_up');
           if (spUp && spUp.usableInAir) {
             f.airSpecialUpUsed = true;
@@ -858,8 +1170,9 @@
           }
         }
 
-        // En l'air : Esquive aerienne (Air Dodge avec Shift)
-        if (justPressed.shield && !f.airDodgeUsed) {
+        // En l'air : Esquive aerienne (Air Dodge avec Shift / Dodge)
+        if (buffered.dodge && !f.airDodgeUsed) {
+          this._consumeInputBuffer(f, ['dodge']);
           f.airDodgeUsed = true;
           f.state = STATE.AIR_DODGE;
           f.stateFrame = 0;
@@ -879,12 +1192,12 @@
           return;
         }
 
-        if (justPressed.attackA) {
+        if (buffered.attackA) {
           const hasDir = input.left || input.right || input.down || input.up;
           this._startMove(f, this._getMove(f, hasDir ? 'jump_heavy' : 'jump_light'));
-        } else if (justPressed.heavy) {
+        } else if (buffered.heavy) {
           this._startMove(f, this._getMove(f, 'jump_heavy'));
-        } else if (justPressed.light) {
+        } else if (buffered.light) {
           this._startMove(f, this._getMove(f, 'jump_light'));
         }
       }
@@ -960,6 +1273,7 @@
     }
 
     _startRoll(f, dir) {
+      this._consumeInputBuffer(f, ['dodge']);
       f.state = STATE.ROLL;
       f.stateFrame = 0;
       f.rollDir = dir;
@@ -970,6 +1284,7 @@
 
     _startMove(f, move, gatlingStep = 0) {
       if (!move) return;
+      this._consumeInputBuffer(f, ['light', 'heavy', 'special', 'super', 'attackA']);
       f.state = STATE.ATTACK;
       f.currentMove = move;
       f.gatlingChain = gatlingStep;
@@ -1200,10 +1515,6 @@
 
     _canBlock(defender, defenderInput, hitLevel) {
       if (!defender.grounded) return false;
-      // Bouclier dedie facon Smash Bros : bloque tous les niveaux (high, mid, low)
-      if (defender.state === STATE.SHIELD && defender.shieldHealth > 0) {
-        return true;
-      }
       const blockableState =
         defender.state === STATE.IDLE ||
         defender.state === STATE.WALK_BACK ||
@@ -1228,9 +1539,6 @@
       this.hitstopFrames = Math.max(this.hitstopFrames, move.hitstop);
 
       if (blocked) {
-        if (defender.state === STATE.SHIELD) {
-          defender.shieldHealth = Math.max(0, defender.shieldHealth - Math.round(move.damage * 0.25));
-        }
         const chip = move.chipDamage || 0;
         if (chip > 0) {
           const minHp = move.category === 'super' ? 0 : 1;

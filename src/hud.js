@@ -1,0 +1,689 @@
+(function (root) {
+  'use strict';
+
+  const C = root.SF.CONSTANTS;
+  const { PHASE } = C;
+
+  const INK = (root.SF && root.SF.VFX2D && root.SF.VFX2D.INK) || '#161026';
+
+  const NUMPAD_ARROWS = {
+    1: '↙',
+    2: '↓',
+    3: '↘',
+    4: '←',
+    5: '•',
+    6: '→',
+    7: '↖',
+    8: '↑',
+    9: '↗',
+  };
+
+  const BUTTON_STYLES = {
+    A: { bg: '#38bdf8', text: '#082f49', label: 'A' },
+    L: { bg: '#38bdf8', text: '#082f49', label: 'L' },
+    H: { bg: '#f59e0b', text: '#451a03', label: 'H' },
+    S: { bg: '#f472b6', text: '#500724', label: 'S' },
+    SP: { bg: '#fde047', text: '#422006', label: 'SP' },
+    U: { bg: '#fde047', text: '#422006', label: 'SU' },
+    D: { bg: '#a78bfa', text: '#2e1065', label: 'D' },
+  };
+
+  const DUMMY_LABELS = {
+    stand: 'IMMOBILE',
+    crouch: 'ACCROUPI',
+    auto_block: 'GARDE AUTO',
+    block_all: 'GARDE TOTALE',
+    jump: 'SAUT',
+    counter_jab: 'CONTRE-ATTAQUE',
+  };
+
+  function drawSlantedBar(ctx, x, y, w, h, skew) {
+    ctx.beginPath();
+    ctx.moveTo(x + skew, y);
+    ctx.lineTo(x + w + skew, y);
+    ctx.lineTo(x + w - skew, y + h);
+    ctx.lineTo(x - skew, y + h);
+    ctx.closePath();
+  }
+
+  function drawHealthBar(ctx, x, y, w, h, f, rightAligned) {
+    const skew = rightAligned ? -8 : 8;
+    const maxHp = f.maxHealth || C.MAX_HEALTH;
+    const dmgRatio = Math.max(0, f.displayHealth / maxHp);
+    const hpRatio = Math.max(0, f.health / maxHp);
+
+    ctx.save();
+    drawSlantedBar(ctx, x, y, w, h, skew);
+    ctx.fillStyle = '#120b24';
+    ctx.fill();
+    ctx.clip();
+
+    // Degats rouges retardes
+    ctx.fillStyle = '#ef4444';
+    if (rightAligned) {
+      ctx.fillRect(x - 12 + (w + 24) * (1 - dmgRatio), y, (w + 24) * dmgRatio, h);
+    } else {
+      ctx.fillRect(x - 12, y, (w + 24) * dmgRatio, h);
+    }
+
+    // Vie actuelle + reflet cel-shaded en haut
+    ctx.fillStyle = hpRatio < 0.25 ? '#f59e0b' : f.color;
+    if (rightAligned) {
+      ctx.fillRect(x - 12 + (w + 24) * (1 - hpRatio), y, (w + 24) * hpRatio, h);
+    } else {
+      ctx.fillRect(x - 12, y, (w + 24) * hpRatio, h);
+    }
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+    ctx.fillRect(x - 12, y, w + 24, h * 0.35);
+    ctx.restore();
+
+    // Contour epais
+    drawSlantedBar(ctx, x, y, w, h, skew);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Nom & Points de round
+    ctx.font = 'bold 13px sans-serif';
+    ctx.textAlign = rightAligned ? 'left' : 'right';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3.5;
+    ctx.strokeText(f.name, rightAligned ? x : x + w, y + h + 18);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(f.name, rightAligned ? x : x + w, y + h + 18);
+
+    for (let i = 0; i < C.ROUNDS_TO_WIN; i++) {
+      const px = rightAligned ? x + w - 12 - i * 20 : x + 12 + i * 20;
+      const py = y + h + 14;
+      ctx.beginPath();
+      ctx.arc(px, py, 7, 0, Math.PI * 2);
+      ctx.fillStyle = i < f.roundsWon ? '#facc15' : '#1e1635';
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+  }
+
+  function drawSuperBar(ctx, x, y, w, h, f, leftToRight, frame) {
+    const ratio = f.meter / C.MAX_METER;
+    const ready = f.meter >= C.MAX_METER;
+
+    ctx.fillStyle = '#120b24';
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 5);
+    ctx.fill();
+
+    ctx.fillStyle = ready ? (frame % 14 < 7 ? '#fde047' : f.color) : f.color;
+    ctx.beginPath();
+    if (leftToRight) {
+      ctx.roundRect(x, y, Math.max(0, w * ratio), h, 5);
+    } else {
+      ctx.roundRect(x + w * (1 - ratio), y, Math.max(0, w * ratio), h, 5);
+    }
+    ctx.fill();
+
+    ctx.strokeStyle = ready ? '#fde047' : '#fbcfe8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 5);
+    ctx.stroke();
+
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = leftToRight ? 'left' : 'right';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3;
+    const label = ready ? '★ SUPER PRÊT [Molette / F]' : `SUPER ${Math.floor(f.meter)}%`;
+    ctx.strokeText(label, leftToRight ? x : x + w, y - 6);
+    ctx.fillStyle = ready ? '#fde047' : '#e2e8f0';
+    ctx.fillText(label, leftToRight ? x : x + w, y - 6);
+  }
+
+  function drawCombo(ctx, x, y, count, color) {
+    ctx.save();
+    ctx.font = 'italic bold 32px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 6;
+    ctx.strokeText(`${count} HITS!`, x, y);
+    ctx.fillStyle = color;
+    ctx.fillText(`${count} HITS!`, x, y);
+    ctx.restore();
+  }
+
+  function drawHUD(ctx, W, H, engine) {
+    const barWidth = 365;
+    const barHeight = 24;
+    const topY = 22;
+    const centerX = W / 2;
+
+    // Timer central style arcade
+    const seconds = Math.ceil(engine.roundTimerFrames / C.FPS);
+    ctx.save();
+    ctx.fillStyle = '#160e2a';
+    ctx.strokeStyle = '#f472b6';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(centerX - 34, topY - 6, 68, 44, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = 'bold 26px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 4;
+    const secStr = String(seconds).padStart(2, '0');
+    ctx.strokeText(secStr, centerX, topY + 25);
+    ctx.fillStyle = seconds <= 15 ? '#fb7185' : '#ffffff';
+    ctx.fillText(secStr, centerX, topY + 25);
+    ctx.restore();
+
+    drawHealthBar(ctx, centerX - 44 - barWidth, topY, barWidth, barHeight, engine.p1, true);
+    drawHealthBar(ctx, centerX + 44, topY, barWidth, barHeight, engine.p2, false);
+
+    drawSuperBar(ctx, 28, H - 30, 260, 14, engine.p1, true, engine.frame);
+    drawSuperBar(ctx, W - 28 - 260, H - 30, 260, 14, engine.p2, false, engine.frame);
+
+    if (engine.p1.comboCount >= 2) {
+      drawCombo(ctx, 102, 134, engine.p1.comboCount, engine.p1.color);
+    }
+    if (engine.p2.comboCount >= 2) {
+      drawCombo(ctx, W - 102, 134, engine.p2.comboCount, engine.p2.color);
+    }
+  }
+
+  function drawSuperFlashBackdrop(ctx, W, H, engine, camState) {
+    const owner = engine.superFlashOwner === 'p1' ? engine.p1 : engine.p2;
+    const isSonya = owner.charId === 'sonya';
+    const camX = camState ? camState.camX : W / 2;
+    const camY = camState ? camState.camY : H / 2;
+    const camZoom = camState ? camState.camZoom : 1;
+
+    // Voile sombre couvrant 100% du viewport (espace ecran)
+    ctx.fillStyle = 'rgba(10, 6, 22, 0.78)';
+    ctx.fillRect(0, 0, W, H);
+
+    // Position du lanceur projetee en coordonnees ecran pour centrer les speed lines
+    const screenX = (owner.x - camX) * camZoom + W / 2;
+    const screenY = (owner.y - 84 - camY) * camZoom + H / 2;
+
+    ctx.save();
+    ctx.translate(screenX, screenY);
+    for (let i = 0; i < 24; i++) {
+      const a = (i * Math.PI * 2) / 24 + engine.frame * 0.08;
+      ctx.strokeStyle = isSonya
+        ? i % 2 === 0
+          ? 'rgba(244, 114, 182, 0.7)'
+          : 'rgba(255, 255, 255, 0.5)'
+        : i % 2 === 0
+          ? 'rgba(250, 204, 21, 0.75)'
+          : 'rgba(56, 189, 248, 0.55)';
+      ctx.lineWidth = i % 3 === 0 ? 4 : 2;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * 55, Math.sin(a) * 55);
+      ctx.lineTo(Math.cos(a) * 1100, Math.sin(a) * 1100);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawSuperFlashBanner(ctx, W, H, engine) {
+    const owner = engine.superFlashOwner === 'p1' ? engine.p1 : engine.p2;
+    const isSonya = owner.charId === 'sonya';
+    const bannerY = 92; // Proprement sous le HUD (barres de vie + noms + rounds)
+
+    ctx.save();
+    ctx.fillStyle = isSonya ? '#ec4899' : '#facc15';
+    ctx.fillRect(0, bannerY, W, 38);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, bannerY);
+    ctx.lineTo(W, bannerY);
+    ctx.moveTo(0, bannerY + 38);
+    ctx.lineTo(W, bannerY + 38);
+    ctx.stroke();
+
+    ctx.font = 'bold 20px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 4;
+    const text = isSonya ? '★ LOVE SONG FINALE — 5s CHARM STUN ! ★' : '★ SUPER HADOUKEN ! ★';
+    ctx.strokeText(text, W / 2, bannerY + 26);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(text, W / 2, bannerY + 26);
+    ctx.restore();
+  }
+
+  function drawPhaseBanner(ctx, W, H, engine, paused) {
+    let title = '';
+    let sub = '';
+
+    if (paused) {
+      title = 'PAUSE';
+      sub = 'Appuie sur P ou Échap pour reprendre';
+    } else if (engine.phase === PHASE.INTRO) {
+      title = engine.phaseFrame < 55 ? `ROUND ${engine.roundNumber}` : 'FIGHT!';
+    } else if (engine.phase === PHASE.KO) {
+      title = engine.endReason || 'K.O.!';
+    } else if (engine.phase === PHASE.ROUND_END) {
+      title =
+        engine.roundWinnerId === 'draw'
+          ? 'DOUBLE K.O.!'
+          : `${engine.roundWinnerId === 'p1' ? engine.p1.name : engine.p2.name} GAGNE LE ROUND !`;
+    } else if (engine.phase === PHASE.MATCH_END) {
+      title = `${engine.winnerId === 'p1' ? engine.p1.name : engine.p2.name} REMPORTE LE MATCH !`;
+      sub = 'Appuie sur R pour rejouer';
+    }
+
+    if (!title) return;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(18, 10, 36, 0.72)';
+    ctx.fillRect(0, H / 2 - 54, W, sub ? 114 : 88);
+    ctx.strokeStyle = '#f472b6';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, H / 2 - 54);
+    ctx.lineTo(W, H / 2 - 54);
+    ctx.moveTo(0, H / 2 - 54 + (sub ? 114 : 88));
+    ctx.lineTo(W, H / 2 - 54 + (sub ? 114 : 88));
+    ctx.stroke();
+
+    ctx.font = 'italic bold 40px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 7;
+    ctx.strokeText(title, W / 2, H / 2 + 4);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(title, W / 2, H / 2 + 4);
+
+    if (sub) {
+      ctx.font = 'bold 16px sans-serif';
+      ctx.lineWidth = 4;
+      ctx.strokeText(sub, W / 2, H / 2 + 38);
+      ctx.fillStyle = '#fbcfe8';
+      ctx.fillText(sub, W / 2, H / 2 + 38);
+    }
+    ctx.restore();
+  }
+
+  function drawDebugOverlay(ctx, engine) {
+    for (const f of [engine.p1, engine.p2]) {
+      const pb = engine.getPushbox(f);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.8)';
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(pb.x, pb.y, pb.width, pb.height);
+      ctx.restore();
+
+      const hurt = engine.getHurtbox(f);
+      ctx.fillStyle = 'rgba(34, 197, 94, 0.18)';
+      ctx.strokeStyle = '#22c55e';
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(hurt.x, hurt.y, hurt.width, hurt.height);
+      ctx.strokeRect(hurt.x, hurt.y, hurt.width, hurt.height);
+
+      const hit = engine.getActiveHitbox(f);
+      if (hit) {
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.35)';
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 2;
+        ctx.fillRect(hit.x, hit.y, hit.width, hit.height);
+        ctx.strokeRect(hit.x, hit.y, hit.width, hit.height);
+      }
+
+      const moveInfo = f.currentMove
+        ? `${f.currentMove.name} (${f.stateFrame}/${
+            f.currentMove.startup + f.currentMove.active + f.currentMove.recovery
+          })`
+        : f.state;
+      const advText =
+        f.frameAdvantage !== 0
+          ? ` | Adv ${f.frameAdvantage > 0 ? '+' : ''}${f.frameAdvantage}f`
+          : '';
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+      ctx.fillRect(f.x - 94, C.GROUND_Y + 26, 188, 22);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = '11px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${moveInfo}${advText}`, f.x, C.GROUND_Y + 41);
+    }
+
+    for (const p of engine.projectiles) {
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.3)';
+      ctx.strokeStyle = '#ef4444';
+      ctx.strokeRect(p.x - p.width / 2, p.y - p.height / 2, p.width, p.height);
+    }
+  }
+
+  /**
+   * HUD Mode Entrainement (Fighting-Game Training Overlay):
+   * - Colonne gauche verticale : Historique d'inputs (fleche numpad + icones boutons + frames tenues)
+   * - Barre bas-centre : Frame Data (Nom du coup, Timeline Startup/Active/Recovery, Avantage +N/-N, Combo/Degats)
+   * - Pilule discrete sous le timer : Mode Training + comportement Dummy
+   */
+  function drawTrainingOverlay(ctx, W, H, trainingState) {
+    if (!trainingState || !trainingState.active) return;
+
+    ctx.save();
+
+    // 1. Badge discret TRAINING sous le timer central
+    const dummyLabel = DUMMY_LABELS[trainingState.dummyMode] || String(trainingState.dummyMode || 'STAND').toUpperCase();
+    const badgeText = `TRAINING · ${dummyLabel}`;
+    ctx.font = 'bold 10px sans-serif';
+    const bw = Math.max(136, ctx.measureText(badgeText).width + 22);
+    const bx = W / 2 - bw / 2;
+    const by = 66;
+    ctx.fillStyle = 'rgba(18, 11, 36, 0.84)';
+    ctx.strokeStyle = 'rgba(244, 114, 182, 0.72)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, bw, 20, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#fbcfe8';
+    ctx.textAlign = 'center';
+    ctx.fillText(badgeText, W / 2, by + 13.5);
+
+    // 2. Colonne verticale Input History sur la gauche (plus recent en haut)
+    if (trainingState.showInputHistory !== false && Array.isArray(trainingState.inputHistory)) {
+      const entries = trainingState.inputHistory.slice(-14).reverse();
+      const panelX = 12;
+      const panelY = 98;
+      const panelW = 114;
+      const rowH = 22;
+      const headerH = 20;
+      const panelH = headerH + Math.max(1, entries.length) * rowH + 6;
+
+      ctx.fillStyle = 'rgba(13, 9, 26, 0.80)';
+      ctx.strokeStyle = 'rgba(192, 132, 252, 0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(panelX, panelY, panelW, panelH, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(244, 114, 182, 0.16)';
+      ctx.beginPath();
+      ctx.roundRect(panelX + 1, panelY + 1, panelW - 2, headerH - 1, [7, 7, 0, 0]);
+      ctx.fill();
+
+      ctx.font = 'bold 9.5px sans-serif';
+      ctx.fillStyle = '#fbcfe8';
+      ctx.textAlign = 'left';
+      ctx.fillText('INPUTS', panelX + 8, panelY + 13.5);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('FRM', panelX + panelW - 8, panelY + 13.5);
+
+      if (entries.length === 0) {
+        ctx.font = '10px monospace';
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.65)';
+        ctx.textAlign = 'center';
+        ctx.fillText('—', panelX + panelW / 2, panelY + headerH + 15);
+      } else {
+        for (let i = 0; i < entries.length; i++) {
+          const item = entries[i];
+          const ry = panelY + headerH + 3 + i * rowH;
+
+          if (i === 0) {
+            ctx.fillStyle = 'rgba(244, 114, 182, 0.14)';
+            ctx.fillRect(panelX + 3, ry, panelW - 6, rowH - 2);
+          }
+
+          // Direction numpad (1..9)
+          const dir = item && item.dir ? item.dir : 5;
+          const arrow = NUMPAD_ARROWS[dir] || '•';
+          ctx.font = dir === 5 ? 'bold 12px sans-serif' : 'bold 14px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = dir === 5 ? 'rgba(148, 163, 184, 0.55)' : '#f8fafc';
+          ctx.fillText(arrow, panelX + 16, ry + 14.5);
+
+          // Icones boutons
+          const btns = Array.isArray(item.buttons) ? item.buttons : [];
+          let bxCur = panelX + 31;
+          for (let b = 0; b < Math.min(3, btns.length); b++) {
+            const code = String(btns[b]).toUpperCase();
+            const st = BUTTON_STYLES[code] || { bg: '#e2e8f0', text: '#0f172a', label: code.slice(0, 2) };
+            const pillW = st.label.length > 1 ? 18 : 15;
+            ctx.fillStyle = st.bg;
+            ctx.beginPath();
+            ctx.roundRect(bxCur, ry + 3, pillW, 14, 4);
+            ctx.fill();
+            ctx.font = 'bold 8.5px sans-serif';
+            ctx.fillStyle = st.text;
+            ctx.textAlign = 'center';
+            ctx.fillText(st.label, bxCur + pillW / 2, ry + 13);
+            bxCur += pillW + 3;
+          }
+
+          // Compteur frames tenues
+          const framesHeld = Math.max(1, Number(item.frames) || 1);
+          const frameText = framesHeld > 99 ? '99+' : String(framesHeld);
+          ctx.font = 'bold 10px monospace';
+          ctx.textAlign = 'right';
+          ctx.fillStyle = i === 0 ? '#fde047' : '#cbd5e1';
+          ctx.fillText(frameText, panelX + panelW - 7, ry + 14);
+        }
+      }
+    }
+
+    // 3. Barre Frame Data bas-centre (inseree proprement entre les deux barres Super)
+    if (trainingState.showFrameData !== false && trainingState.frameData) {
+      const fd = trainingState.frameData;
+      const barW = 368;
+      const barH = 66;
+      const barX = Math.round((W - barW) / 2);
+      const barY = H - barH - 6;
+
+      ctx.fillStyle = 'rgba(13, 9, 26, 0.88)';
+      ctx.strokeStyle = 'rgba(244, 114, 182, 0.65)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(barX, barY, barW, barH, 9);
+      ctx.fill();
+      ctx.stroke();
+
+      // Ligne 1 : Nom du coup + HitLevel + S/A/R + Badge Frame Advantage (+N / -N)
+      const moveName = fd.moveName || 'IDLE';
+      const maxNameLen = 19;
+      const displayName = moveName.length > maxNameLen ? `${moveName.slice(0, maxNameLen - 1)}…` : moveName;
+
+      ctx.font = 'bold 11.5px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(displayName, barX + 10, barY + 16);
+
+      if (fd.hitLevel) {
+        const hl = String(fd.hitLevel).toUpperCase();
+        const nameW = ctx.measureText(displayName).width;
+        const hlX = barX + 14 + nameW;
+        ctx.font = 'bold 8.5px sans-serif';
+        const hlW = ctx.measureText(hl).width + 8;
+        if (hlX + hlW < barX + barW - 130) {
+          ctx.fillStyle = hl === 'LOW' ? 'rgba(56, 189, 248, 0.25)' : hl === 'OVERHEAD' || hl === 'HIGH' ? 'rgba(250, 204, 21, 0.22)' : 'rgba(244, 114, 182, 0.22)';
+          ctx.beginPath();
+          ctx.roundRect(hlX, barY + 6, hlW, 13, 4);
+          ctx.fill();
+          ctx.fillStyle = hl === 'LOW' ? '#7dd3fc' : hl === 'OVERHEAD' || hl === 'HIGH' ? '#fde047' : '#fbcfe8';
+          ctx.textAlign = 'center';
+          ctx.fillText(hl, hlX + hlW / 2, barY + 15);
+        }
+      }
+
+      // Badge Frame Advantage (+N vert / -N rouge / 0 gris)
+      const adv = Number(fd.advantage) || 0;
+      const advStr = adv > 0 ? `+${adv}f` : `${adv}f`;
+      const advColor = adv > 0 ? '#22c55e' : adv < 0 ? '#ef4444' : '#64748b';
+      const advBg = adv > 0 ? 'rgba(34, 197, 94, 0.22)' : adv < 0 ? 'rgba(239, 68, 68, 0.24)' : 'rgba(100, 116, 139, 0.22)';
+      const advW = 44;
+      const advX = barX + barW - advW - 8;
+      ctx.fillStyle = advBg;
+      ctx.strokeStyle = advColor;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(advX, barY + 5, advW, 16, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = 'bold 10.5px monospace';
+      ctx.fillStyle = adv > 0 ? '#86efac' : adv < 0 ? '#fca5a5' : '#cbd5e1';
+      ctx.textAlign = 'center';
+      ctx.fillText(advStr, advX + advW / 2, barY + 16.5);
+
+      // Resume S/A/R juste a gauche du badge Advantage
+      const startup = Math.max(0, Number(fd.startup) || 0);
+      const active = Math.max(0, Number(fd.active) || 0);
+      const recovery = Math.max(0, Number(fd.recovery) || 0);
+      const total = Math.max(startup + active + recovery, Number(fd.total) || 0);
+      ctx.font = 'bold 9.5px monospace';
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText(total > 0 ? `S${startup} A${active} R${recovery}` : 'S- A- R-', advX - 7, barY + 16);
+
+      // Ligne 2 : Timeline Pips Startup (cyan) / Active (rouge) / Recovery (bleu-violet)
+      const tlX = barX + 10;
+      const tlY = barY + 26;
+      const tlW = barW - 20;
+      const tlH = 14;
+
+      ctx.fillStyle = 'rgba(30, 22, 53, 0.9)';
+      ctx.beginPath();
+      ctx.roundRect(tlX, tlY, tlW, tlH, 4);
+      ctx.fill();
+
+      if (total > 0) {
+        const curFrame = Math.max(0, Number(fd.currentFrame) || 0);
+        const maxSlots = Math.max(total, 24);
+        const gap = total <= 42 ? 1.2 : 0.4;
+        const pipW = Math.max(1.5, (tlW - 4 - (maxSlots - 1) * gap) / maxSlots);
+
+        for (let fIdx = 0; fIdx < total; fIdx++) {
+          let col;
+          if (fIdx < startup) {
+            col = fIdx <= curFrame ? '#38bdf8' : 'rgba(56, 189, 248, 0.35)';
+          } else if (fIdx < startup + active) {
+            col = fIdx <= curFrame ? '#f43f5e' : 'rgba(244, 63, 94, 0.38)';
+          } else {
+            col = fIdx <= curFrame ? '#818cf8' : 'rgba(129, 140, 248, 0.32)';
+          }
+          const px = tlX + 2 + fIdx * (pipW + gap);
+          ctx.fillStyle = col;
+          ctx.fillRect(px, tlY + 2, pipW, tlH - 4);
+        }
+
+        // Curseur blanc sur la frame active actuelle
+        if (fd.phase && fd.phase !== 'idle' && curFrame < total) {
+          const cx = tlX + 2 + curFrame * (pipW + gap);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(cx, tlY + 1, Math.max(2, pipW), tlH - 2);
+        }
+      } else {
+        ctx.font = '9px monospace';
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
+        ctx.textAlign = 'center';
+        ctx.fillText('STARTUP · ACTIVE · RECOVERY', tlX + tlW / 2, tlY + 10);
+      }
+
+      // Ligne 3 : Combo Hits / Combo Damage / Max Damage
+      const comboHits = Number(fd.comboHits) || 0;
+      const comboDmg = Math.round(Number(fd.comboDamage) || 0);
+      const maxDmg = Math.round(Number(fd.maxDamage) || 0);
+      const lastDmg = Math.round(Number(fd.lastHitDamage) || 0);
+
+      const statY = barY + 56;
+      ctx.font = 'bold 10px monospace';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('COMBO:', barX + 10, statY);
+      ctx.fillStyle = comboHits >= 2 ? '#f472b6' : '#e2e8f0';
+      ctx.fillText(`${comboHits}H`, barX + 52, statY);
+
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('DMG:', barX + 94, statY);
+      ctx.fillStyle = comboDmg > 0 ? '#fde047' : '#e2e8f0';
+      ctx.fillText(`${comboDmg}`, barX + 124, statY);
+
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('LAST:', barX + 180, statY);
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillText(`${lastDmg}`, barX + 216, statY);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('MAX:', barX + barW - 44, statY);
+      ctx.fillStyle = '#4ade80';
+      ctx.fillText(`${maxDmg}`, barX + barW - 10, statY);
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Badge compact reseau (Rollback PvP en ligne):
+   * Affiche `ONLINE · XXms · RB: Xf` juste sous le timer central.
+   */
+  function drawNetStatsOverlay(ctx, W, H, netStats) {
+    if (!netStats) return;
+    if (netStats.visible === false) return;
+
+    const connected = Boolean(netStats.connected);
+    const ping = Math.max(0, Math.round(Number(netStats.pingMs ?? netStats.rttMs ?? 0)));
+    const rbFrames = Math.max(0, Math.round(Number(netStats.lastRollbackFrames ?? netStats.rollbackFrames ?? 0)));
+
+    const label = connected ? `ONLINE · ${ping}ms · RB: ${rbFrames}f` : 'ONLINE · CONNEXION...';
+    const dotColor = !connected
+      ? '#f59e0b'
+      : ping < 60
+        ? '#22c55e'
+        : ping < 120
+          ? '#facc15'
+          : '#ef4444';
+
+    ctx.save();
+    ctx.font = 'bold 10.5px monospace';
+    const textW = ctx.measureText(label).width;
+    const pillW = Math.max(150, textW + 30);
+    const pillH = 20;
+    const x = Math.round(W / 2 - pillW / 2);
+    const y = 68;
+
+    ctx.fillStyle = 'rgba(13, 9, 26, 0.86)';
+    ctx.strokeStyle = connected ? 'rgba(56, 189, 248, 0.72)' : 'rgba(245, 158, 11, 0.72)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(x, y, pillW, pillH, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    // Pastille d'etat
+    ctx.fillStyle = dotColor;
+    ctx.beginPath();
+    ctx.arc(x + 12, y + pillH / 2, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.textAlign = 'left';
+    ctx.fillText(label, x + 22, y + 13.5);
+    ctx.restore();
+  }
+
+  root.SF = root.SF || {};
+  root.SF.HUD = {
+    drawHUD,
+    drawSlantedBar,
+    drawHealthBar,
+    drawSuperBar,
+    drawCombo,
+    drawPhaseBanner,
+    drawSuperFlashBackdrop,
+    drawSuperFlashBanner,
+    drawDebugOverlay,
+    drawTrainingOverlay,
+    drawNetStatsOverlay,
+  };
+})(window);

@@ -823,7 +823,11 @@
           btn.className =
             'char-btn' + (ch.id === currentId ? (isP2 ? ' selected-p2' : ' selected') : '');
           const thumbSrc =
-            ch.id === 'sonya' ? 'assets/sprites/sonya_idle.png' : 'assets/sprites/ryu_idle.png';
+            ch.id === 'sonya'
+              ? 'assets/sprites/sonya_idle.png'
+              : ch.id === 'charlotte'
+                ? 'assets/sprites/charlotte_idle.png'
+                : 'assets/sprites/ryu_idle.png';
           btn.innerHTML = `
             <div class="char-btn-row">
               <img class="char-thumb" src="${thumbSrc}" alt="${ch.name}" />

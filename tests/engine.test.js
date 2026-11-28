@@ -779,3 +779,565 @@ test('27. Input Buffer (6f) : Reversal en sortie de blockstun + snapshot determi
     'Le coup mis en buffer pendant le blockstun doit sortir des la 1ere frame libre'
   );
 });
+
+// =========================================================
+// TESTS SPECIFIQUES CHARLOTTE (APOLLON · TWIN-BLADE DANCER)
+// =========================================================
+
+test('28. Charlotte : stats (940 PV, agilite), 20 coups complets et spriteTimeline non-lineaire', () => {
+  const engine = new FightEngine({ p1Char: 'charlotte', p2Char: 'ryu' });
+  skipIntro(engine);
+
+  assert.equal(engine.p1.maxHealth, 940);
+  assert.equal(engine.p1.health, 940);
+  assert.equal(engine.p1.hasNose, true);
+  assert.ok(engine.p1.walkForwardSpeed > engine.p2.walkForwardSpeed, 'Charlotte doit etre plus agile que Ryu');
+  assert.equal(engine.p1.doubleTimer, 0);
+  assert.equal(engine.p1.doubleMaxTimer, C.CHARLOTTE_DOUBLE_DURATION);
+
+  const charlotteMoves = Object.values(MOVES).filter((m) => m.id.startsWith('charlotte_'));
+  assert.equal(charlotteMoves.length, 20, 'Charlotte doit disposer exactement de 20 coups dans MOVES');
+
+  for (const m of charlotteMoves) {
+    assert.ok(typeof m.spriteAnim === 'string' && m.spriteAnim.length > 0, `${m.id} doit definir spriteAnim`);
+    assert.ok(m.bladeVisual && typeof m.bladeVisual.style === 'string', `${m.id} doit definir bladeVisual`);
+    assert.equal(
+      m.totalFrames,
+      m.startup + m.active + m.recovery,
+      `${m.id}.totalFrames doit egaler startup + active + recovery`
+    );
+    assert.ok(Array.isArray(m.spriteTimeline) && m.spriteTimeline.length >= 4, `${m.id} doit definir spriteTimeline`);
+    assert.equal(m.spriteTimeline[0].fromFrame, 0, `${m.id}.spriteTimeline doit commencer a la frame 0`);
+
+    let prevFrame = -1;
+    for (const entry of m.spriteTimeline) {
+      assert.ok(entry.fromFrame > prevFrame, `${m.id}.spriteTimeline doit etre strictement croissant`);
+      prevFrame = entry.fromFrame;
+    }
+
+    const activeEntry = m.spriteTimeline.find((e) => e.fromFrame === m.startup);
+    assert.ok(activeEntry, `${m.id} doit declencher sa pose active exactement a startup (${m.startup})`);
+  }
+});
+
+test('29. Charlotte : chaines Gatling 3 coups sur les 4 directions (Neutre, Cote, Haut anti-air, Bas glissade+trip)', () => {
+  // 29a. Neutral 1 -> 2 -> 3 + blocage du 4e coup
+  const eNeutral = new FightEngine({ p1Char: 'charlotte', p2Char: 'ryu' });
+  skipIntro(eNeutral);
+  eNeutral.p1.x = 400;
+  eNeutral.p2.x = 465;
+
+  eNeutral.step({ attackA: true }, {});
+  assert.equal(eNeutral.p1.currentMove.id, 'charlotte_neutral_1');
+  assert.equal(eNeutral.p1.gatlingChain, 1);
+  stepFrames(eNeutral, MOVES.charlotte_neutral_1.startup + MOVES.charlotte_neutral_1.hitstop + 1);
+  assert.equal(eNeutral.p1.moveConnected, true);
+
+  eNeutral.step({ attackA: true }, {});
+  assert.equal(eNeutral.p1.currentMove.id, 'charlotte_neutral_2');
+  assert.equal(eNeutral.p1.gatlingChain, 2);
+  stepFrames(eNeutral, MOVES.charlotte_neutral_2.startup + MOVES.charlotte_neutral_2.hitstop + 1);
+
+  eNeutral.step({ attackA: true }, {});
+  assert.equal(eNeutral.p1.currentMove.id, 'charlotte_neutral_3');
+  assert.equal(eNeutral.p1.gatlingChain, 3);
+  stepFrames(eNeutral, MOVES.charlotte_neutral_3.startup + MOVES.charlotte_neutral_3.hitstop + 1);
+
+  // 4e normal bloque (max 3 coups)
+  eNeutral.step({ attackA: true }, {});
+  assert.equal(eNeutral.p1.currentMove && eNeutral.p1.currentMove.id, 'charlotte_neutral_3');
+  assert.ok(eNeutral.p2.health < eNeutral.p2.maxHealth);
+
+  // 29b. Side 1 -> 2 -> 3 (longue portee)
+  const eSide = new FightEngine({ p1Char: 'charlotte', p2Char: 'ryu' });
+  skipIntro(eSide);
+  eSide.p1.x = 360;
+  eSide.p2.x = 490; // 130px
+
+  eSide.step({ right: true, attackA: true }, {});
+  assert.equal(eSide.p1.currentMove.id, 'charlotte_side_1');
+  stepFrames(eSide, MOVES.charlotte_side_1.startup + MOVES.charlotte_side_1.hitstop + 1);
+  assert.equal(eSide.p1.moveConnected, true);
+
+  eSide.step({ right: true, attackA: true }, {});
+  assert.equal(eSide.p1.currentMove.id, 'charlotte_side_2');
+  stepFrames(eSide, MOVES.charlotte_side_2.startup + MOVES.charlotte_side_2.hitstop + 1);
+  assert.equal(eSide.p1.moveConnected, true);
+
+  eSide.step({ right: true, attackA: true }, {});
+  assert.equal(eSide.p1.currentMove.id, 'charlotte_side_3');
+  stepFrames(eSide, MOVES.charlotte_side_3.startup + MOVES.charlotte_side_3.hitstop + 1);
+  assert.equal(eSide.p1.moveConnected, true);
+
+  // 29c. Up 1 -> 2 -> 3 (Pirouette anti-air + launch knockdown sur coup 3)
+  const eUp = new FightEngine({ p1Char: 'charlotte', p2Char: 'ryu' });
+  skipIntro(eUp);
+  eUp.p1.x = 400;
+  eUp.p2.x = 460;
+
+  eUp.step({ up: true, noUpJump: true, attackA: true }, {});
+  assert.equal(eUp.p1.currentMove.id, 'charlotte_up_1');
+  stepFrames(eUp, MOVES.charlotte_up_1.startup + MOVES.charlotte_up_1.hitstop + 1);
+
+  eUp.step({ up: true, noUpJump: true, attackA: true }, {});
+  assert.equal(eUp.p1.currentMove.id, 'charlotte_up_2');
+  stepFrames(eUp, MOVES.charlotte_up_2.startup + MOVES.charlotte_up_2.hitstop + 1);
+
+  eUp.step({ up: true, noUpJump: true, attackA: true }, {});
+  assert.equal(eUp.p1.currentMove.id, 'charlotte_up_3');
+  stepFrames(eUp, MOVES.charlotte_up_3.startup + MOVES.charlotte_up_3.hitstop + 1);
+  assert.equal(eUp.p2.state, STATE.KNOCKDOWN, 'Pirouette Finale 3 doit projeter en knockdown');
+  assert.equal(eUp.p2.grounded, false, 'Pirouette Finale 3 doit lancer l adversaire en l air');
+
+  // 29d. Down 1 (glissade low bat garde debout + tripKnockdownDelay) et Down 1 -> 2 -> 3 (knockdown)
+  const eTrip = new FightEngine({ p1Char: 'charlotte', p2Char: 'ryu' });
+  skipIntro(eTrip);
+  eTrip.p1.x = 380;
+  eTrip.p2.x = 480;
+  const startX = eTrip.p1.x;
+
+  const evLow = [];
+  evLow.push(...eTrip.step({ down: true, attackA: true }, { right: true }));
+  assert.equal(eTrip.p1.currentMove.id, 'charlotte_down_1');
+  evLow.push(...stepFrames(eTrip, MOVES.charlotte_down_1.startup + MOVES.charlotte_down_1.hitstop + 2, {}, { right: true }));
+  assert.ok(evLow.some((e) => e.type === 'hit'), 'Slide Sweep 1 (low) doit battre la garde debout');
+  assert.ok(eTrip.p1.x > startX, 'Slide Sweep 1 doit avancer en glissade');
+
+  // Sans enchainement, tripKnockdownDelay declenche le knockdown
+  stepFrames(eTrip, 16);
+  assert.equal(eTrip.p2.state, STATE.KNOCKDOWN, 'Slide Sweep 1 seul doit faire tomber apres tripKnockdownDelay');
+
+  // Chaine complete Down 1 -> 2 -> 3
+  const eDown3 = new FightEngine({ p1Char: 'charlotte', p2Char: 'ryu' });
+  skipIntro(eDown3);
+  eDown3.p1.x = 380;
+  eDown3.p2.x = 465;
+
+  eDown3.step({ down: true, attackA: true }, {});
+  assert.equal(eDown3.p1.currentMove.id, 'charlotte_down_1');
+  stepFrames(eDown3, MOVES.charlotte_down_1.startup + MOVES.charlotte_down_1.hitstop + 1);
+
+  eDown3.step({ down: true, attackA: true }, {});
+  assert.equal(eDown3.p1.currentMove.id, 'charlotte_down_2');
+  stepFrames(eDown3, MOVES.charlotte_down_2.startup + MOVES.charlotte_down_2.hitstop + 1);
+
+  eDown3.step({ down: true, attackA: true }, {});
+  assert.equal(eDown3.p1.currentMove.id, 'charlotte_down_3');
+  stepFrames(eDown3, MOVES.charlotte_down_3.startup + MOVES.charlotte_down_3.hitstop + 1);
+  assert.equal(eDown3.p2.state, STATE.KNOCKDOWN, 'Slide Finale 3 doit provoquer un knockdown immediat');
+});
+
+test('30. Charlotte Special Neutre (Double Estoc) : Guard Break debout/accroupi + regle lame en vol / Duo', () => {
+  // 30a. Brise-Garde contre garde debout
+  const eStand = new FightEngine({ p1Char: 'charlotte', p2Char: 'ryu' });
+  skipIntro(eStand);
+  eStand.p1.x = 360;
+  eStand.p2.x = 480;
+
+  const evStand = [];
+  evStand.push(...eStand.step({ special: true }, { right: true }));
+  assert.equal(eStand.p1.currentMove && eStand.p1.currentMove.id, 'charlotte_special_pierce');
+  evStand.push(...stepFrames(eStand, 26, {}, { right: true }));
+
+  assert.ok(evStand.some((e) => e.type === 'guard_break'), 'Double Estoc doit emettre guard_break contre garde debout');
+  assert.ok(evStand.some((e) => e.type === 'hit'), 'Double Estoc doit infliger un hit malgre la garde debout');
+  assert.equal(eStand.p2.health, eStand.p2.maxHealth - MOVES.charlotte_special_pierce.damage);
+  assert.equal(eStand.p2.state, STATE.KNOCKDOWN);
+
+  // 30b. Brise-Garde contre garde accroupie
+  const eCrouch = new FightEngine({ p1Char: 'charlotte', p2Char: 'ryu' });
+  skipIntro(eCrouch);
+  eCrouch.p1.x = 360;
+  eCrouch.p2.x = 480;
+
+  const evCrouch = [];
+  evCrouch.push(...eCrouch.step({ special: true }, { down: true, right: true }));
+  evCrouch.push(...stepFrames(eCrouch, 26, {}, { down: true, right: true }));
+  assert.ok(evCrouch.some((e) => e.type === 'guard_break'), 'Double Estoc doit emettre guard_break contre garde basse');
+  assert.equal(eCrouch.p2.health, eCrouch.p2.maxHealth - MOVES.charlotte_special_pierce.damage);
+
+  // 30c. Bloque hors Duo quand une demi-lame est en vol, autorise pendant Duo
+  const eRule = new FightEngine({ p1Char: 'charlotte', p2Char: 'ryu' });
+  skipIntro(eRule);
+  eRule.p1.x = 200;
+  eRule.p2.x = 850;
+
+  // Lancer Boomerang (30 frames total, projectile actif plus longtemps)
+  eRule.step({ right: true, special: true }, {});
+  stepFrames(eRule, 31);
+  assert.equal(eRule.hasActiveBladeProjectile('p1'), true, 'Le Boomerang doit etre en vol');
+  assert.equal(eRule.p1.state, STATE.IDLE);
+
+  // Hors Duo : Double Estoc bloque !
+  eRule.step({ special: true }, {});
+  assert.equal(eRule.p1.currentMove, null, 'Double Estoc doit etre bloque hors Duo tant qu une lame vole');
+
+  // Relacher puis activer Duo (doubleTimer > 0) : Double Estoc autorise meme avec lame en vol !
+  eRule.step({}, {});
+  eRule.p1.doubleTimer = 300;
+  assert.equal(eRule.hasActiveBladeProjectile('p1'), true);
+  eRule.step({ special: true }, {});
+  assert.equal(
+    eRule.p1.currentMove && eRule.p1.currentMove.id,
+    'charlotte_special_pierce',
+    'Double Estoc doit etre autorise pendant Duo meme avec une lame en vol'
+  );
+});
+
+test('31. Charlotte Special Cote (Boomerang) : aller-retour, double hit, limite 1 actif', () => {
+  const engine = new FightEngine({ p1Char: 'charlotte', p2Char: 'ryu' });
+  skipIntro(engine);
+  engine.p1.x = 260;
+  engine.p2.x = 460;
+
+  const ev = [];
+  ev.push(...engine.step({ right: true, special: true }, {}));
+  assert.equal(engine.p1.currentMove && engine.p1.currentMove.id, 'charlotte_special_boomerang');
+
+  // Avancer jusqu'au spawn du projectile
+  ev.push(...stepFrames(engine, 12));
+  assert.ok(ev.some((e) => e.type === 'blade_throw' && e.kind === 'blade_boomerang'));
+  assert.equal(engine.projectiles.length, 1);
+  assert.equal(engine.projectiles[0].phase, 'out');
+
+  // Attendre fin recovery (en incluant hitstop du 1er hit) et tenter un 2e Boomerang pendant que le 1er vole -> bloque !
+  while (engine.p1.state !== STATE.IDLE) {
+    ev.push(...engine.step({}, {}));
+  }
+  assert.equal(engine.hasActiveProjectileKind('p1', 'blade_boomerang'), true);
+  engine.step({ right: true, special: true }, {});
+  assert.equal(engine.p1.currentMove, null, 'Impossible de lancer un 2e Boomerang tant que le 1er est actif');
+
+  // Verifier le passage en phase 'return' et le double hit
+  let sawReturn = false;
+  for (let i = 0; i < 90; i++) {
+    const stepEv = engine.step({}, {});
+    ev.push(...stepEv);
+    if (engine.projectiles[0] && engine.projectiles[0].phase === 'return') {
+      sawReturn = true;
+    }
+  }
+  assert.equal(sawReturn, true, 'Le Boomerang doit passer en phase return');
+  const hits = ev.filter((e) => e.type === 'hit' && e.attackerId === 'p1');
+  assert.equal(hits.length, 2, 'Le Boomerang doit pouvoir toucher 2 fois (aller + retour)');
+  assert.equal(engine.projectiles.length, 0, 'Le Boomerang doit disparaitre apres 2 hits ou retour en main');
+
+  // Test retour pur en main sans cible
+  const eCatch = new FightEngine({ p1Char: 'charlotte', p2Char: 'ryu' });
+  skipIntro(eCatch);
+  eCatch.p1.x = 200;
+  eCatch.p2.x = 900;
+  eCatch.step({ right: true, special: true }, {});
+  let sawCatchReturn = false;
+  for (let i = 0; i < 90; i++) {
+    eCatch.step({}, {});
+    if (eCatch.projectiles[0] && eCatch.projectiles[0].phase === 'return') sawCatchReturn = true;
+  }
+  assert.equal(sawCatchReturn, true, 'Le Boomerang sans cible doit faire demi-tour');
+  assert.equal(eCatch.projectiles.length, 0, 'Le Boomerang doit etre rattrape par Charlotte');
+});
+
+test('32. Charlotte Special Bas (Contre) : pare melee -> Riposte 2 hits invuln, pare projectile +12 jauge, battu par Super', () => {
+  // 32a. Parade melee -> charlotte_counter_riposte (invulnerable, 2 hits, knockdown)
+  const eMelee = new FightEngine({ p1Char: 'charlotte', p2Char: 'ryu' });
+  skipIntro(eMelee);
+  eMelee.p1.x = 400;
+  eMelee.p2.x = 465;
+
+  const evMelee = [];
+  evMelee.push(...eMelee.step({ down: true, special: true }, { heavy: true }));
+  assert.equal(eMelee.p1.currentMove && eMelee.p1.currentMove.id, 'charlotte_special_counter');
+
+  // Avancer jusqu'a la parade (startup heavy Ryu = 9, counter window = [3, 21))
+  let triggeredRiposte = false;
+  let riposteInvuln = false;
+  for (let i = 0; i < 45; i++) {
+    evMelee.push(...eMelee.step({}, {}));
+    if (eMelee.p1.currentMove && eMelee.p1.currentMove.id === 'charlotte_counter_riposte') {
+      triggeredRiposte = true;
+      if (eMelee.p1.invulnFrames > 0) riposteInvuln = true;
+    }
+  }
+
+  assert.ok(evMelee.some((e) => e.type === 'counter_parry'), 'Le Contre doit emettre counter_parry contre une melee');
+  assert.equal(triggeredRiposte, true, 'Le Contre doit lancer charlotte_counter_riposte');
+  assert.equal(riposteInvuln, true, 'charlotte_counter_riposte doit conferer des frames d invulnerabilite');
+  assert.equal(eMelee.p1.health, eMelee.p1.maxHealth, 'Charlotte ne doit subir aucun degat lors d un contre reussi');
+  const riposteHits = evMelee.filter((e) => e.type === 'hit' && e.attackerId === 'p1');
+  assert.equal(riposteHits.length, 2, 'charlotte_counter_riposte doit infliger exactement 2 hits');
+  assert.equal(eMelee.p2.state, STATE.KNOCKDOWN, 'La riposte doit mettre l adversaire au sol');
+
+  // 32b. Parade projectile non-Super (Hadouken) -> detruit le projectile + gain +12 jauge
+  const eProj = new FightEngine({ p1Char: 'charlotte', p2Char: 'ryu' });
+  skipIntro(eProj);
+  eProj.p1.x = 300;
+  eProj.p2.x = 500;
+  eProj.p1.meter = 20;
+
+  eProj.step({}, { special: true }); // Ryu lance Hadouken (startup 13)
+  stepFrames(eProj, 16); // Hadouken en vol
+  assert.equal(eProj.projectiles.length, 1);
+
+  const meterBefore = eProj.p1.meter;
+  const evProj = [];
+  evProj.push(...eProj.step({ down: true, special: true }, {}));
+  const meterAfterWhiff = eProj.p1.meter; // +4 meterGainWhiff
+  evProj.push(...stepFrames(eProj, 16));
+
+  assert.ok(evProj.some((e) => e.type === 'projectile_parry'), 'Le Contre doit parer un projectile non-Super');
+  assert.equal(eProj.projectiles.length, 0, 'Le projectile pare doit etre detruit');
+  assert.equal(eProj.p1.meter, meterAfterWhiff + 12, 'La parade de projectile doit accorder +12 de jauge');
+  assert.ok(eProj.p1.meter >= meterBefore + 12);
+  assert.equal(eProj.p1.health, eProj.p1.maxHealth);
+
+  // 32c. Ne pare PAS un Super Art (Super Hadouken projectile ET Love Song Finale melee)
+  const eSuperProj = new FightEngine({ p1Char: 'charlotte', p2Char: 'ryu' });
+  skipIntro(eSuperProj);
+  eSuperProj.p1.x = 300;
+  eSuperProj.p2.x = 500;
+  eSuperProj.p2.meter = 100;
+
+  eSuperProj.step({}, { super: true });
+  stepFrames(eSuperProj, MOVES.super_beam.superFlashFrames + MOVES.super_beam.startup + 2);
+  assert.equal(eSuperProj.projectiles.length, 1);
+  assert.equal(eSuperProj.projectiles[0].isSuper, true);
+
+  const evSupP = [];
+  evSupP.push(...eSuperProj.step({ down: true, special: true }, {}));
+  evSupP.push(...stepFrames(eSuperProj, 18));
+  assert.ok(!evSupP.some((e) => e.type === 'projectile_parry'), 'Le Contre ne doit PAS parer un Super projectile');
+  assert.ok(eSuperProj.p1.health < eSuperProj.p1.maxHealth, 'Charlotte doit subir le Super projectile');
+
+  const eSuperMelee = new FightEngine({ p1Char: 'charlotte', p2Char: 'sonya' });
+  skipIntro(eSuperMelee);
+  eSuperMelee.p1.x = 360;
+  eSuperMelee.p2.x = 460;
+  eSuperMelee.p2.meter = 100;
+
+  eSuperMelee.step({}, { super: true });
+  stepFrames(eSuperMelee, MOVES.sonya_super_love_song.superFlashFrames + 2);
+  const evSupM = [];
+  evSupM.push(...eSuperMelee.step({ down: true, special: true }, {}));
+  evSupM.push(...stepFrames(eSuperMelee, 20));
+  assert.ok(!evSupM.some((e) => e.type === 'counter_parry'), 'Le Contre ne doit PAS parer un Super Art melee');
+  assert.ok(eSuperMelee.p1.health < eSuperMelee.p1.maxHealth, 'Charlotte doit subir le Super Art melee');
+});
+
+test('33. Charlotte Special Haut (Lame Celeste) : rise -> lock -> dive + utilisable 1x en l air par saut', () => {
+  // 33a. Phases rise -> lock -> dive au sol + impact
+  const engine = new FightEngine({ p1Char: 'charlotte', p2Char: 'ryu' });
+  skipIntro(engine);
+  engine.p1.x = 300;
+  engine.p2.x = 520;
+
+  const ev = [];
+  ev.push(...engine.step({ up: true, noUpJump: true, special: true }, {}));
+  assert.equal(engine.p1.currentMove && engine.p1.currentMove.id, 'charlotte_special_sky_blade');
+
+  let sawRise = false;
+  let sawLock = false;
+  let sawDive = false;
+  for (let i = 0; i < 65; i++) {
+    ev.push(...engine.step({}, {}));
+    const p = engine.projectiles.find((pr) => pr.kind === 'blade_homing');
+    if (p) {
+      if (p.phase === 'rise') sawRise = true;
+      if (p.phase === 'lock') sawLock = true;
+      if (p.phase === 'dive') sawDive = true;
+    }
+  }
+
+  assert.ok(ev.some((e) => e.type === 'blade_throw' && e.kind === 'blade_homing'));
+  assert.equal(sawRise, true, 'Lame Celeste doit passer en phase rise');
+  assert.equal(sawLock, true, 'Lame Celeste doit passer en phase lock');
+  assert.equal(sawDive, true, 'Lame Celeste doit passer en phase dive');
+  assert.ok(ev.some((e) => e.type === 'hit' && e.attackerId === 'p1'), 'Lame Celeste doit plonger sur l adversaire et toucher');
+  assert.equal(engine.p2.health, engine.p2.maxHealth - MOVES.charlotte_special_sky_blade.damage);
+
+  // 33b. Utilisable 1x en l'air par saut (puis reinitialise a l'atterrissage)
+  const eAir = new FightEngine({ p1Char: 'charlotte', p2Char: 'ryu' });
+  skipIntro(eAir);
+  eAir.p1.x = 260;
+  eAir.p2.x = 640;
+
+  eAir.step({ jump: true, noUpJump: true }, {});
+  stepFrames(eAir, 5);
+  assert.equal(eAir.p1.grounded, false);
+  assert.equal(eAir.p1.airSpecialUpUsed, false);
+
+  eAir.step({ up: true, special: true }, {});
+  assert.equal(eAir.p1.currentMove && eAir.p1.currentMove.id, 'charlotte_special_sky_blade');
+  assert.equal(eAir.p1.airSpecialUpUsed, true, 'airSpecialUpUsed doit passer a true apres 1 usage en l air');
+
+  // Forcer une 2e tentative en plein air avant atterrissage -> bloquee !
+  eAir.p1.state = STATE.JUMP;
+  eAir.p1.currentMove = null;
+  eAir.p1.grounded = false;
+  eAir.p1.y = C.GROUND_Y - 120;
+  eAir.p1.vy = -4;
+  eAir.projectiles = [];
+  eAir.step({}, {}); // relacher
+  eAir.step({ up: true, special: true }, {});
+  assert.equal(eAir.p1.currentMove, null, 'Lame Celeste ne doit pas pouvoir etre relancee une 2e fois dans le meme saut');
+
+  // Atterrir -> airSpecialUpUsed se reinitialise
+  stepFrames(eAir, 40);
+  assert.equal(eAir.p1.grounded, true);
+  assert.equal(eAir.p1.airSpecialUpUsed, false, 'airSpecialUpUsed doit se reinitialiser a l atterrissage');
+});
+
+test('34. Charlotte Super Art (Sync Duo : Charles 10s) : 100 jauge, 600f, encerclement, +4f duo_sync_hit, 0.2x pushback, expiration', () => {
+  // 34a. Sans 100 jauge, ne se declenche pas
+  const engine = new FightEngine({ p1Char: 'charlotte', p2Char: 'ryu' });
+  skipIntro(engine);
+  engine.p1.x = 360;
+  engine.p2.x = 580; // hors hitbox super pour tester l'attaque melee separement
+  engine.p1.meter = 80;
+
+  engine.step({ super: true }, {});
+  assert.equal(engine.p1.currentMove, null);
+  engine.step({}, {});
+
+  // 34b. Avec 100 jauge -> consomme 100, super_flash, duo_spawn, doubleTimer === 600
+  engine.p1.meter = 100;
+  const evSuper = [];
+  evSuper.push(...engine.step({ super: true }, {}));
+  assert.equal(engine.p1.currentMove && engine.p1.currentMove.id, 'charlotte_super_duo');
+  assert.equal(engine.p1.meter, 0);
+  assert.ok(evSuper.some((e) => e.type === 'super_flash'));
+
+  evSuper.push(...stepFrames(engine, MOVES.charlotte_super_duo.superFlashFrames + MOVES.charlotte_super_duo.startup));
+  assert.ok(evSuper.some((e) => e.type === 'duo_spawn'), 'Sync Duo doit emettre duo_spawn a startup');
+  assert.equal(engine.p1.doubleTimer, 600, 'doubleTimer doit etre initialise a exactement 600 frames (10s)');
+
+  // Finir la recovery du super
+  stepFrames(engine, 25);
+  assert.equal(engine.p1.state, STATE.IDLE);
+
+  // 34c. Encerclement sandwich + 0.2x pushback sur le 1er hit + 2e hit miroir +4f (duo_sync_hit)
+  engine.p1.x = 400;
+  engine.p2.x = 465;
+
+  // Comparaison de pushback sans Duo (baseline)
+  const eBase = new FightEngine({ p1Char: 'charlotte', p2Char: 'ryu' });
+  skipIntro(eBase);
+  eBase.p1.x = 400;
+  eBase.p2.x = 465;
+  eBase.step({ attackA: true }, {});
+  stepFrames(eBase, MOVES.charlotte_neutral_1.startup);
+  const baseVx = eBase.p2.vx;
+
+  const hpBefore = engine.p2.health;
+  const evDuoAtk = [];
+  evDuoAtk.push(...engine.step({ attackA: true }, {}));
+
+  // Pendant l'attaque melee, Charles encercle derriere P2 (doubleAttacking === true)
+  let sawEncirclement = false;
+  let firstHitVx = null;
+  let firstHitFrame = null;
+  let syncHitFrame = null;
+  for (let i = 0; i < 24; i++) {
+    const stepEv = engine.step({}, {});
+    evDuoAtk.push(...stepEv);
+    if (engine.p1.doubleAttacking && engine.p1.doubleX > engine.p2.x) {
+      sawEncirclement = true;
+    }
+    if (firstHitVx === null && stepEv.some((e) => e.type === 'hit')) {
+      firstHitVx = engine.p2.vx;
+      firstHitFrame = engine.p1.stateFrame;
+    }
+    if (syncHitFrame === null && stepEv.some((e) => e.type === 'duo_sync_hit')) {
+      syncHitFrame = engine.p1.stateFrame;
+    }
+  }
+
+  assert.equal(sawEncirclement, true, 'Charles doit encercler derriere l adversaire (doubleAttacking && doubleX > opp.x)');
+  assert.ok(firstHitVx !== null && Math.abs(firstHitVx - baseVx * 0.2) < 0.05, `Le 1er hit en Duo doit reduire le pushback a 0.2x (got ${firstHitVx}, expected ${baseVx * 0.2})`);
+  assert.equal(syncHitFrame - firstHitFrame, 4, 'Le duo_sync_hit de Charles doit survenir exactement 4 frames logiques apres le 1er hit');
+  const duoHits = evDuoAtk.filter((e) => e.type === 'hit' && e.attackerId === 'p1');
+  assert.equal(duoHits.length, 2, 'Une attaque melee en Duo doit infliger 2 hits (Charlotte + Charles miroir)');
+  assert.ok(engine.p2.health < hpBefore - MOVES.charlotte_neutral_1.damage, 'Le hit miroir doit infliger des degats supplementaires');
+
+  // 34d. Expiration propre a doubleTimer === 0
+  const remaining = engine.p1.doubleTimer;
+  stepFrames(engine, remaining + 2);
+  assert.equal(engine.p1.doubleTimer, 0, 'doubleTimer doit expirer proprement a 0');
+  assert.equal(engine.p1.doubleAttacking, false, 'doubleAttacking doit repasser a false a l expiration');
+});
+
+test('35. Charlotte : Determinisme & saveState()/loadState() Rollback Netcode avec Duo, Boomerang, Lame Celeste et Contre', () => {
+  const engine = new FightEngine({ p1Char: 'charlotte', p2Char: 'charlotte' });
+  skipIntro(engine);
+
+  // Preparer un etat riche : P1 en Duo 10s + Boomerang en vol + P2 Lame Celeste en phase lock/dive + Contre
+  engine.p1.x = 260;
+  engine.p2.x = 620;
+  engine.p1.meter = 100;
+
+  // P1 active Sync Duo puis termine sa recovery
+  engine.step({ super: true }, {});
+  stepFrames(engine, MOVES.charlotte_super_duo.superFlashFrames + MOVES.charlotte_super_duo.totalFrames + 2);
+  assert.ok(engine.p1.doubleTimer > 500, 'P1 doit avoir Duo actif');
+
+  // P1 lance Boomerang, P2 lance Lame Celeste -> capturer pendant Boomerang en vol & Lame Celeste en lock
+  engine.step({ right: true, special: true }, { up: true, noUpJump: true, special: true });
+  stepFrames(engine, 23); // startup 8 + rise 14 = 22 -> phase 'lock'
+  assert.ok(engine.hasActiveProjectileKind('p1', 'blade_boomerang'), 'Boomerang P1 doit etre en vol');
+  const p2Sky = engine.projectiles.find((p) => p.ownerId === 'p2' && p.kind === 'blade_homing');
+  assert.ok(p2Sky, 'Lame Celeste P2 doit etre en vol');
+  assert.equal(p2Sky.phase, 'lock', 'Lame Celeste P2 doit etre en phase lock au moment du snapshot');
+
+  const snap = engine.saveState();
+  assert.ok(snap.p1.doubleTimer > 0);
+  assert.ok(snap.projectiles.length >= 2);
+
+  const script = [
+    [{ right: true, attackA: true }, { down: true, special: true }],
+    [{ right: true }, { left: true, attackA: true }],
+    [{ special: true }, { dodge: true, left: true }],
+    [{ down: true, attackA: true }, { right: true, special: true }],
+    [{ up: true, noUpJump: true, attackA: true }, { left: true }],
+  ];
+
+  // Branche A : avancer 60 frames
+  for (let i = 0; i < 60; i++) {
+    const pair = script[Math.floor(i / 12) % script.length];
+    engine.step(pair[0], pair[1]);
+  }
+  const stateAfterA = engine.saveState();
+
+  // Rollback vers snap puis re-simuler les memes 60 frames (Branche B)
+  engine.loadState(snap);
+  for (let i = 0; i < 60; i++) {
+    const pair = script[Math.floor(i / 12) % script.length];
+    engine.step(pair[0], pair[1]);
+  }
+  const stateAfterB = engine.saveState();
+
+  assert.deepEqual(
+    stateAfterB,
+    stateAfterA,
+    'Rollback loadState + resimulation avec Duo, Boomerang, Lame Celeste et Contre doit etre 100% deterministe'
+  );
+});
+
+test('36. IA PvE Charlotte : simulation complete sans erreur sur easy, normal et hard (vs Sonya & miroir)', () => {
+  for (const diff of ['easy', 'normal', 'hard']) {
+    for (const p2Char of ['sonya', 'charlotte']) {
+      const engine = new FightEngine({ p1Char: 'charlotte', p2Char });
+      const ai1 = new FighterAI('p1', diff);
+      const ai2 = new FighterAI('p2', diff);
+
+      for (let i = 0; i < 600; i++) {
+        const in1 = ai1.getInput(engine);
+        const in2 = ai2.getInput(engine);
+        engine.step(in1, in2);
+      }
+
+      assert.ok(Number.isFinite(engine.p1.x) && Number.isFinite(engine.p1.y));
+      assert.ok(Number.isFinite(engine.p2.x) && Number.isFinite(engine.p2.y));
+      assert.ok(engine.p1.health >= 0 && engine.p1.health <= engine.p1.maxHealth);
+      assert.ok(engine.p2.health >= 0 && engine.p2.health <= engine.p2.maxHealth);
+    }
+  }
+});

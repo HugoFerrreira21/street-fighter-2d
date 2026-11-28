@@ -27,6 +27,7 @@
       cornerEscapeChance: 0.15,
       whiffPunishChance: 0.12,
       cloudMixupChance: 0.25,
+      counterChance: 0.14,
     },
     normal: {
       reactionEvery: 7,
@@ -42,6 +43,7 @@
       cornerEscapeChance: 0.55,
       whiffPunishChance: 0.48,
       cloudMixupChance: 0.62,
+      counterChance: 0.42,
     },
     hard: {
       reactionEvery: 3,
@@ -57,6 +59,7 @@
       cornerEscapeChance: 0.85,
       whiffPunishChance: 0.82,
       cloudMixupChance: 0.88,
+      counterChance: 0.72,
     },
   };
 
@@ -95,6 +98,22 @@
       const towards = self.facing === 1 ? 'right' : 'left';
       const away = self.facing === 1 ? 'left' : 'right';
       const isSonya = self.charId === 'sonya';
+      const isCharlotte = self.charId === 'charlotte';
+      const hasBoomerang =
+        isCharlotte &&
+        typeof engine.hasActiveProjectileKind === 'function' &&
+        engine.hasActiveProjectileKind(self.id, 'blade_boomerang');
+      const hasSkyBlade =
+        isCharlotte &&
+        typeof engine.hasActiveProjectileKind === 'function' &&
+        engine.hasActiveProjectileKind(self.id, 'blade_homing');
+      const canUsePierce =
+        isCharlotte &&
+        (self.doubleTimer > 0 ||
+          !(
+            typeof engine.hasActiveBladeProjectile === 'function' &&
+            engine.hasActiveBladeProjectile(self.id)
+          ));
       const prev = self.prevInput || emptyInput();
 
       const inLeftCorner = self.x < C.STAGE_LEFT + 140;
@@ -192,8 +211,76 @@
           }
         }
 
+        // 1a-bis. Charlotte Gatling 3 coups + Cancel Boomerang / Estoc / Lame Celeste / Super Duo
+        if (isCharlotte && m.category === 'normal') {
+          const chain = self.gatlingChain || 1;
+
+          if (
+            m.cancelable &&
+            (chain >= C.GATLING_MAX_CHAIN || (chain === 2 && this.gatlingPlan === 'early_cancel'))
+          ) {
+            if (
+              self.meter >= 100 &&
+              self.doubleTimer <= 0 &&
+              dist < 250 &&
+              !prev.super &&
+              Math.random() < p.superChance
+            ) {
+              input.super = true;
+              this.gatlingPlan = null;
+              return input;
+            }
+            if (!prev.special && Math.random() < p.cancelChance) {
+              if (
+                opp.state === STATE.BLOCKSTUN &&
+                dist < 175 &&
+                canUsePierce &&
+                Math.random() < 0.7
+              ) {
+                input.special = true; // Double Estoc Brise-Garde !
+                this.gatlingPlan = null;
+                return input;
+              }
+              if (!hasBoomerang && Math.random() < 0.62) {
+                input[towards] = true;
+                input.special = true; // Boomerang cancel
+                this.gatlingPlan = null;
+                return input;
+              }
+              if (!hasSkyBlade) {
+                input.up = true;
+                input.noUpJump = true;
+                input.special = true; // Lame Celeste cancel
+                this.gatlingPlan = null;
+                return input;
+              }
+            }
+          }
+
+          if (chain > 0 && chain < C.GATLING_MAX_CHAIN) {
+            if (this.gatlingPlan === null) {
+              this.gatlingPlan = this._pickCharlotteGatlingPlan(m, dist, self, opp, p);
+            }
+
+            if (this.gatlingPlan && this.gatlingPlan !== 'none') {
+              if (prev.attackA) {
+                input.noUpJump = true;
+                return input;
+              }
+
+              const nextDir = this._nextCharlotteGatlingDir(this.gatlingPlan, chain, dist, opp);
+              input.attackA = true;
+              input.noUpJump = true;
+              if (nextDir === 'side') input[towards] = true;
+              else if (nextDir === 'down') input.down = true;
+              else if (nextDir === 'up') input.up = true;
+              return input;
+            }
+          }
+        }
+
         // 1b. Cancel 2-in-1 classique (Ryu ou normal cancelable)
-        if (!isSonya && m.cancelable && Math.random() < p.cancelChance) {
+        if (!isSonya && !isCharlotte && m.cancelable && Math.random() < p.cancelChance) {
           if (self.meter >= 100 && !prev.super && Math.random() < p.superChance) {
             input.super = true;
             return input;
@@ -235,12 +322,18 @@
       const projectiles = engine.projectiles || [];
       const incomingProj = projectiles.find((proj) => {
         if (proj.ownerId === self.id) return false;
+        if (proj.kind === 'blade_homing') {
+          return (
+            proj.phase === 'dive' &&
+            Math.hypot(proj.x - self.x, proj.y - (self.y - 70)) < 210
+          );
+        }
         const movingTowardSelf =
           (proj.vx > 0 && proj.x < self.x) || (proj.vx < 0 && proj.x > self.x);
         return movingTowardSelf && Math.abs(proj.x - self.x) < 185;
       });
 
-      // 4. Defense aerienne : Air Dodge ou Spotlight Grapple aerien hors des situations defavorables
+      // 4. Defense aerienne : Air Dodge, Spotlight Grapple ou Lame Celeste aerienne
       if (!self.grounded && self.state === STATE.JUMP) {
         const oppThreatAir =
           (oppAttacking && dist < 165) ||
@@ -278,9 +371,27 @@
           }
         }
 
+        // Charlotte en l'air : Lame Celeste aerienne (1x/saut) a mi-distance
+        if (
+          isCharlotte &&
+          !self.airSpecialUpUsed &&
+          !hasSkyBlade &&
+          !prev.special &&
+          dist > 115 &&
+          dist < 340 &&
+          self.vy < 4 &&
+          engine.frame % p.reactionEvery === 0 &&
+          Math.random() < p.fireballChance
+        ) {
+          input.up = true;
+          input.special = true;
+          this.cooldown = 20;
+          return input;
+        }
+
         // Attaque aerienne pendant un jump-in vers l'adversaire
         if (self.vy > 0 && dist < 145 && !prev.heavy && !prev.attackA) {
-          if (isSonya) {
+          if (isSonya || isCharlotte) {
             input.attackA = true;
             input[towards] = true;
           } else {
@@ -290,9 +401,22 @@
         }
       }
 
-      // 5. Reaction aux projectiles au sol : Roulade a travers / Saut par-dessus / Garde classique
+      // 5. Reaction aux projectiles au sol : Contre (Charlotte) / Roulade / Saut / Garde classique
       if (incomingProj && isFreeGround) {
         const projDist = Math.abs(incomingProj.x - self.x);
+        if (
+          isCharlotte &&
+          !incomingProj.isSuper &&
+          projDist < 130 &&
+          !prev.special &&
+          this.cooldown === 0 &&
+          Math.random() < p.counterChance
+        ) {
+          input.down = true;
+          input.special = true; // Posture de Contre -> destruction +12 jauge !
+          this.cooldown = 16;
+          return input;
+        }
         if (
           projDist < 145 &&
           !prev.dodge &&
@@ -373,10 +497,10 @@
         engine.frame % Math.max(1, Math.floor(p.reactionEvery / 2)) === 0 &&
         Math.random() < p.whiffPunishChance
       ) {
-        return this._buildWhiffPunish(input, isSonya, dist, towards, self, engine, p, prev);
+        return this._buildWhiffPunish(input, isSonya, isCharlotte, dist, towards, self, engine, p, prev);
       }
 
-      // 8. Reaction defensive aux attaques adverses actives/startup (Garde classique ou Roulade)
+      // 8. Reaction defensive aux attaques adverses actives/startup (Contre Charlotte, Garde ou Roulade)
       const oppThreatening =
         oppAttacking &&
         opp.stateFrame < opp.currentMove.startup + opp.currentMove.active;
@@ -386,6 +510,19 @@
         isFreeGround &&
         engine.frame % p.reactionEvery === 0
       ) {
+        if (
+          isCharlotte &&
+          dist < 160 &&
+          opp.currentMove.category !== 'super' &&
+          !prev.special &&
+          this.cooldown === 0 &&
+          Math.random() < p.counterChance
+        ) {
+          input.down = true;
+          input.special = true; // Posture de Contre reactive contre melee !
+          this.cooldown = 18;
+          return input;
+        }
         if (
           isCornered &&
           dist < 120 &&
@@ -419,6 +556,22 @@
               this.cooldown = 14;
               return input;
             }
+          } else if (isCharlotte) {
+            // Pirouette anti-air (Normal Haut) ou Lame Celeste (Special Haut)
+            if (dist < 115 && !prev.attackA && Math.random() < 0.7) {
+              input.up = true;
+              input.noUpJump = true;
+              input.attackA = true;
+              this.cooldown = 14;
+              return input;
+            }
+            if (!hasSkyBlade && !prev.special) {
+              input.up = true;
+              input.noUpJump = true;
+              input.special = true;
+              this.cooldown = 22;
+              return input;
+            }
           } else if (!prev.special) {
             input.up = true;
             input.special = true; // Shoryuken
@@ -435,7 +588,7 @@
           return input;
         }
         if (this.cooldown === 0 && !prev.attackA && !prev.heavy) {
-          if (isSonya) {
+          if (isSonya || isCharlotte) {
             input.attackA = true;
             input.noUpJump = true;
             if (dist > 60) input[towards] = true;
@@ -523,24 +676,50 @@
 
       // 13. Actions offensives au sol
       if (isFreeGround && this.cooldown === 0 && engine.frame % p.reactionEvery === 0) {
-        const superMaxRange = isSonya ? 230 : 520;
-        const superMinRange = isSonya ? 55 : 110;
+        const superMaxRange = isSonya ? 230 : isCharlotte ? 320 : 520;
+        const superMinRange = isSonya ? 55 : isCharlotte ? 40 : 110;
+        const duoReady = !isCharlotte || self.doubleTimer <= 0;
+        const superProb = isCharlotte ? p.superChance * 0.85 : p.superChance * 0.45;
 
         // Super Art si jauge pleine et adversaire a portee
         if (
           self.meter >= 100 &&
+          duoReady &&
           !prev.super &&
           dist >= superMinRange &&
           dist <= superMaxRange &&
-          Math.random() < p.superChance * 0.45
+          Math.random() < superProb
         ) {
           input.super = true;
           this.cooldown = 35;
           return input;
         }
 
+        // Charlotte : Double Estoc Brise-Garde contre un adversaire en garde ou accroupi
+        const oppGuarding =
+          opp.state === STATE.BLOCKSTUN ||
+          opp.state === STATE.WALK_BACK ||
+          opp.state === STATE.CROUCH;
+        if (
+          isCharlotte &&
+          canUsePierce &&
+          oppGuarding &&
+          dist < 175 &&
+          !prev.special &&
+          Math.random() < p.aggression * 0.65
+        ) {
+          input.special = true; // Double Estoc Lourd (Unblockable)
+          this.cooldown = 24;
+          return input;
+        }
+
+        const effAggression =
+          isCharlotte && self.doubleTimer > 0
+            ? Math.min(0.98, p.aggression * 1.25)
+            : p.aggression;
+
         // Corps-a-corps (< 120px)
-        if (dist < 120 && Math.random() < p.aggression) {
+        if (dist < 120 && Math.random() < effAggression) {
           const r = Math.random();
           if (isSonya) {
             if (!prev.attackA) {
@@ -557,6 +736,28 @@
                 input.up = true;
                 input.attackA = true; // Arc Whip 1 -> Gatling launch
               }
+            }
+          } else if (isCharlotte) {
+            if (r < 0.34 && !prev.attackA) {
+              input.noUpJump = true;
+              input.attackA = true; // Twin Slash 1 -> Gatling
+            } else if (r < 0.58 && !prev.attackA) {
+              input.down = true;
+              input.noUpJump = true;
+              input.attackA = true; // Slide Sweep 1 -> Gatling
+            } else if (r < 0.76 && !prev.attackA) {
+              input[towards] = true;
+              input.noUpJump = true;
+              input.attackA = true; // Crescent Sweep 1 -> Gatling
+            } else if (r < 0.88 && !prev.attackA) {
+              input.up = true;
+              input.noUpJump = true;
+              input.attackA = true; // Pirouette Rise 1 -> Gatling
+            } else if (canUsePierce && !prev.special) {
+              input.special = true; // Double Estoc Brise-Garde
+            } else if (!prev.attackA) {
+              input.noUpJump = true;
+              input.attackA = true;
             }
           } else {
             if (r < 0.36) {
@@ -578,11 +779,11 @@
           return input;
         }
 
-        // Mi-distance (120 - 260px) — zone forte de Sonya
+        // Mi-distance (120 - 260px) — zone forte de Sonya et Charlotte
         if (
           dist >= 120 &&
           dist < 260 &&
-          Math.random() < p.aggression * (isSonya ? 0.82 : 0.65)
+          Math.random() < effAggression * (isSonya || isCharlotte ? 0.82 : 0.65)
         ) {
           const r = Math.random();
           if (isSonya) {
@@ -610,6 +811,29 @@
               input.attackA = true;
               input.noUpJump = true;
             }
+          } else if (isCharlotte) {
+            if (dist < 175 && r < 0.34 && !prev.attackA) {
+              input[towards] = true;
+              input.attackA = true; // Crescent Sweep 1 -> Gatling
+              input.noUpJump = true;
+            } else if (dist < 165 && r < 0.52 && !prev.attackA) {
+              input.down = true;
+              input.attackA = true; // Slide Sweep 1 -> Gatling
+              input.noUpJump = true;
+            } else if (!hasBoomerang && r < 0.74 && !prev.special) {
+              input[towards] = true;
+              input.special = true; // Boomerang zoning
+            } else if (!hasSkyBlade && r < 0.9 && !prev.special) {
+              input.up = true;
+              input.noUpJump = true;
+              input.special = true; // Lame Celeste
+            } else if (dist < 180 && canUsePierce && !prev.special) {
+              input.special = true; // Double Estoc Brise-Garde
+            } else if (!prev.attackA) {
+              input[towards] = true;
+              input.attackA = true;
+              input.noUpJump = true;
+            }
           } else if (r < 0.55) {
             input.down = true;
             input.heavy = true; // Balayette
@@ -619,7 +843,7 @@
           } else if (!engine.hasActiveProjectile(self.id)) {
             input.special = true; // Hadouken
           }
-          this.cooldown = isSonya ? 18 : 24;
+          this.cooldown = isSonya || isCharlotte ? 18 : 24;
           return input;
         }
 
@@ -633,6 +857,20 @@
               input.down = true;
               input.special = true; // Poser un Nuage Rose a distance sure
               this.cooldown = 36;
+              return input;
+            }
+          } else if (isCharlotte && !prev.special) {
+            if (!hasBoomerang && Math.random() < 0.58) {
+              input[towards] = true;
+              input.special = true; // Boomerang longue portee
+              this.cooldown = 28;
+              return input;
+            }
+            if (!hasSkyBlade) {
+              input.up = true;
+              input.noUpJump = true;
+              input.special = true; // Lame Celeste homing
+              this.cooldown = 30;
               return input;
             }
           } else if (!engine.hasActiveProjectile(self.id) && !prev.special) {
@@ -683,7 +921,42 @@
       return 'neutral';
     }
 
-    _buildWhiffPunish(input, isSonya, dist, towards, self, engine, p, prev) {
+    _pickCharlotteGatlingPlan(move, dist, self, opp, p) {
+      if (Math.random() > p.gatlingChance) return 'none';
+
+      if (!opp.grounded || move.normalDir === 'up') {
+        return 'launch';
+      }
+
+      if (self.meter >= 100 && self.doubleTimer <= 0 && dist < 210 && Math.random() < p.superChance) {
+        return Math.random() < 0.5 ? 'early_cancel' : 'special_finish';
+      }
+
+      const r = Math.random();
+      if (r < 0.38) return 'knockdown'; // Neutral/Side 1 -> Side 2 -> Down 3 (Slide Finale)
+      if (r < 0.72) return 'special_finish'; // Neutral 1 -> Side 2 -> Side 3 -> Boomerang / Estoc
+      return 'launch'; // -> Pirouette 2 -> Pirouette 3
+    }
+
+    _nextCharlotteGatlingDir(plan, currentChain, dist, opp) {
+      if (plan === 'launch') {
+        return 'up';
+      }
+      if (plan === 'knockdown') {
+        if (currentChain === 1) return dist > 85 ? 'side' : 'neutral';
+        return 'down';
+      }
+      if (plan === 'special_finish') {
+        if (currentChain === 1) return 'side';
+        return dist < 95 && opp.grounded ? 'neutral' : 'side';
+      }
+      if (plan === 'early_cancel') {
+        return 'side';
+      }
+      return 'neutral';
+    }
+
+    _buildWhiffPunish(input, isSonya, isCharlotte, dist, towards, self, engine, p, prev) {
       if (isSonya) {
         if (self.meter >= 100 && dist < 240 && !prev.super && Math.random() < p.superChance) {
           input.super = true;
@@ -712,6 +985,63 @@
           input.special = true; // Heart Lasso longue portee
           this.cooldown = 22;
           return input;
+        }
+      } else if (isCharlotte) {
+        const hasBoomerang =
+          typeof engine.hasActiveProjectileKind === 'function' &&
+          engine.hasActiveProjectileKind(self.id, 'blade_boomerang');
+        const hasSkyBlade =
+          typeof engine.hasActiveProjectileKind === 'function' &&
+          engine.hasActiveProjectileKind(self.id, 'blade_homing');
+        const canUsePierce =
+          self.doubleTimer > 0 ||
+          !(
+            typeof engine.hasActiveBladeProjectile === 'function' &&
+            engine.hasActiveBladeProjectile(self.id)
+          );
+
+        if (
+          self.meter >= 100 &&
+          self.doubleTimer <= 0 &&
+          dist < 250 &&
+          !prev.super &&
+          Math.random() < p.superChance
+        ) {
+          input.super = true;
+          this.cooldown = 34;
+          return input;
+        }
+        if (dist < 102 && !prev.attackA) {
+          input.attackA = true; // Twin Slash 1 -> Gatling
+          input.noUpJump = true;
+          this.cooldown = 12;
+          return input;
+        }
+        if (dist < 170) {
+          if (Math.random() < 0.65 && !prev.attackA) {
+            input[towards] = true;
+            input.attackA = true; // Crescent Sweep 1 whiff punish
+            input.noUpJump = true;
+          } else if (canUsePierce && !prev.special) {
+            input.special = true; // Double Estoc Lourd punish
+          }
+          this.cooldown = 18;
+          return input;
+        }
+        if (dist < 310 && !prev.special) {
+          if (!hasBoomerang) {
+            input[towards] = true;
+            input.special = true; // Boomerang punish
+            this.cooldown = 24;
+            return input;
+          }
+          if (!hasSkyBlade) {
+            input.up = true;
+            input.noUpJump = true;
+            input.special = true; // Lame Celeste punish
+            this.cooldown = 26;
+            return input;
+          }
         }
       } else {
         if (self.meter >= 100 && dist < 480 && !prev.super && Math.random() < p.superChance) {

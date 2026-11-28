@@ -191,6 +191,15 @@
         f.charmComboBonus = false;
         f.tripKnockdownTimer = 0;
         f.spotlightAnchor = null;
+        f.doubleTimer = 0;
+        f.doubleMaxTimer = C.CHARLOTTE_DOUBLE_DURATION;
+        f.doubleX = x;
+        f.doubleY = C.GROUND_Y;
+        f.doubleFacing = facing;
+        f.doubleAttacking = false;
+        f.duoSyncHitDone = false;
+        f.nextDuoHitFrame = 0;
+        f.counterParriedThisMove = false;
         f.comboCount = 0;
         f.comboTimer = 0;
         f.health = f.maxHealth;
@@ -228,13 +237,39 @@
       const projectiles = engine.projectiles || [];
       for (const proj of projectiles) {
         if (proj.ownerId !== 'p1') continue;
+        const hitLevel = (proj.move && proj.move.hitLevel) || 'mid';
+        if (proj.kind === 'blade_homing') {
+          const dx = Math.abs(proj.x - p2.x);
+          const dy = Math.abs(proj.y - (p2.y - 70));
+          const dist2d = Math.hypot(dx, dy);
+          if (
+            (proj.phase === 'lock' && dx < 260) ||
+            (proj.phase === 'dive' && dist2d < 260) ||
+            (proj.phase === 'rise' && dx < 120 && dy < 160)
+          ) {
+            return { active: true, hitLevel };
+          }
+          continue;
+        }
+        if (proj.kind === 'blade_boomerang') {
+          const movingTowardP2 =
+            (proj.vx > 0 && proj.x <= p2.x + 40) ||
+            (proj.vx < 0 && proj.x >= p2.x - 40);
+          if (
+            (movingTowardP2 && Math.abs(proj.x - p2.x) < 240 && Math.abs(proj.y - (p2.y - 70)) < 150) ||
+            Math.abs(proj.x - p2.x) < 95
+          ) {
+            return { active: true, hitLevel };
+          }
+          continue;
+        }
         const movingTowardP2 =
           (proj.vx > 0 && proj.x <= p2.x + 40) ||
           (proj.vx < 0 && proj.x >= p2.x - 40);
         if (movingTowardP2 && Math.abs(proj.x - p2.x) < 220) {
           return {
             active: true,
-            hitLevel: (proj.move && proj.move.hitLevel) || 'mid',
+            hitLevel,
           };
         }
       }

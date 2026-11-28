@@ -84,18 +84,81 @@
     ctx.lineWidth = 2.5;
     ctx.stroke();
 
+    // Barre dediee 10s du Double (Charlotte - Sync Duo: Charles) directement sous sa barre de vie
+    const hasDuoTimer = f.charId === 'charlotte' && (f.doubleTimer || 0) > 0;
+    let metaOffsetY = 0;
+    if (hasDuoTimer) {
+      const duoMax = f.doubleMaxTimer || C.CHARLOTTE_DOUBLE_DURATION || 600;
+      const duoRatio = Math.max(0, Math.min(1, f.doubleTimer / Math.max(1, duoMax)));
+      const duoY = y + h + 4;
+      const duoH = 13;
+      const duoSkew = rightAligned ? -5 : 5;
+      const lowTime = f.doubleTimer < C.FPS * 2;
+      const pulse = lowTime && Math.floor(f.doubleTimer / 6) % 2 === 0;
+
+      ctx.save();
+      drawSlantedBar(ctx, x, duoY, w, duoH, duoSkew);
+      ctx.fillStyle = '#0c192c';
+      ctx.fill();
+      ctx.clip();
+
+      const fillGrad = ctx.createLinearGradient(
+        rightAligned ? x + w : x,
+        duoY,
+        rightAligned ? x : x + w,
+        duoY
+      );
+      fillGrad.addColorStop(0, pulse ? '#e0f2fe' : '#38bdf8');
+      fillGrad.addColorStop(1, '#e0f2fe');
+      ctx.fillStyle = fillGrad;
+      if (rightAligned) {
+        ctx.fillRect(x - 10 + (w + 20) * (1 - duoRatio), duoY, (w + 20) * duoRatio, duoH);
+      } else {
+        ctx.fillRect(x - 10, duoY, (w + 20) * duoRatio, duoH);
+      }
+
+      // Reflet cel-shaded superieur
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.fillRect(x - 10, duoY, w + 20, duoH * 0.42);
+      ctx.restore();
+
+      ctx.save();
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = pulse ? 12 : 7;
+      drawSlantedBar(ctx, x, duoY, w, duoH, duoSkew);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.restore();
+
+      // Label compteur ✦ DUO · X.Xs
+      const duoSec = (Math.max(0, f.doubleTimer) / C.FPS).toFixed(1);
+      const duoLabel = `✦ DUO · ${duoSec}s`;
+      ctx.save();
+      ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 3;
+      ctx.strokeText(duoLabel, x + w / 2, duoY + 10);
+      ctx.fillStyle = pulse ? '#fde047' : '#ffffff';
+      ctx.fillText(duoLabel, x + w / 2, duoY + 10);
+      ctx.restore();
+
+      metaOffsetY = duoH + 4;
+    }
+
     // Nom & Points de round
     ctx.font = 'bold 13px sans-serif';
     ctx.textAlign = rightAligned ? 'left' : 'right';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 3.5;
-    ctx.strokeText(f.name, rightAligned ? x : x + w, y + h + 18);
+    ctx.strokeText(f.name, rightAligned ? x : x + w, y + h + 18 + metaOffsetY);
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(f.name, rightAligned ? x : x + w, y + h + 18);
+    ctx.fillText(f.name, rightAligned ? x : x + w, y + h + 18 + metaOffsetY);
 
     for (let i = 0; i < C.ROUNDS_TO_WIN; i++) {
       const px = rightAligned ? x + w - 12 - i * 20 : x + 12 + i * 20;
-      const py = y + h + 14;
+      const py = y + h + 14 + metaOffsetY;
       ctx.beginPath();
       ctx.arc(px, py, 7, 0, Math.PI * 2);
       ctx.fillStyle = i < f.roundsWon ? '#facc15' : '#1e1635';
@@ -196,12 +259,13 @@
   function drawSuperFlashBackdrop(ctx, W, H, engine, camState) {
     const owner = engine.superFlashOwner === 'p1' ? engine.p1 : engine.p2;
     const isSonya = owner.charId === 'sonya';
+    const isCharlotte = owner.charId === 'charlotte';
     const camX = camState ? camState.camX : W / 2;
     const camY = camState ? camState.camY : H / 2;
     const camZoom = camState ? camState.camZoom : 1;
 
     // Voile sombre couvrant 100% du viewport (espace ecran)
-    ctx.fillStyle = 'rgba(10, 6, 22, 0.78)';
+    ctx.fillStyle = isCharlotte ? 'rgba(8, 16, 36, 0.78)' : 'rgba(10, 6, 22, 0.78)';
     ctx.fillRect(0, 0, W, H);
 
     // Position du lanceur projetee en coordonnees ecran pour centrer les speed lines
@@ -212,13 +276,20 @@
     ctx.translate(screenX, screenY);
     for (let i = 0; i < 24; i++) {
       const a = (i * Math.PI * 2) / 24 + engine.frame * 0.08;
-      ctx.strokeStyle = isSonya
-        ? i % 2 === 0
-          ? 'rgba(244, 114, 182, 0.7)'
-          : 'rgba(255, 255, 255, 0.5)'
-        : i % 2 === 0
-          ? 'rgba(250, 204, 21, 0.75)'
-          : 'rgba(56, 189, 248, 0.55)';
+      if (isCharlotte) {
+        ctx.strokeStyle =
+          i % 3 === 0
+            ? 'rgba(96, 165, 250, 0.78)'
+            : i % 3 === 1
+              ? 'rgba(255, 255, 255, 0.62)'
+              : 'rgba(224, 242, 254, 0.56)';
+      } else if (isSonya) {
+        ctx.strokeStyle =
+          i % 2 === 0 ? 'rgba(244, 114, 182, 0.7)' : 'rgba(255, 255, 255, 0.5)';
+      } else {
+        ctx.strokeStyle =
+          i % 2 === 0 ? 'rgba(250, 204, 21, 0.75)' : 'rgba(56, 189, 248, 0.55)';
+      }
       ctx.lineWidth = i % 3 === 0 ? 4 : 2;
       ctx.beginPath();
       ctx.moveTo(Math.cos(a) * 55, Math.sin(a) * 55);
@@ -231,11 +302,24 @@
   function drawSuperFlashBanner(ctx, W, H, engine) {
     const owner = engine.superFlashOwner === 'p1' ? engine.p1 : engine.p2;
     const isSonya = owner.charId === 'sonya';
+    const isCharlotte = owner.charId === 'charlotte';
     const bannerY = 92; // Proprement sous le HUD (barres de vie + noms + rounds)
 
     ctx.save();
-    ctx.fillStyle = isSonya ? '#ec4899' : '#facc15';
+    if (isCharlotte) {
+      const bGrad = ctx.createLinearGradient(0, bannerY, W, bannerY);
+      bGrad.addColorStop(0, '#2563eb');
+      bGrad.addColorStop(0.5, '#60a5fa');
+      bGrad.addColorStop(1, '#2563eb');
+      ctx.fillStyle = bGrad;
+    } else {
+      ctx.fillStyle = isSonya ? '#ec4899' : '#facc15';
+    }
     ctx.fillRect(0, bannerY, W, 38);
+    if (isCharlotte) {
+      ctx.fillStyle = 'rgba(224, 242, 254, 0.25)';
+      ctx.fillRect(0, bannerY, W, 12);
+    }
     ctx.strokeStyle = INK;
     ctx.lineWidth = 3;
     ctx.beginPath();
@@ -249,7 +333,11 @@
     ctx.textAlign = 'center';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 4;
-    const text = isSonya ? '★ LOVE SONG FINALE — 5s CHARM STUN ! ★' : '★ SUPER HADOUKEN ! ★';
+    const text = isCharlotte
+      ? '★ SYNC DUO : CHARLES — 10s MIRROR DANCE ! ★'
+      : isSonya
+        ? '★ LOVE SONG FINALE — 5s CHARM STUN ! ★'
+        : '★ SUPER HADOUKEN ! ★';
     ctx.strokeText(text, W / 2, bannerY + 26);
     ctx.fillStyle = '#ffffff';
     ctx.fillText(text, W / 2, bannerY + 26);

@@ -408,8 +408,97 @@
           this.spawnSparks(ev.x, ev.y, '#ffffff', 12, 'star');
         } else if (ev.type === 'super_flash') {
           if (!use3DFX) {
-            this.spawnStarburst(ev.x, ev.y, '#ffffff', '#ec4899', 64);
-            this.spawnSparks(ev.x, ev.y, '#f472b6', 20, 'star');
+            const isCharlotte = ev.charId === 'charlotte' || ev.ownerCharId === 'charlotte';
+            this.spawnStarburst(
+              ev.x,
+              ev.y,
+              '#ffffff',
+              isCharlotte ? '#60a5fa' : '#ec4899',
+              64
+            );
+            this.spawnSparks(ev.x, ev.y, isCharlotte ? '#38bdf8' : '#f472b6', 20, 'star');
+          }
+        } else if (ev.type === 'guard_break') {
+          this.spawnStarburst(ev.x, ev.y, '#fde047', '#38bdf8', use3DFX ? 34 : 54);
+          this.spawnSparks(ev.x, ev.y, '#fde047', use3DFX ? 8 : 14, 'star');
+          this.spawnSparks(ev.x, ev.y, '#7dd3fc', use3DFX ? 6 : 12, 'star');
+          if (ev.defenderId && this.fighterFx[ev.defenderId]) {
+            this.triggerSquash(ev.defenderId, 0.76, 1.24, 4);
+            this.fighterFx[ev.defenderId].hitShakeActive = true;
+          }
+          this.floatingTexts.push({
+            x: ev.x,
+            y: ev.y - 34,
+            text: 'GUARD BREAK!',
+            color: '#fde047',
+            life: 38,
+            maxLife: 38,
+            scale: 1.32,
+          });
+        } else if (ev.type === 'counter_parry') {
+          this.spawnStarburst(ev.x, ev.y, '#ffffff', '#38bdf8', use3DFX ? 30 : 48);
+          this.spawnSparks(ev.x, ev.y, '#e0f2fe', use3DFX ? 8 : 14, 'star');
+          this.spawnSparks(ev.x, ev.y, '#60a5fa', use3DFX ? 5 : 10, 'star');
+          if (ev.defenderId && this.fighterFx[ev.defenderId]) {
+            this.triggerSquash(ev.defenderId, 1.12, 0.9, 3);
+          }
+          this.floatingTexts.push({
+            x: ev.x,
+            y: ev.y - 34,
+            text: 'COUNTER!',
+            color: '#e0f2fe',
+            life: 34,
+            maxLife: 34,
+            scale: 1.28,
+          });
+        } else if (ev.type === 'projectile_parry') {
+          this.spawnStarburst(ev.x, ev.y, '#ffffff', '#60a5fa', use3DFX ? 24 : 36);
+          this.spawnSparks(ev.x, ev.y, '#38bdf8', use3DFX ? 8 : 14, 'star');
+          this.floatingTexts.push({
+            x: ev.x,
+            y: ev.y - 28,
+            text: 'PARRY!',
+            color: '#7dd3fc',
+            life: 30,
+            maxLife: 30,
+            scale: 1.2,
+          });
+        } else if (ev.type === 'duo_spawn') {
+          this.spawnStarburst(ev.x, ev.y, '#ffffff', '#60a5fa', use3DFX ? 36 : 58);
+          this.spawnSparks(ev.x, ev.y, '#38bdf8', use3DFX ? 10 : 18, 'star');
+          this.spawnSparks(ev.x, ev.y - 16, '#e0f2fe', use3DFX ? 6 : 12, 'star');
+          if (ev.ownerId && this.fighterFx[ev.ownerId]) {
+            this.triggerSquash(ev.ownerId, 0.88, 1.16, 3);
+          }
+          this.floatingTexts.push({
+            x: ev.x,
+            y: ev.y - 46,
+            text: '✦ SYNC DUO 10s !',
+            color: '#7dd3fc',
+            life: 44,
+            maxLife: 44,
+            scale: 1.3,
+          });
+        } else if (ev.type === 'duo_sync_hit') {
+          this.spawnStarburst(ev.x, ev.y, '#e0f2fe', '#60a5fa', use3DFX ? 22 : 34);
+          this.spawnSparks(ev.x, ev.y, '#7dd3fc', use3DFX ? 6 : 11, 'star');
+          if (ev.defenderId && this.fighterFx[ev.defenderId]) {
+            this.triggerSquash(ev.defenderId, 0.85, 1.15, 2);
+            this.fighterFx[ev.defenderId].hitShakeActive = true;
+          }
+          this.floatingTexts.push({
+            x: ev.x,
+            y: ev.y - 28,
+            text: 'DUO HIT!',
+            color: '#e0f2fe',
+            life: 24,
+            maxLife: 24,
+            scale: 1.12,
+          });
+        } else if (ev.type === 'blade_throw') {
+          this.spawnSparks(ev.x, ev.y, '#7dd3fc', 8, 'star');
+          if (ev.ownerId && this.fighterFx[ev.ownerId]) {
+            this.triggerSquash(ev.ownerId, 1.1, 0.92, 2);
           }
         } else if (ev.type === 'bewitch') {
           if (!use3DFX) {
@@ -567,13 +656,22 @@
 
         // Claquement sur la 1ere frame active d'une attaque
         if (f.state === STATE.ATTACK && f.currentMove && f.stateFrame === f.currentMove.startup) {
+          const mid = f.currentMove.id || '';
           if (
-            f.currentMove.id === 'sonya_special_star_whip' ||
-            f.currentMove.id === 'special_uppercut'
+            mid === 'sonya_special_star_whip' ||
+            mid === 'special_uppercut' ||
+            mid.indexOf('charlotte_up_') === 0 ||
+            mid === 'charlotte_special_sky_blade'
           ) {
-            this.triggerSquash(f.id, 0.86, 1.18, 2);
-          } else if (f.currentMove.damage >= 70) {
-            this.triggerSquash(f.id, 1.15, 0.88, 2);
+            this.triggerSquash(f.id, 0.84, 1.2, 3);
+          } else if (mid.indexOf('charlotte_down_') === 0) {
+            this.triggerSquash(f.id, 1.18, 0.84, 3);
+          } else if (
+            mid === 'charlotte_special_pierce' ||
+            mid === 'charlotte_counter_riposte' ||
+            f.currentMove.damage >= 70
+          ) {
+            this.triggerSquash(f.id, 1.17, 0.86, 3);
           } else {
             this.triggerSquash(f.id, 1.09, 0.93, 2);
           }
@@ -721,6 +819,10 @@
 
       let wantCapture = false;
       let isSuper = false;
+      let charlotteTrail = false;
+      let sonyaTrail = false;
+      let charlotteSuper = false;
+      let sonyaSuper = false;
       for (const [slot, f] of [
         ['p1', engine.p1],
         ['p2', engine.p2],
@@ -735,11 +837,19 @@
             (f.currentMove.category === 'super' || f.currentMove.category === 'special'));
         if (activeTrailState) {
           wantCapture = true;
-          if (f.currentMove && f.currentMove.category === 'super') isSuper = true;
+          const fSuper = Boolean(f.currentMove && f.currentMove.category === 'super');
+          if (fSuper) isSuper = true;
+          if (f.charId === 'charlotte') {
+            charlotteTrail = true;
+            if (fSuper) charlotteSuper = true;
+          } else {
+            sonyaTrail = true;
+            if (fSuper) sonyaSuper = true;
+          }
         }
       }
 
-      // Dessiner les 2-3 images remanentes monochromes rose/violette derriere Sonya 3D
+      // Dessiner les 2-3 images remanentes monochromes derriere les combattants 3D
       if (this.vrmAfterImages.length > 0) {
         const alphas = [0.3, 0.18, 0.1];
         for (let i = this.vrmAfterImages.length - 1; i >= 0; i--) {
@@ -752,18 +862,27 @@
         }
       }
 
-      // Capturer une nouvelle silhouette monochrome rose/violette toutes les 3 frames
+      // Capturer une nouvelle silhouette monochrome (bleu ciel pour Charlotte, rose/violette pour Sonya) toutes les 3 frames
       if (wantCapture && !paused && engine.hitstopFrames === 0 && typeof document !== 'undefined') {
         this._vrmAfterImageTick++;
         if (this._vrmAfterImageTick === 1 || this._vrmAfterImageTick % 3 === 0) {
           const snapCanvas = this._acquireVRMSnapCanvas();
           if (snapCanvas) {
+            const useCharlotteTint =
+              (charlotteTrail && !sonyaTrail) || (charlotteSuper && !sonyaSuper);
+            const tintColor = useCharlotteTint
+              ? isSuper
+                ? '#38bdf8'
+                : '#60a5fa'
+              : isSuper
+                ? '#ec4899'
+                : '#c026d3';
             const sctx = snapCanvas.getContext('2d');
             sctx.clearRect(0, 0, 480, 270);
             sctx.globalCompositeOperation = 'source-over';
             sctx.drawImage(webglCanvas, 0, 0, 480, 270);
             sctx.globalCompositeOperation = 'source-atop';
-            sctx.fillStyle = isSuper ? '#ec4899' : '#c026d3';
+            sctx.fillStyle = tintColor;
             sctx.fillRect(0, 0, 480, 270);
             sctx.globalCompositeOperation = 'source-over';
             this.vrmAfterImages.unshift({

@@ -53,6 +53,52 @@
       ],
     },
 
+    charlotte: {
+      id: 'charlotte',
+      name: 'CHARLOTTE',
+      subtitle: 'Apollon · Twin-Blade Dancer',
+      archetype: 'Twin-Blade Dancer',
+      maxHealth: 940,
+      walkForwardSpeed: 7.0,
+      walkBackwardSpeed: 5.6,
+      jumpVelocity: -18.6,
+      jumpForwardSpeed: 5.8,
+      jumpBackwardSpeed: 4.7,
+      hasNose: true,
+      color: '#60a5fa',
+      accent: '#e0f2fe',
+      secondary: '#18181b',
+      hairColor: '#d6bfa9',
+      skinColor: '#f5d5c6',
+      moves: {
+        // 4 Normaux Gatling (3 coups max par chaine libre)
+        normal_neutral: ['charlotte_neutral_1', 'charlotte_neutral_2', 'charlotte_neutral_3'],
+        normal_side: ['charlotte_side_1', 'charlotte_side_2', 'charlotte_side_3'],
+        normal_up: ['charlotte_up_1', 'charlotte_up_2', 'charlotte_up_3'],
+        normal_down: ['charlotte_down_1', 'charlotte_down_2', 'charlotte_down_3'],
+        // Compatibilite touches classiques J/K et IA
+        stand_light: 'charlotte_neutral_1',
+        stand_heavy: 'charlotte_side_1',
+        crouch_light: 'charlotte_down_1',
+        crouch_heavy: 'charlotte_down_1',
+        jump_light: 'charlotte_jump_light',
+        jump_heavy: 'charlotte_jump_heavy',
+        // 4 Speciaux directionnels
+        special_neutral: 'charlotte_special_pierce',
+        special_side: 'charlotte_special_boomerang',
+        special_down: 'charlotte_special_counter',
+        special_up: 'charlotte_special_sky_blade',
+        // Super Art (100% jauge)
+        super: 'charlotte_super_duo',
+      },
+      summary: [
+        '940 PV · Agile · Chaîne Gatling 3 coups sur 4 Normaux (Slashs / Long Slashs / Pirouette Z / Glissade S)',
+        'Espace = Saut · Arrière / S+Arrière = Garde · Shift+Q/D = Roulade · Shift (Air) = Air Dodge',
+        'Clic Droit / E : Double Estoc Brise-Garde (Neutre) · Boomerang (Q/D) · Contre & Riposte (S) · Lame Céleste Sol/Air (Z)',
+        'Molette / F (100%) : Sync Duo : Charles (10s Encerclement Sandwich + Double Hit) · Clavier / Souris / Manette',
+      ],
+    },
+
     ryu: {
       id: 'ryu',
       name: 'RYU-PROTO',

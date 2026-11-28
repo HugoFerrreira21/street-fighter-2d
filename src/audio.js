@@ -98,6 +98,11 @@
     );
   }
 
+  function isBladeMove(moveId) {
+    if (!moveId) return false;
+    return moveId.indexOf('charlotte_') === 0;
+  }
+
   class SoundFX {
     constructor() {
       this.ctx = null;
@@ -668,6 +673,24 @@
           case 'clash':
             this._playClash();
             break;
+          case 'guard_break':
+            this._playGuardBreak();
+            break;
+          case 'counter_parry':
+            this._playCounterParry(false);
+            break;
+          case 'projectile_parry':
+            this._playCounterParry(true);
+            break;
+          case 'blade_throw':
+            this._playBladeThrow();
+            break;
+          case 'duo_spawn':
+            this._playDuoSpawn();
+            break;
+          case 'duo_sync_hit':
+            this._playDuoSyncHit();
+            break;
           case 'lasso_pull':
             this._playLassoPull();
             break;
@@ -799,6 +822,15 @@
       const moveId = ev.moveId || '';
       const comboBoost = 1 + Math.min(8, Math.max(0, (ev.combo || 1) - 1)) * 0.032;
 
+      if (isBladeMove(moveId)) {
+        // Tranchant metallique vif + eclat cristallin de double-lame (Charlotte)
+        this._noiseBurst(heavy ? 0.09 : 0.06, heavy ? 0.26 : 0.2, 'highpass', 3800, 1700, 1.4, now);
+        this._tone(2150 * comboBoost, 1280, heavy ? 0.095 : 0.065, 'triangle', heavy ? 0.13 : 0.095, now);
+        this._tone(3420 * comboBoost, 2450, 0.055, 'sine', heavy ? 0.08 : 0.06, now + 0.008);
+        this._tone(heavy ? 175 : 230, 48, heavy ? 0.13 : 0.08, 'triangle', heavy ? 0.24 : 0.16, now);
+        return;
+      }
+
       if (isWhipMove(moveId)) {
         // Claquement de fouet (crack aigu + impact sec)
         this._noiseBurst(0.07, heavy ? 0.28 : 0.22, 'highpass', 3200, 1400, 1.2, now);
@@ -851,6 +883,40 @@
         this._tone(520, 880, 0.16, 'sine', 0.09, now);
         this._tone(780, 1170, 0.14, 'triangle', 0.06, now + 0.02);
         this._noiseBurst(0.14, 0.07, 'bandpass', 1200, 2600, 1.8, now);
+        return;
+      }
+
+      if (isBladeMove(moveId)) {
+        if (moveId === 'charlotte_special_counter') {
+          // Cliquetis metallique de posture defensive croisee
+          this._tone(1480, 1860, 0.08, 'sine', 0.075, now);
+          this._tone(2220, 2640, 0.07, 'triangle', 0.055, now + 0.015);
+          this._noiseBurst(0.06, 0.07, 'highpass', 3200, 4600, 1.6, now);
+          return;
+        }
+        const heavyBlade =
+          moveId === 'charlotte_special_pierce' ||
+          moveId === 'charlotte_counter_riposte' ||
+          moveId === 'charlotte_jump_heavy' ||
+          moveId.indexOf('_3') !== -1;
+        // Sifflement de lame tranchante dans l'air
+        this._noiseBurst(
+          heavyBlade ? 0.11 : 0.075,
+          heavyBlade ? 0.12 : 0.09,
+          'bandpass',
+          heavyBlade ? 1400 : 1900,
+          heavyBlade ? 4200 : 4600,
+          2.1,
+          now
+        );
+        this._tone(
+          heavyBlade ? 1680 : 2100,
+          heavyBlade ? 740 : 1180,
+          heavyBlade ? 0.085 : 0.06,
+          heavyBlade ? 'triangle' : 'sine',
+          heavyBlade ? 0.055 : 0.045,
+          now
+        );
         return;
       }
 
@@ -915,6 +981,74 @@
       this._tone(1820, 2400, 0.11, 'triangle', 0.12, now);
       this._tone(240, 80, 0.12, 'sawtooth', 0.14, now);
       this._noiseBurst(0.13, 0.2, 'highpass', 3400, 1800, 1.1, now);
+    }
+
+    _playGuardBreak() {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      // Bris de cristal lourd + sub-impact Brise-Garde (Charlotte Double Estoc)
+      this._tone(150, 30, 0.3, 'sine', 0.34, now);
+      this._tone(240, 52, 0.22, 'sawtooth', 0.18, now);
+      this._noiseBurst(0.22, 0.26, 'highpass', 3400, 1300, 1.0, now);
+      const shards = [2637.02, 3520.0, 2959.96, 4186.01];
+      shards.forEach((f, idx) => {
+        this._tone(f, f * 0.72, 0.11, 'triangle', 0.095, now + idx * 0.022);
+      });
+    }
+
+    _playCounterParry(isProjectile = false) {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      // Clang metallique brillant double-lame (Contre / Parade projectile)
+      const shift = isProjectile ? 1.18 : 1.0;
+      this._tone(1860 * shift, 1420 * shift, 0.11, 'triangle', 0.16, now);
+      this._tone(2790 * shift, 2380 * shift, 0.12, 'square', 0.075, now);
+      this._tone(3720 * shift, 3100 * shift, 0.14, 'sine', 0.1, now + 0.024);
+      this._tone(260, 95, 0.09, 'triangle', 0.16, now);
+      this._noiseBurst(0.085, 0.22, 'bandpass', 3600, 2400, 2.4, now);
+      if (isProjectile) {
+        this._tone(2200, 3120, 0.12, 'sine', 0.11, now + 0.032);
+      }
+    }
+
+    _playBladeThrow() {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      // Sifflement tournoyant de demi-lame lancee (Boomerang / Lame Celeste)
+      this._noiseBurst(0.16, 0.14, 'bandpass', 1100, 3400, 2.0, now);
+      this._noiseBurst(0.12, 0.1, 'bandpass', 2800, 1400, 2.2, now + 0.07);
+      this._tone(980, 1860, 0.12, 'triangle', 0.085, now);
+      this._tone(1640, 1180, 0.1, 'sine', 0.065, now + 0.06);
+    }
+
+    _playDuoSpawn() {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      // Arpege K-Pop cristallin lumineux (Sync Duo: Charles 10s)
+      const arp = [523.25, 659.25, 783.99, 987.77, 1174.66, 1567.98];
+      arp.forEach((f, idx) => {
+        const t = now + idx * 0.048;
+        this._tone(f, f * 1.004, 0.3, 'triangle', 0.11, t);
+        this._tone(f * 2, f * 2, 0.18, 'sine', 0.055, t + 0.012);
+      });
+      this._tone(261.63, 261.63, 0.48, 'sine', 0.11, now);
+      this._tone(392.0, 392.0, 0.48, 'sine', 0.08, now);
+      this._noiseBurst(0.24, 0.08, 'highpass', 4600, 2400, 1.0, now + 0.08);
+    }
+
+    _playDuoSyncHit() {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      // Echo slash metallique vif et cristallin (2e hit miroir de Charles)
+      this._noiseBurst(0.055, 0.17, 'highpass', 4200, 2200, 1.6, now);
+      this._tone(2480, 1760, 0.07, 'triangle', 0.11, now);
+      this._tone(3720, 2960, 0.06, 'sine', 0.075, now + 0.014);
+      this._tone(240, 72, 0.075, 'triangle', 0.13, now);
     }
 
     _playLassoPull() {

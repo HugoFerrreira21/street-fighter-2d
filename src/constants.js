@@ -61,6 +61,11 @@
     PINK_CLOUD_HEIGHT: 154,
     LOVE_SONG_STUN_FRAMES: 300, // 5 secondes @ 60 FPS
 
+    // Charlotte Mechanics (Apollon · Twin-Blade Dancer)
+    CHARLOTTE_DOUBLE_DURATION: 600, // 10 secondes @ 60 FPS
+    CHARLOTTE_DUO_DAMAGE_MULT: 0.45,
+    CHARLOTTE_DUO_RANGE_BONUS: 30,
+
     // Etats des combattants
     STATE: {
       IDLE: 'IDLE',

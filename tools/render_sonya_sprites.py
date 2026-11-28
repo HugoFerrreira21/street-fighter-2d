@@ -28,7 +28,7 @@ from mathutils import Euler, Matrix, Quaternion, Vector
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
 
-VRM_PATH = os.path.join(PROJECT_DIR, "assets", "models", "sonya.vrm")
+VRM_PATH = os.path.join(PROJECT_DIR, "assets", "models", "SonyaV2.vrm")
 SHEET_PNG = os.path.join(PROJECT_DIR, "assets", "sprites", "sonya_sheet.png")
 SHEET_JS = os.path.join(PROJECT_DIR, "assets", "sprites", "sonya_sheet.js")
 PORTRAIT_PNG = os.path.join(PROJECT_DIR, "assets", "sprites", "sonya_idle.png")

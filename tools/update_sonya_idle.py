@@ -4,7 +4,7 @@ import tempfile
 import bpy
 from mathutils import Euler
 
-VRM_PATH = os.path.abspath("street-fighter-2d/assets/models/sonya.vrm")
+VRM_PATH = os.path.abspath("street-fighter-2d/assets/models/SonyaV2.vrm")
 SHEET_PNG = os.path.abspath("street-fighter-2d/assets/sprites/sonya_sheet.png")
 PORTRAIT_PNG = os.path.abspath("street-fighter-2d/assets/sprites/sonya_idle.png")
 PREVIEW_STRIP = os.path.abspath("street-fighter-2d/tools/idle_preview.png")

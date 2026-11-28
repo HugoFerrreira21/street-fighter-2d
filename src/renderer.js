@@ -10,7 +10,10 @@
       this.ctx = canvas.getContext('2d');
       this.showDebug = false;
       this.stageId = 'sonya_concert';
+      this._has3DFighter = true;
       this._sonyaInMatch = true;
+      this._charlotteInMatch = false;
+      this._lastVrmComposited = false;
       this._pendingLighting = null;
       this._appliedLightingStage = null;
 
@@ -40,6 +43,7 @@
         },
         sonyaSheet: this._loadImage('assets/sprites/sonya_sheet.png'),
         sonya: this._loadImage('assets/sprites/sonya_idle.png'),
+        charlotte: this._loadImage('assets/sprites/charlotte_idle.png'),
         ryu: this._loadImage('assets/sprites/ryu_idle.png'),
       };
 
@@ -107,14 +111,30 @@
       this._appliedLightingStage = this.stageId;
     }
 
+    _has3DFXFor(vrmStage, charId) {
+      if (!vrmStage) return false;
+      if (typeof vrmStage.has3DFXFor === 'function') {
+        return Boolean(vrmStage.has3DFXFor(charId));
+      }
+      if (charId === 'charlotte') return Boolean(vrmStage.charlotteFxReady);
+      if (charId === 'sonya') {
+        return Boolean(
+          vrmStage.sonyaFxReady !== undefined ? vrmStage.sonyaFxReady : vrmStage.fxReady
+        );
+      }
+      return Boolean(vrmStage.fxReady);
+    }
+
     ingestEvents(events) {
       if (!events) return;
       const vrmStage = root.SF && root.SF.vrmStage;
-      const use3DFX = Boolean(vrmStage && vrmStage.fxReady && this._sonyaInMatch !== false);
+      const sonya3D = this._sonyaInMatch && this._has3DFXFor(vrmStage, 'sonya');
+      const charlotte3D = this._charlotteInMatch && this._has3DFXFor(vrmStage, 'charlotte');
+      const use3DFX = Boolean(vrmStage && vrmStage.ready && this._has3DFighter && (sonya3D || charlotte3D));
       if (use3DFX) {
         vrmStage.ingestEvents(events, C);
       }
-      this.vfx.ingestEvents(events, use3DFX);
+      this.vfx.ingestEvents(events, use3DFX && this._lastVrmComposited);
     }
 
     _updateCamera(engine, W, H) {
@@ -231,10 +251,16 @@
       const vrmStage = root.SF && root.SF.vrmStage;
 
       this._sonyaInMatch = engine.p1.charId === 'sonya' || engine.p2.charId === 'sonya';
+      this._charlotteInMatch = engine.p1.charId === 'charlotte' || engine.p2.charId === 'charlotte';
+      this._has3DFighter = this._sonyaInMatch || this._charlotteInMatch;
       this._syncStageLighting3D();
 
-      const has3DFX = Boolean(vrmStage && vrmStage.fxReady);
-      this.vfx.syncSimulationFx(engine, has3DFX, Fighters2D.selectSonyaFrame);
+      const sonyaFxReady = this._has3DFXFor(vrmStage, 'sonya');
+      this.vfx.syncSimulationFx(
+        engine,
+        Boolean(sonyaFxReady && this._lastVrmComposited),
+        Fighters2D.selectSonyaFrame
+      );
       this._updateCamera(engine, W, H);
 
       ctx.save();
@@ -282,27 +308,58 @@
 
       const p1Hidden = Boolean(engine.isFighterInPinkCloud && engine.isFighterInPinkCloud(engine.p1));
       const p2Hidden = Boolean(engine.isFighterInPinkCloud && engine.isFighterInPinkCloud(engine.p2));
-      const use3DFX = Boolean(vrmStage && vrmStage.fxReady);
-      const use3DFXForFighters = Boolean(use3DFX && this._sonyaInMatch);
+      const vrmComposited = Boolean(
+        (vrmRendered.p1 || vrmRendered.p2) && vrmStage && vrmStage.domElement
+      );
+      this._lastVrmComposited = vrmComposited;
+
+      const sonyaFx3D = Boolean(vrmComposited && sonyaFxReady);
+      const charlotteFx3D = Boolean(vrmComposited && this._has3DFXFor(vrmStage, 'charlotte'));
+      const p1Covered3D = Boolean(
+        vrmComposited &&
+          (engine.p1.charId === 'charlotte'
+            ? charlotteFx3D
+            : engine.p1.charId === 'sonya'
+              ? sonyaFx3D
+              : sonyaFx3D)
+      );
+      const p2Covered3D = Boolean(
+        vrmComposited &&
+          (engine.p2.charId === 'charlotte'
+            ? charlotteFx3D
+            : engine.p2.charId === 'sonya'
+              ? sonyaFx3D
+              : sonyaFx3D)
+      );
 
       ctx.save();
       ctx.translate(W / 2 + shakeX, H / 2 + shakeY);
       ctx.scale(this.camZoom, this.camZoom);
       ctx.translate(-this.camX, -this.camY);
 
-      if (!p1Hidden) Fighters2D.drawShadow(ctx, engine.p1);
-      if (!p2Hidden) Fighters2D.drawShadow(ctx, engine.p2);
+      if (!p1Hidden) {
+        Fighters2D.drawShadow(ctx, engine.p1);
+        if (engine.p1.charId === 'charlotte' && (engine.p1.doubleTimer || 0) > 0) {
+          this._drawDoubleShadow(ctx, engine.p1);
+        }
+      }
+      if (!p2Hidden) {
+        Fighters2D.drawShadow(ctx, engine.p2);
+        if (engine.p2.charId === 'charlotte' && (engine.p2.doubleTimer || 0) > 0) {
+          this._drawDoubleShadow(ctx, engine.p2);
+        }
+      }
 
       if (!vrmRendered.p1 && !p1Hidden) {
-        Fighters2D.drawFighter(ctx, engine.p1, engine, this.assets, this.vfx, use3DFXForFighters);
+        Fighters2D.drawFighter(ctx, engine.p1, engine, this.assets, this.vfx, p1Covered3D);
       }
       if (!vrmRendered.p2 && !p2Hidden) {
-        Fighters2D.drawFighter(ctx, engine.p2, engine, this.assets, this.vfx, use3DFXForFighters);
+        Fighters2D.drawFighter(ctx, engine.p2, engine, this.assets, this.vfx, p2Covered3D);
       }
       ctx.restore();
 
-      // 3b. Composite 3D temps reel Three.js + @pixiv/three-vrm (Sonya 2.5D + after-images)
-      if ((vrmRendered.p1 || vrmRendered.p2) && vrmStage && vrmStage.domElement) {
+      // 3b. Composite 3D temps reel Three.js + @pixiv/three-vrm (Sonya / Charlotte 2.5D + after-images)
+      if (vrmComposited) {
         this.vfx.updateAndDrawVRMAfterImages(
           ctx,
           vrmStage.domElement,
@@ -313,19 +370,22 @@
           paused
         );
 
-        const anySonyaHitFlash =
+        const anyVrmHitFlash =
           (vrmRendered.p1 && !p1Hidden && engine.p1.state === STATE.HITSTUN && engine.frame % 4 < 2) ||
           (vrmRendered.p2 && !p2Hidden && engine.p2.state === STATE.HITSTUN && engine.frame % 4 < 2);
-        const anySonyaInvuln =
-          (vrmRendered.p1 && !p1Hidden && engine.p1.invulnFrames > 0) ||
-          (vrmRendered.p2 && !p2Hidden && engine.p2.invulnFrames > 0);
+        const p1VrmInvuln = vrmRendered.p1 && !p1Hidden && engine.p1.invulnFrames > 0;
+        const p2VrmInvuln = vrmRendered.p2 && !p2Hidden && engine.p2.invulnFrames > 0;
+        const anyVrmInvuln = p1VrmInvuln || p2VrmInvuln;
+        const charlotteInvuln =
+          (p1VrmInvuln && engine.p1.charId === 'charlotte') ||
+          (p2VrmInvuln && engine.p2.charId === 'charlotte');
 
         ctx.save();
-        if (anySonyaInvuln) {
-          ctx.shadowColor = '#f472b6';
+        if (anyVrmInvuln) {
+          ctx.shadowColor = charlotteInvuln ? '#60a5fa' : '#f472b6';
           ctx.shadowBlur = 18;
         }
-        if (anySonyaHitFlash) {
+        if (anyVrmHitFlash) {
           ctx.filter = 'brightness(2.2)';
         }
         ctx.drawImage(vrmStage.domElement, 0, 0, W, H);
@@ -338,11 +398,11 @@
       ctx.scale(this.camZoom, this.camZoom);
       ctx.translate(-this.camX, -this.camY);
 
-      if (!use3DFX) {
-        if (vrmRendered.p1 && (!p1Hidden || engine.p1.spotlightAnchor)) {
+      if (!sonyaFx3D) {
+        if (vrmRendered.p1 && engine.p1.charId === 'sonya' && (!p1Hidden || engine.p1.spotlightAnchor)) {
           Fighters2D.drawSonyaWhipAndGuardOverlay(ctx, engine.p1, engine);
         }
-        if (vrmRendered.p2 && (!p2Hidden || engine.p2.spotlightAnchor)) {
+        if (vrmRendered.p2 && engine.p2.charId === 'sonya' && (!p2Hidden || engine.p2.spotlightAnchor)) {
           Fighters2D.drawSonyaWhipAndGuardOverlay(ctx, engine.p2, engine);
         }
         this.vfx.drawWhipRibbons(ctx);
@@ -350,13 +410,19 @@
       }
 
       if (vrmRendered.p1 && !p1Hidden) {
-        Fighters2D.drawFighterStatuses(ctx, engine.p1, engine.frame, use3DFX);
+        Fighters2D.drawFighterStatuses(ctx, engine.p1, engine.frame, p1Covered3D);
       }
       if (vrmRendered.p2 && !p2Hidden) {
-        Fighters2D.drawFighterStatuses(ctx, engine.p2, engine.frame, use3DFX);
+        Fighters2D.drawFighterStatuses(ctx, engine.p2, engine.frame, p2Covered3D);
       }
 
       for (const proj of engine.projectiles) {
+        if (
+          charlotteFx3D &&
+          (proj.kind === 'blade_boomerang' || proj.kind === 'blade_homing')
+        ) {
+          continue;
+        }
         Fighters2D.drawProjectile(ctx, proj, engine.frame);
       }
 
@@ -381,6 +447,22 @@
       }
       HUD.drawPhaseBanner(ctx, W, H, engine, paused);
 
+      ctx.restore();
+    }
+
+    _drawDoubleShadow(ctx, f) {
+      const dx = typeof f.doubleX === 'number' ? f.doubleX : f.x;
+      const dy = typeof f.doubleY === 'number' ? f.doubleY : C.GROUND_Y;
+      const heightAbove = Math.max(0, C.GROUND_Y - dy);
+      const scale = Math.max(0.45, 1 - heightAbove / 280);
+      ctx.save();
+      ctx.fillStyle = 'rgba(10, 18, 38, 0.48)';
+      ctx.beginPath();
+      ctx.ellipse(dx, C.GROUND_Y + 4, 34 * scale, 8 * scale, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(96, 165, 250, 0.35)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
       ctx.restore();
     }
   }

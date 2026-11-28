@@ -636,7 +636,7 @@
     const hitFlash = f.state === STATE.HITSTUN && engine.frame % 4 < 2;
     const isMirrorP2 = f.id === 'p2' && engine.p1CharId === engine.p2CharId;
 
-    const baseHeight = f.charId === 'sonya' ? 196 : 194;
+    const baseHeight = f.charId === 'sonya' || f.charId === 'charlotte' ? 196 : 194;
     const aspect = sprite.naturalWidth / sprite.naturalHeight;
     const drawW = baseHeight * aspect;
     const drawH = baseHeight;
@@ -685,13 +685,28 @@
         rotation = -0.06;
         scaleY = 1.04;
         offsetY = -4;
-      } else if (m.id === 'sonya_special_star_whip' || m.id === 'special_uppercut') {
+      } else if (
+        m.id === 'sonya_special_star_whip' ||
+        m.id === 'special_uppercut' ||
+        m.id.indexOf('charlotte_up_') === 0 ||
+        m.id === 'charlotte_special_sky_blade'
+      ) {
         rotation = -0.14;
         scaleY = 1.08;
         offsetX = 10;
+        if (m.id.indexOf('charlotte_up_') === 0) offsetY = -8;
+      } else if (m.id.indexOf('charlotte_down_') === 0) {
+        scaleY = 0.78;
+        scaleX = 1.12;
+        rotation = 0.14;
+        offsetX = 14;
+      } else if (m.id === 'charlotte_special_counter') {
+        rotation = -0.06;
+        scaleX = 0.96;
+        scaleY = 1.02;
       } else if (active) {
         rotation = 0.13;
-        offsetX = m.category === 'super' ? 28 : 20;
+        offsetX = m.category === 'super' || m.id === 'charlotte_special_pierce' ? 28 : 20;
         scaleX = 1.07;
         scaleY = 0.96;
       } else {
@@ -723,7 +738,12 @@
         ctx.translate(offsetX - (g + 1) * 16, offsetY);
         ctx.rotate(rotation * 0.7);
         ctx.scale(scaleX, scaleY);
-        ctx.filter = f.charId === 'sonya' ? 'sepia(1) hue-rotate(285deg) saturate(4)' : 'saturate(1.6)';
+        ctx.filter =
+          f.charId === 'sonya'
+            ? 'sepia(1) hue-rotate(285deg) saturate(4)'
+            : f.charId === 'charlotte'
+              ? 'sepia(1) hue-rotate(175deg) saturate(3.6) brightness(1.15)'
+              : 'saturate(1.6)';
         ctx.drawImage(sprite, -drawW / 2, -drawH, drawW, drawH);
         ctx.restore();
       }
@@ -736,7 +756,8 @@
     ctx.scale(scaleX, scaleY);
 
     if (invulnGlow) {
-      ctx.shadowColor = f.charId === 'sonya' ? '#f472b6' : '#facc15';
+      ctx.shadowColor =
+        f.charId === 'sonya' ? '#f472b6' : f.charId === 'charlotte' ? '#60a5fa' : '#facc15';
       ctx.shadowBlur = 22;
     }
 
@@ -792,6 +813,52 @@
         drawSpikedHeart(ctx, tipX, tipY, m.id === 'sonya_super_black_mist' ? 17 : 12);
         ctx.restore();
       }
+    } else if (f.state === STATE.ATTACK && f.currentMove && f.charId === 'charlotte' && !isDown) {
+      const m = f.currentMove;
+      const active = f.stateFrame >= m.startup && f.stateFrame < m.startup + m.active + 3;
+      if (m.id === 'charlotte_special_pierce' && f.stateFrame < m.startup) {
+        // Eclat telegraphie Brise-Garde pendant le startup
+        const p = f.stateFrame / Math.max(1, m.startup);
+        drawFourPointStar(ctx, 26, -94, 12 + p * 12, '#fde047');
+        drawFourPointStar(ctx, 26, -94, 6 + p * 6, '#ffffff');
+      } else if (m.id === 'charlotte_special_pierce' && active) {
+        // Lance d'estoc Brise-Garde bleu ciel + noyau blanc
+        const hb = m.hitbox || { offsetX: 24, offsetY: -108, width: 144, height: 40 };
+        ctx.save();
+        const grad = ctx.createLinearGradient(hb.offsetX, -94, hb.offsetX + hb.width, -94);
+        grad.addColorStop(0, 'rgba(56, 189, 248, 0.92)');
+        grad.addColorStop(0.65, 'rgba(224, 242, 254, 0.96)');
+        grad.addColorStop(1, '#fde047');
+        ctx.fillStyle = grad;
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(hb.offsetX, -108);
+        ctx.lineTo(hb.offsetX + hb.width + 12, -92);
+        ctx.lineTo(hb.offsetX, -76);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      } else if (active && m.hitbox) {
+        const hb = m.hitbox;
+        const cx = hb.offsetX + hb.width * 0.25;
+        const cy = hb.offsetY + hb.height * 0.5;
+        const rad = Math.max(36, hb.width * 0.55);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.82)';
+        ctx.lineWidth = m.damage >= 70 ? 13 : 8;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(cx, cy, rad, -0.95, 0.85);
+        ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(cx, cy, rad, -0.88, 0.78);
+        ctx.stroke();
+        ctx.restore();
+      }
     } else if (f.state === STATE.ATTACK && f.currentMove && f.currentMove.hitbox && !isDown) {
       // Arc d'impact lumineux sur les coups au corps-a-corps
       const m = f.currentMove;
@@ -810,9 +877,33 @@
     }
 
     if (f.state === STATE.BLOCKSTUN) {
-      drawGuardShield(ctx, 42, -92, f.charId === 'sonya' ? '#f472b6' : '#38bdf8');
+      drawGuardShield(
+        ctx,
+        42,
+        -92,
+        f.charId === 'sonya' ? '#f472b6' : f.charId === 'charlotte' ? '#60a5fa' : '#38bdf8'
+      );
     }
 
+    ctx.restore();
+  }
+
+  function _drawStatusPill(ctx, cx, cy, text, bg, border, textColor) {
+    ctx.save();
+    ctx.font = 'bold 10.5px sans-serif';
+    const tw = ctx.measureText(text).width;
+    const pw = Math.max(66, tw + 16);
+    const ph = 18;
+    ctx.fillStyle = bg;
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.roundRect(cx - pw / 2, cy - ph / 2, pw, ph, 9);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = textColor;
+    ctx.textAlign = 'center';
+    ctx.fillText(text, cx, cy + 3.5);
     ctx.restore();
   }
 
@@ -845,6 +936,70 @@
         ctx.stroke();
       }
       ctx.restore();
+    }
+
+    // Statuts specifiques Charlotte : posture COUNTER & mode DUO actif
+    if (f.charId === 'charlotte') {
+      const cw =
+        f.state === STATE.ATTACK && f.currentMove && f.currentMove.counterWindow
+          ? f.currentMove.counterWindow
+          : null;
+      const inCounter = Boolean(cw && f.stateFrame >= cw.start && f.stateFrame < cw.end);
+      const duoActive = (f.doubleTimer || 0) > 0;
+
+      if (inCounter && !skip3DCovered) {
+        // Croix lumineuse X de parade devant Charlotte en repli 2D
+        const gx = f.x + f.facing * 36;
+        const gy = f.y - 92;
+        const pulse = 1 + Math.sin(frame * 0.45) * 0.1;
+        ctx.save();
+        ctx.translate(gx, gy);
+        ctx.scale(pulse, pulse);
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.88)';
+        ctx.lineWidth = 8;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-18, -22);
+        ctx.lineTo(18, 22);
+        ctx.moveTo(18, -22);
+        ctx.lineTo(-18, 22);
+        ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(-18, -22);
+        ctx.lineTo(18, 22);
+        ctx.moveTo(18, -22);
+        ctx.lineTo(-18, 22);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      let pillY = f.y - 166;
+      if (inCounter) {
+        _drawStatusPill(
+          ctx,
+          f.x,
+          pillY,
+          '✦ COUNTER',
+          'rgba(12, 26, 48, 0.88)',
+          '#38bdf8',
+          '#e0f2fe'
+        );
+        pillY -= 22;
+      }
+      if (duoActive) {
+        const sec = (f.doubleTimer / C.FPS).toFixed(1);
+        _drawStatusPill(
+          ctx,
+          f.x,
+          pillY,
+          `✦ DUO ${sec}s`,
+          'rgba(15, 32, 62, 0.84)',
+          '#60a5fa',
+          '#ffffff'
+        );
+      }
     }
 
     if (f.confusedFrames > 0 || f.bewitchedFrames > 0 || f.charmStunActive || f.charmComboBonus) {
@@ -1406,9 +1561,366 @@
     ctx.restore();
   }
 
+  /**
+   * Dessin d'une demi-lame courbe en croissant (silver + arete bleu ciel + manche carbone)
+   */
+  function _drawCrescentBlade2D(ctx, scale = 1, combined = false) {
+    ctx.save();
+    ctx.scale(scale, scale);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    const drawHalf = (flip) => {
+      ctx.save();
+      if (flip) ctx.scale(-1, -1);
+
+      // Lame courbee en croissant (argent + bord energie bleu ciel)
+      ctx.fillStyle = '#e2e8f0';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(4, -6);
+      ctx.quadraticCurveTo(30, -28, 12, -52);
+      ctx.quadraticCurveTo(18, -28, -2, -10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Arete lumineuse bleu ciel
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(7, -10);
+      ctx.quadraticCurveTo(27, -28, 13, -49);
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    drawHalf(false);
+    if (combined) drawHalf(true);
+
+    // Manche carbone noir + cristal bleu ciel central
+    ctx.fillStyle = '#18181b';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-4, combined ? -14 : -10, 8, combined ? 28 : 22, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.moveTo(0, -5);
+    ctx.lineTo(4.5, 0);
+    ctx.lineTo(0, 5);
+    ctx.lineTo(-4.5, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  /**
+   * Charlotte ("Apollon · Twin-Blade Dancer") en dessin anime cel-shaded (fallback 2D)
+   */
+  function drawCharlotteCartoon(ctx, f, engine, vfx) {
+    const fx = _getFx(vfx, f.id);
+    const hitJitterX = _getJitter(vfx, f, engine);
+    ctx.save();
+    ctx.translate(f.x + hitJitterX, f.y);
+    ctx.scale(f.facing * fx.scaleX, fx.scaleY);
+
+    const isCrouching =
+      f.state === STATE.CROUCH ||
+      (f.state === STATE.ATTACK && f.currentMove && f.currentMove.id.indexOf('charlotte_down_') === 0) ||
+      (f.state === STATE.BLOCKSTUN && f.prevInput && f.prevInput.down);
+    const isDown = f.state === STATE.KNOCKDOWN || f.state === STATE.KO;
+    const invulnGlow = f.invulnFrames > 0;
+    const hitFlash = f.state === STATE.HITSTUN && engine.frame % 4 < 2;
+
+    ctx.strokeStyle = INK;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    if (isDown) {
+      ctx.lineWidth = 2.6;
+      ctx.fillStyle = '#18181b';
+      ctx.beginPath();
+      ctx.roundRect(-48, -24, 76, 20, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#60a5fa';
+      ctx.beginPath();
+      ctx.roundRect(-14, -24, 28, 19, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#d6bfa9';
+      ctx.beginPath();
+      ctx.arc(-54, -15, 15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    const breath = f.state === STATE.IDLE ? Math.sin(engine.frame * 0.12) * 2.5 : 0;
+    const stride =
+      f.state === STATE.WALK_FWD || f.state === STATE.WALK_BACK
+        ? Math.sin(engine.frame * 0.34) * 15
+        : 0;
+    const hipY = isCrouching ? -36 : -58 + breath;
+    const shoulderY = isCrouching ? -72 : -104 + breath;
+    const headY = shoulderY - 20;
+
+    if (invulnGlow) {
+      ctx.shadowColor = '#60a5fa';
+      ctx.shadowBlur = 18;
+    }
+
+    // Jambes + bottines sombres Apollon
+    for (const [hx, fxPos, col] of [
+      [-7, -15 - stride, hitFlash ? '#ffffff' : '#18181b'],
+      [7, 16 + stride, hitFlash ? '#ffffff' : '#27272a'],
+    ]) {
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 14;
+      ctx.beginPath();
+      ctx.moveTo(hx, hipY);
+      ctx.lineTo(fxPos, -6);
+      ctx.stroke();
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 9;
+      ctx.beginPath();
+      ctx.moveTo(hx, hipY);
+      ctx.lineTo(fxPos, -6);
+      ctx.stroke();
+    }
+
+    // Jupe / manteau blanc & bleu ciel pastel
+    ctx.fillStyle = hitFlash ? '#ffffff' : '#e0f2fe';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-14, hipY - 4);
+    ctx.lineTo(14, hipY - 4);
+    ctx.lineTo(22, hipY + 20);
+    ctx.lineTo(-22, hipY + 20);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Buste veste bleu ciel #60a5fa
+    ctx.fillStyle = hitFlash ? '#ffffff' : f.state === STATE.BLOCKSTUN ? '#93c5fd' : '#60a5fa';
+    ctx.beginPath();
+    ctx.roundRect(-15, shoulderY + 2, 30, hipY - shoulderY + 2, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    // Ruban blanc + cristal losange au col
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-5, shoulderY + 4, 10, 14);
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(0, shoulderY + 11, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tete + cheveux blond cendre #d6bfa9
+    ctx.fillStyle = hitFlash ? '#ffffff' : '#d6bfa9';
+    ctx.beginPath();
+    ctx.moveTo(-14, headY - 8);
+    ctx.quadraticCurveTo(-28, headY + 18, -16, hipY - 6);
+    ctx.quadraticCurveTo(-4, hipY - 2, 4, headY + 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = hitFlash ? '#ffffff' : '#f5d5c6';
+    ctx.beginPath();
+    ctx.arc(2, headY, 14.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = hitFlash ? '#ffffff' : '#d6bfa9';
+    ctx.beginPath();
+    ctx.arc(0, headY - 4, 15.5, Math.PI * 0.9, Math.PI * 2.1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Yeux bleu ciel
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(6, headY - 2, 4, 3);
+
+    // Bras + double-lame courbe
+    const attacking =
+      f.state === STATE.ATTACK &&
+      f.currentMove &&
+      f.stateFrame >= f.currentMove.startup &&
+      f.stateFrame < f.currentMove.startup + f.currentMove.active + 3;
+    const handX = attacking ? 42 : 24;
+    const handY = attacking ? shoulderY + 8 : shoulderY + 18;
+
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 11;
+    ctx.beginPath();
+    ctx.moveTo(8, shoulderY + 10);
+    ctx.lineTo(handX, handY);
+    ctx.stroke();
+    ctx.strokeStyle = hitFlash ? '#ffffff' : '#e0f2fe';
+    ctx.lineWidth = 6.5;
+    ctx.beginPath();
+    ctx.moveTo(8, shoulderY + 10);
+    ctx.lineTo(handX, handY);
+    ctx.stroke();
+
+    ctx.save();
+    ctx.translate(handX, handY);
+    ctx.rotate(attacking ? 1.15 : 0.35);
+    _drawCrescentBlade2D(ctx, 1.0, !(f.doubleTimer > 0));
+    ctx.restore();
+
+    if (f.state === STATE.BLOCKSTUN) {
+      drawGuardShield(ctx, 36, shoulderY + 16, '#60a5fa');
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Repli 2D de Charles (Double masculin de Charlotte pendant les 10s du Super Sync Duo)
+   */
+  function drawCharles2D(ctx, f, engine) {
+    if (!f || f.charId !== 'charlotte' || !(f.doubleTimer > 0)) return;
+    const dx = typeof f.doubleX === 'number' ? f.doubleX : f.x - f.facing * 44;
+    const dy = typeof f.doubleY === 'number' ? f.doubleY : f.y;
+    const dfacing = f.doubleFacing || f.facing || 1;
+    const attacking = Boolean(f.doubleAttacking);
+    const sway = Math.sin(engine.frame * 0.16) * 2.5;
+
+    ctx.save();
+    ctx.translate(dx, dy);
+
+    // Anneau chorégraphique lumineux bleu ciel au sol
+    ctx.save();
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.ellipse(0, 2, 34, 9, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.scale(dfacing, 1);
+    ctx.strokeStyle = INK;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.shadowColor = '#38bdf8';
+    ctx.shadowBlur = attacking ? 16 : 9;
+
+    const hipY = -60 + sway;
+    const shoulderY = -108 + sway;
+    const headY = shoulderY - 20;
+
+    // Jambes sombres Apollon
+    for (const [hx, fxPos] of [
+      [-7, -14],
+      [7, 15],
+    ]) {
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 15;
+      ctx.beginPath();
+      ctx.moveTo(hx, hipY);
+      ctx.lineTo(fxPos, -6);
+      ctx.stroke();
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.moveTo(hx, hipY);
+      ctx.lineTo(fxPos, -6);
+      ctx.stroke();
+    }
+
+    // Veste blanche / bleu ciel Apollon
+    ctx.fillStyle = '#e0f2fe';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(-16, shoulderY, 32, hipY - shoulderY + 10, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#60a5fa';
+    ctx.fillRect(-14, shoulderY + 4, 28, 12);
+
+    // Tete + cheveux blonds courts
+    ctx.fillStyle = '#f5d5c6';
+    ctx.beginPath();
+    ctx.arc(2, headY, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#d6bfa9';
+    ctx.beginPath();
+    ctx.arc(0, headY - 4, 15, Math.PI * 0.9, Math.PI * 2.12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Bras + demi-lame B
+    const handX = attacking ? 42 : 24;
+    const handY = attacking ? shoulderY + 10 : shoulderY + 18;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 11;
+    ctx.beginPath();
+    ctx.moveTo(8, shoulderY + 10);
+    ctx.lineTo(handX, handY);
+    ctx.stroke();
+    ctx.strokeStyle = '#60a5fa';
+    ctx.lineWidth = 6.5;
+    ctx.beginPath();
+    ctx.moveTo(8, shoulderY + 10);
+    ctx.lineTo(handX, handY);
+    ctx.stroke();
+
+    ctx.save();
+    ctx.translate(handX, handY);
+    ctx.rotate(attacking ? 1.25 : 0.35);
+    _drawCrescentBlade2D(ctx, 0.95, false);
+    ctx.restore();
+
+    // Arc miroir lumineux quand Charles frappe en sandwich
+    if (attacking) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.9)';
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.arc(36, -86, 54, -0.95, 0.85);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(36, -86, 54, -0.85, 0.78);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
   function drawFighter(ctx, f, engine, assets, vfx, use3DFX = false) {
+    if (f.charId === 'charlotte' && (f.doubleTimer || 0) > 0 && !f.doubleAttacking) {
+      drawCharles2D(ctx, f, engine);
+    }
+
     if (f.charId === 'sonya' && assets && assets.sonyaSheet && assets.sonyaSheet.ready && root.SF.SONYA_SHEET) {
       drawSonyaSpriteSheet(ctx, f, engine, assets.sonyaSheet, root.SF.SONYA_SHEET, vfx);
+    } else if (f.charId === 'charlotte') {
+      const sprite = assets ? assets.charlotte : null;
+      if (sprite && sprite.ready) {
+        drawIllustratedFighter(ctx, f, engine, sprite, vfx);
+      } else {
+        drawCharlotteCartoon(ctx, f, engine, vfx);
+      }
     } else {
       const sprite = assets ? (f.charId === 'sonya' ? assets.sonya : assets.ryu) : null;
       if (sprite && sprite.ready) {
@@ -1419,10 +1931,146 @@
         drawRyuCartoon(ctx, f, engine, vfx);
       }
     }
+
+    if (f.charId === 'charlotte' && (f.doubleTimer || 0) > 0 && f.doubleAttacking) {
+      drawCharles2D(ctx, f, engine);
+    }
+
     drawFighterStatuses(ctx, f, engine.frame, use3DFX);
   }
 
   function drawProjectile(ctx, p, frame) {
+    // Projectiles lames de Charlotte (Boomerang & Lame Celeste) en rendu 2D anime
+    if (p.kind === 'blade_boomerang' || p.kind === 'blade_homing') {
+      const isHoming = p.kind === 'blade_homing';
+      const boosted = Boolean(p.duoBoosted);
+      const spin =
+        typeof p.spinAngle === 'number' ? p.spinAngle : frame * 0.55 * (p.facing || 1);
+      const ringRad = Math.max(p.width || 46, p.height || 46) * (boosted ? 0.62 : 0.54);
+
+      ctx.save();
+      ctx.translate(p.x, p.y);
+
+      // Trainee comete lors de la plongee de Lame Celeste ou retour Boomerang
+      if (isHoming && p.phase === 'dive') {
+        const vx = p.vx || 0;
+        const vy = p.vy || 1;
+        const angle = Math.atan2(vy, vx);
+        ctx.save();
+        ctx.rotate(angle);
+        const tailGrad = ctx.createLinearGradient(-64, 0, 12, 0);
+        tailGrad.addColorStop(0, 'rgba(56, 189, 248, 0)');
+        tailGrad.addColorStop(0.6, 'rgba(96, 165, 250, 0.55)');
+        tailGrad.addColorStop(1, 'rgba(224, 242, 254, 0.92)');
+        ctx.fillStyle = tailGrad;
+        ctx.beginPath();
+        ctx.moveTo(14, 0);
+        ctx.lineTo(-64, -14);
+        ctx.lineTo(-54, 0);
+        ctx.lineTo(-64, 14);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      } else if (!isHoming && p.phase === 'return') {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(224, 242, 254, 0.55)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, ringRad * 1.18, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Anneau de flou cinetique (motion blur ring)
+      ctx.save();
+      ctx.rotate(spin);
+      const blurGrad = ctx.createRadialGradient(0, 0, ringRad * 0.35, 0, 0, ringRad);
+      blurGrad.addColorStop(0, 'rgba(224, 242, 254, 0.12)');
+      blurGrad.addColorStop(0.7, boosted ? 'rgba(56, 189, 248, 0.48)' : 'rgba(96, 165, 250, 0.36)');
+      blurGrad.addColorStop(1, 'rgba(255, 255, 255, 0.72)');
+      ctx.fillStyle = blurGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, ringRad, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = boosted ? '#e0f2fe' : '#38bdf8';
+      ctx.lineWidth = boosted ? 3.5 : 2.6;
+      ctx.setLineDash([14, 8]);
+      ctx.beginPath();
+      ctx.arc(0, 0, ringRad * 0.94, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Lame croissant argent/bleu ciel en rotation rapide
+      ctx.fillStyle = '#f1f5f9';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, ringRad * 0.88, -Math.PI * 0.65, Math.PI * 0.45);
+      ctx.quadraticCurveTo(ringRad * 0.25, ringRad * 0.1, ringRad * -0.42, -ringRad * 0.78);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Arete lumineuse bleu ciel
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, ringRad * 0.85, -Math.PI * 0.6, Math.PI * 0.4);
+      ctx.stroke();
+
+      // Manche central + cristal bleu ciel
+      ctx.fillStyle = '#18181b';
+      ctx.beginPath();
+      ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.moveTo(0, -4.5);
+      ctx.lineTo(4.5, 0);
+      ctx.lineTo(0, 4.5);
+      ctx.lineTo(-4.5, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // Reticule lumineux de verrouillage au sommet de Lame Celeste (phase === 'lock')
+      if (isHoming && p.phase === 'lock') {
+        const pulse = 1 + Math.sin(frame * 0.7) * 0.16;
+        ctx.save();
+        ctx.scale(pulse, pulse);
+        ctx.shadowColor = '#38bdf8';
+        ctx.shadowBlur = 14;
+        ctx.strokeStyle = '#e0f2fe';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(0, 0, ringRad * 1.22, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.rotate(frame * 0.18);
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 2.2;
+        const d = ringRad * 1.35;
+        ctx.beginPath();
+        ctx.moveTo(0, -d);
+        ctx.lineTo(d, 0);
+        ctx.lineTo(0, d);
+        ctx.lineTo(-d, 0);
+        ctx.closePath();
+        ctx.stroke();
+
+        drawFourPointStar(ctx, 0, 0, 14, '#ffffff');
+        drawFourPointStar(ctx, 0, 0, 8, '#38bdf8');
+        ctx.restore();
+      }
+
+      ctx.restore();
+      return;
+    }
+
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.scale(p.facing, 1);
@@ -1487,6 +2135,8 @@
     drawFighterStatuses,
     drawSonyaWhipAndGuardOverlay,
     drawSonyaCartoon,
+    drawCharlotteCartoon,
+    drawCharles2D,
     drawFlareLeg,
     drawMicHandle,
     drawSpikedHeart,

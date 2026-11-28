@@ -95,6 +95,15 @@
       tripKnockdownTimer: f.tripKnockdownTimer,
       spotlightDir: f.spotlightDir,
       spotlightAnchor: sa ? { x: sa.x, y: sa.y, life: sa.life, maxLife: sa.maxLife } : null,
+      doubleTimer: f.doubleTimer,
+      doubleMaxTimer: f.doubleMaxTimer,
+      doubleX: f.doubleX,
+      doubleY: f.doubleY,
+      doubleFacing: f.doubleFacing,
+      doubleAttacking: f.doubleAttacking,
+      duoSyncHitDone: f.duoSyncHitDone,
+      nextDuoHitFrame: f.nextDuoHitFrame,
+      counterParriedThisMove: f.counterParriedThisMove,
       currentMoveId: f.currentMove ? f.currentMove.id : null,
       gatlingChain: f.gatlingChain,
       moveHasHit: f.moveHasHit,
@@ -182,6 +191,15 @@
     target.spotlightDir = snap.spotlightDir;
     const sa = snap.spotlightAnchor;
     target.spotlightAnchor = sa ? { x: sa.x, y: sa.y, life: sa.life, maxLife: sa.maxLife } : null;
+    target.doubleTimer = snap.doubleTimer;
+    target.doubleMaxTimer = snap.doubleMaxTimer;
+    target.doubleX = snap.doubleX;
+    target.doubleY = snap.doubleY;
+    target.doubleFacing = snap.doubleFacing;
+    target.doubleAttacking = snap.doubleAttacking;
+    target.duoSyncHitDone = snap.duoSyncHitDone;
+    target.nextDuoHitFrame = snap.nextDuoHitFrame;
+    target.counterParriedThisMove = snap.counterParriedThisMove;
     target.currentMove = snap.currentMoveId ? (MOVES[snap.currentMoveId] || null) : null;
     target.gatlingChain = snap.gatlingChain;
     target.moveHasHit = snap.moveHasHit;
@@ -290,6 +308,17 @@
       tripKnockdownTimer: 0,
       spotlightDir: 0,
       spotlightAnchor: null,
+
+      // Statuts speciaux (Charlotte Sync Duo 10s / Contre)
+      doubleTimer: 0,
+      doubleMaxTimer: C.CHARLOTTE_DOUBLE_DURATION,
+      doubleX: x,
+      doubleY: C.GROUND_Y,
+      doubleFacing: facing,
+      doubleAttacking: false,
+      duoSyncHitDone: false,
+      nextDuoHitFrame: 0,
+      counterParriedThisMove: false,
 
       currentMove: null,
       gatlingChain: 0,
@@ -431,6 +460,7 @@
           x: p.x,
           y: p.y,
           vx: p.vx,
+          vy: p.vy || 0,
           width: p.width,
           height: p.height,
           facing: p.facing,
@@ -441,6 +471,16 @@
           isSuper: p.isSuper,
           color: p.color,
           accent: p.accent,
+          phase: p.phase || 'straight',
+          phaseTimer: p.phaseTimer || 0,
+          originX: p.originX !== undefined ? p.originX : p.x,
+          originY: p.originY !== undefined ? p.originY : p.y,
+          maxDist: p.maxDist || 0,
+          returnSpeed: p.returnSpeed || 0,
+          diveSpeed: p.diveSpeed || 0,
+          spinAngle: p.spinAngle || 0,
+          returnedHitDone: Boolean(p.returnedHitDone),
+          duoBoosted: Boolean(p.duoBoosted),
         };
       }
 
@@ -528,6 +568,7 @@
           x: p.x,
           y: p.y,
           vx: p.vx,
+          vy: p.vy || 0,
           width: p.width,
           height: p.height,
           facing: p.facing,
@@ -538,6 +579,16 @@
           isSuper: p.isSuper,
           color: p.color,
           accent: p.accent,
+          phase: p.phase || 'straight',
+          phaseTimer: p.phaseTimer || 0,
+          originX: p.originX !== undefined ? p.originX : p.x,
+          originY: p.originY !== undefined ? p.originY : p.y,
+          maxDist: p.maxDist || 0,
+          returnSpeed: p.returnSpeed || 0,
+          diveSpeed: p.diveSpeed || 0,
+          spinAngle: p.spinAngle || 0,
+          returnedHitDone: Boolean(p.returnedHitDone),
+          duoBoosted: Boolean(p.duoBoosted),
         };
       }
       this.projectiles = projectiles;
@@ -618,21 +669,93 @@
       if (!inActive) return null;
 
       const hb = m.hitbox;
+      const duoBonus =
+        f.doubleTimer > 0 && m.id !== 'charlotte_super_duo'
+          ? C.CHARLOTTE_DUO_RANGE_BONUS
+          : 0;
+      const width = hb.width + duoBonus;
       const x =
         f.facing === 1
           ? f.x + hb.offsetX
-          : f.x - hb.offsetX - hb.width;
+          : f.x - hb.offsetX - width;
 
       return {
         x,
         y: f.y + hb.offsetY,
-        width: hb.width,
+        width,
         height: hb.height,
       };
     }
 
     hasActiveProjectile(ownerId) {
       return this.projectiles.some((p) => p.ownerId === ownerId);
+    }
+
+    hasActiveProjectileKind(ownerId, kind) {
+      return this.projectiles.some((p) => p.ownerId === ownerId && p.kind === kind);
+    }
+
+    hasActiveBladeProjectile(ownerId) {
+      return this.projectiles.some(
+        (p) =>
+          p.ownerId === ownerId &&
+          (p.kind === 'blade_boomerang' || p.kind === 'blade_homing')
+      );
+    }
+
+    _canUseMove(f, move) {
+      if (!move) return false;
+      // Double Estoc Lourd (requiresBothBlades) : indisponible hors Super Duo si une demi-lame est en vol
+      if (
+        move.requiresBothBlades &&
+        f.doubleTimer <= 0 &&
+        this.hasActiveBladeProjectile(f.id)
+      ) {
+        return false;
+      }
+      if (move.spawnsProjectile) {
+        const kind = move.spawnsProjectile.kind;
+        if (kind === 'blade_boomerang' || kind === 'blade_homing') {
+          if (this.hasActiveProjectileKind(f.id, kind)) return false;
+        } else if (this.hasActiveProjectile(f.id)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    _isInCounterWindow(f) {
+      if (f.state !== STATE.ATTACK || !f.currentMove || !f.currentMove.counterWindow) {
+        return false;
+      }
+      const cw = f.currentMove.counterWindow;
+      return f.stateFrame >= cw.start && f.stateFrame < cw.end;
+    }
+
+    _updateDouble(f, opp) {
+      if (f.doubleTimer <= 0) {
+        f.doubleAttacking = false;
+        return;
+      }
+      const isMeleeAttacking =
+        f.state === STATE.ATTACK &&
+        f.currentMove &&
+        Boolean(f.currentMove.hitbox) &&
+        f.currentMove.id !== 'charlotte_super_duo';
+
+      if (isMeleeAttacking) {
+        const targetX = clamp(opp.x + f.facing * 66, C.STAGE_LEFT, C.STAGE_RIGHT);
+        f.doubleX += (targetX - f.doubleX) * 0.55;
+        f.doubleY = opp.y;
+        f.doubleFacing = opp.x >= f.doubleX ? 1 : -1;
+        f.doubleAttacking = true;
+      } else {
+        const targetX = clamp(f.x - f.facing * 44, C.STAGE_LEFT, C.STAGE_RIGHT);
+        f.doubleX += (targetX - f.doubleX) * 0.25;
+        f.doubleY = f.y;
+        f.doubleFacing = f.facing;
+        f.doubleAttacking = false;
+      }
     }
 
     matchMotion(history, sequence) {
@@ -736,6 +859,8 @@
       this._updateFighter(this.p2, this.p1, effIn2);
 
       this._resolvePushboxes();
+      this._updateDouble(this.p1, this.p2);
+      this._updateDouble(this.p2, this.p1);
       this._updateProjectiles();
       this._updatePinkClouds();
 
@@ -818,6 +943,14 @@
       if (f.bewitchedFrames > 0) f.bewitchedFrames--;
       if (f.confusedFrames > 0) f.confusedFrames--;
       if (f.wrappedFrames > 0) f.wrappedFrames--;
+      if (f.doubleTimer > 0) {
+        f.doubleTimer--;
+        if (f.doubleTimer === 0) {
+          f.doubleAttacking = false;
+          f.duoSyncHitDone = false;
+          f.nextDuoHitFrame = 0;
+        }
+      }
       if (f.spotlightAnchor) {
         f.spotlightAnchor.life--;
         if (f.spotlightAnchor.life <= 0) f.spotlightAnchor = null;
@@ -998,33 +1131,96 @@
           });
         }
 
+        // 4b. Super Art Sync Duo (Charlotte : invoque Charles pendant 10s / 600f)
+        if (m.spawnsDouble && f.stateFrame === m.startup) {
+          const dur = m.spawnsDouble.duration || C.CHARLOTTE_DOUBLE_DURATION;
+          f.doubleTimer = dur;
+          f.doubleMaxTimer = dur;
+          f.doubleX = clamp(f.x - f.facing * 44, C.STAGE_LEFT, C.STAGE_RIGHT);
+          f.doubleY = f.y;
+          f.doubleFacing = f.facing;
+          f.doubleAttacking = false;
+          this.events.push({
+            type: 'duo_spawn',
+            ownerId: f.id,
+            x: f.x,
+            y: f.y - 80,
+          });
+        }
+
         if (m.spawnsProjectile && !f.projectileSpawned && f.stateFrame === m.startup) {
           f.projectileSpawned = true;
           const pDef = m.spawnsProjectile;
+          const kind = pDef.kind || 'fireball';
+          const isBlade = kind === 'blade_boomerang' || kind === 'blade_homing';
+          const duoBoosted = isBlade && f.doubleTimer > 0;
+          const speedMult = duoBoosted ? 1.18 : 1.0;
+          const spawnX = f.x + f.facing * pDef.offsetX;
+          const spawnY = f.y + pDef.offsetY;
+
+          let vx = f.facing * (pDef.speed || 0) * speedMult;
+          let vy = 0;
+          let phase = 'straight';
+          let phaseTimer = 0;
+          let lifetime = pDef.lifetime || null;
+
+          if (kind === 'blade_boomerang') {
+            phase = 'out';
+            lifetime = 150;
+          } else if (kind === 'blade_homing') {
+            phase = 'rise';
+            phaseTimer = pDef.riseFrames || 14;
+            vx = f.facing * 1.2 * speedMult;
+            vy = (pDef.riseSpeedY || -13.5) * speedMult;
+            lifetime = 120;
+          }
+
           this.projectiles.push({
             id: `${f.id}_${this.frame}`,
             ownerId: f.id,
-            kind: pDef.kind || 'fireball',
-            x: f.x + f.facing * pDef.offsetX,
-            y: f.y + pDef.offsetY,
-            vx: f.facing * pDef.speed,
+            kind,
+            x: spawnX,
+            y: spawnY,
+            vx,
+            vy,
             width: pDef.width,
             height: pDef.height,
             facing: f.facing,
             move: m,
             hitsRemaining: pDef.hits,
             hitCooldown: 0,
-            lifetime: pDef.lifetime || null,
-            isSuper: pDef.isSuper,
+            lifetime,
+            isSuper: Boolean(pDef.isSuper),
             color: f.color,
             accent: f.accent,
+            phase,
+            phaseTimer,
+            originX: spawnX,
+            originY: spawnY,
+            maxDist: pDef.maxDist || 0,
+            returnSpeed: (pDef.returnSpeed || 13.5) * speedMult,
+            diveSpeed: (pDef.diveSpeed || 15.5) * speedMult,
+            spinAngle: 0,
+            returnedHitDone: false,
+            duoBoosted,
           });
-          this.events.push({
-            type: pDef.kind === 'pink_mist' ? 'pink_mist' : pDef.isSuper ? 'super_fireball' : 'fireball',
-            ownerId: f.id,
-            x: f.x + f.facing * pDef.offsetX,
-            y: f.y + pDef.offsetY,
-          });
+
+          if (isBlade) {
+            this.events.push({
+              type: 'blade_throw',
+              kind,
+              ownerId: f.id,
+              x: spawnX,
+              y: spawnY,
+            });
+          } else {
+            this.events.push({
+              type: kind === 'pink_mist' ? 'pink_mist' : pDef.isSuper ? 'super_fireball' : 'fireball',
+              ownerId: f.id,
+              x: spawnX,
+              y: spawnY,
+            });
+          }
         }
 
         const totalFrames = m.startup + m.active + m.recovery;
@@ -1033,7 +1229,7 @@
           f.currentMove = null;
           f.gatlingChain = 0;
           f.stateFrame = 0;
-        } else if (m.spotlightGrapple && f.stateFrame >= totalFrames) {
+        } else if ((m.spotlightGrapple || m.usableInAir) && f.stateFrame >= totalFrames) {
           f.state = f.grounded ? STATE.IDLE : STATE.JUMP;
           f.currentMove = null;
           f.gatlingChain = 0;
@@ -1158,12 +1354,14 @@
           f.state = STATE.IDLE;
         }
       } else {
-        // En l'air : Special Haut aerien (Spotlight Grapple — 1 fois par saut !)
+        // En l'air : Special Haut aerien (Spotlight Grapple / Lame Celeste — 1 fois par saut !)
         if (buffered.special && input.up && !f.airSpecialUpUsed) {
           const spUp = this._getMove(f, 'special_up');
-          if (spUp && spUp.usableInAir) {
+          if (spUp && spUp.usableInAir && this._canUseMove(f, spUp)) {
             f.airSpecialUpUsed = true;
-            f.spotlightDir = input.left && !input.right ? -1 : input.right && !input.left ? 1 : -f.facing;
+            if (spUp.spotlightGrapple) {
+              f.spotlightDir = input.left && !input.right ? -1 : input.right && !input.left ? 1 : -f.facing;
+            }
             this._startMove(f, spUp);
             this._updatePhysics(f);
             return;
@@ -1217,7 +1415,7 @@
         this._startMove(f, superMove);
         this.superFlashFrames = superMove.superFlashFrames || 22;
         this.superFlashOwner = f.id;
-        this.events.push({ type: 'super_flash', ownerId: f.id, x: f.x, y: f.y - 80 });
+        this.events.push({ type: 'super_flash', ownerId: f.id, charId: f.charId, x: f.x, y: f.y - 80 });
         return true;
       }
 
@@ -1225,6 +1423,7 @@
         const back = f.facing === 1 ? input.left : input.right;
         const holdingSide = input.left || input.right;
         if (input.up && spUp) {
+          if (!this._canUseMove(f, spUp)) return false;
           if (spUp.spotlightGrapple) {
             f.spotlightDir = input.left && !input.right ? -1 : input.right && !input.left ? 1 : -f.facing;
           }
@@ -1232,25 +1431,34 @@
           return true;
         }
         if (input.down && spDown) {
+          if (!this._canUseMove(f, spDown)) return false;
           this._startMove(f, spDown);
           return true;
         }
         if (holdingSide && spSide) {
+          if (!this._canUseMove(f, spSide)) return false;
           this._startMove(f, spSide);
           return true;
         }
         if (back && spDown && !spSide) {
+          if (!this._canUseMove(f, spDown)) return false;
           this._startMove(f, spDown);
           return true;
         }
-        if (spNeutral && (!spNeutral.spawnsProjectile || !this.hasActiveProjectile(f.id))) {
+        if (spNeutral && this._canUseMove(f, spNeutral)) {
           this._startMove(f, spNeutral);
           return true;
         }
       }
 
       if (justPressed.light || justPressed.heavy) {
-        if (spUp && !spUp.spotlightGrapple && this.matchMotion(f.dirHistory, [6, 2, 3])) {
+        if (
+          spUp &&
+          !spUp.spotlightGrapple &&
+          !spUp.usableInAir &&
+          this.matchMotion(f.dirHistory, [6, 2, 3]) &&
+          this._canUseMove(f, spUp)
+        ) {
           this._startMove(f, spUp);
           return true;
         }
@@ -1258,12 +1466,18 @@
           spNeutral &&
           spNeutral.spawnsProjectile &&
           this.matchMotion(f.dirHistory, [2, 3, 6]) &&
-          !this.hasActiveProjectile(f.id)
+          this._canUseMove(f, spNeutral)
         ) {
           this._startMove(f, spNeutral);
           return true;
         }
-        if (spDown && !spDown.spawnsPinkCloud && this.matchMotion(f.dirHistory, [2, 1, 4])) {
+        if (
+          spDown &&
+          !spDown.spawnsPinkCloud &&
+          !spDown.counterWindow &&
+          this.matchMotion(f.dirHistory, [2, 1, 4]) &&
+          this._canUseMove(f, spDown)
+        ) {
           this._startMove(f, spDown);
           return true;
         }
@@ -1295,6 +1509,9 @@
       f.nextHitFrame = move.startup;
       f.projectileSpawned = false;
       f.pinkCloudSpawned = false;
+      f.duoSyncHitDone = false;
+      f.nextDuoHitFrame = 0;
+      f.counterParriedThisMove = false;
       f.lastMoveName = move.name;
       if (f.grounded) f.vx *= 0.25;
       if (move.invulnFrames) {
@@ -1373,8 +1590,80 @@
     _updateProjectiles() {
       for (let i = this.projectiles.length - 1; i >= 0; i--) {
         const p = this.projectiles[i];
-        p.x += p.vx;
         if (p.hitCooldown > 0) p.hitCooldown--;
+
+        if (p.kind === 'blade_boomerang') {
+          p.spinAngle = (p.spinAngle || 0) + 0.45 * p.facing;
+          if (p.phase === 'out') {
+            p.x += p.vx;
+            p.y += p.vy || 0;
+            const distTraveled = Math.abs(p.x - p.originX);
+            if (
+              distTraveled >= (p.maxDist || 340) ||
+              p.x <= C.STAGE_LEFT + 16 ||
+              p.x >= C.STAGE_RIGHT - 16
+            ) {
+              p.phase = 'return';
+              p.hitCooldown = 0;
+              p.x = clamp(p.x, C.STAGE_LEFT + 16, C.STAGE_RIGHT - 16);
+            }
+          } else {
+            const owner = p.ownerId === 'p1' ? this.p1 : this.p2;
+            const tx = owner.x;
+            const ty = owner.y - 84;
+            const dx = tx - p.x;
+            const dy = ty - p.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist < 26) {
+              this.projectiles.splice(i, 1);
+              continue;
+            }
+            const spd = p.returnSpeed || 13.5;
+            p.vx = (dx / dist) * spd;
+            p.vy = (dy / dist) * spd;
+            p.x += p.vx;
+            p.y += p.vy;
+          }
+        } else if (p.kind === 'blade_homing') {
+          p.spinAngle = (p.spinAngle || 0) + 0.55 * p.facing;
+          if (p.phase === 'rise') {
+            p.x += p.vx;
+            p.y += p.vy || 0;
+            p.phaseTimer--;
+            if (p.phaseTimer <= 0) {
+              p.phase = 'lock';
+              p.phaseTimer =
+                (p.move && p.move.spawnsProjectile && p.move.spawnsProjectile.pauseFrames) || 5;
+              p.vx = 0;
+              p.vy = 0;
+            }
+          } else if (p.phase === 'lock') {
+            p.phaseTimer--;
+            if (p.phaseTimer <= 0) {
+              const opp = p.ownerId === 'p1' ? this.p2 : this.p1;
+              const tx = opp.x;
+              const ty = opp.y - 74;
+              const dx = tx - p.x;
+              const dy = ty - p.y;
+              const dist = Math.hypot(dx, dy) || 1;
+              const spd = p.diveSpeed || 15.5;
+              p.vx = (dx / dist) * spd;
+              p.vy = (dy / dist) * spd;
+              p.phase = 'dive';
+            }
+          } else {
+            p.x += p.vx;
+            p.y += p.vy || 0;
+            if (p.y >= C.GROUND_Y) {
+              this.projectiles.splice(i, 1);
+              continue;
+            }
+          }
+        } else {
+          p.x += p.vx;
+          p.y += p.vy || 0;
+        }
+
         if (p.lifetime !== null) {
           p.lifetime--;
           if (p.lifetime <= 0) {
@@ -1382,7 +1671,12 @@
             continue;
           }
         }
-        if (p.x < C.STAGE_LEFT - 140 || p.x > C.STAGE_RIGHT + 140) {
+        if (
+          p.x < C.STAGE_LEFT - 140 ||
+          p.x > C.STAGE_RIGHT + 140 ||
+          p.y < -320 ||
+          p.y > C.GROUND_Y + 80
+        ) {
           this.projectiles.splice(i, 1);
         }
       }
@@ -1447,6 +1741,53 @@
       const m = attacker.currentMove;
       if (!m) return;
 
+      // Hit miroir synchronise de Charles (4 frames apres le coup de Charlotte pendant Sync Duo)
+      if (
+        attacker.doubleTimer > 0 &&
+        attacker.moveConnected &&
+        !attacker.duoSyncHitDone &&
+        attacker.nextDuoHitFrame > 0 &&
+        attacker.stateFrame >= attacker.nextDuoHitFrame &&
+        m.hitbox &&
+        m.id !== 'charlotte_super_duo'
+      ) {
+        attacker.duoSyncHitDone = true;
+        if (
+          defender.invulnFrames <= 0 &&
+          defender.state !== STATE.KO &&
+          !(defender.state === STATE.KNOCKDOWN && defender.grounded)
+        ) {
+          const duoDmg = Math.max(1, Math.round(m.damage * C.CHARLOTTE_DUO_DAMAGE_MULT));
+          const duoMove = Object.assign({}, m, {
+            damage: duoDmg,
+            chipDamage: Math.round((m.chipDamage || 0) * C.CHARLOTTE_DUO_DAMAGE_MULT),
+            hitstop: Math.max(3, Math.floor((m.hitstop || 6) * 0.65)),
+            meterGainHit: Math.round((m.meterGainHit || 0) * 0.5),
+            meterGainBlock: Math.round((m.meterGainBlock || 0) * 0.5),
+            pushbackBlock: Math.max(2, (m.pushbackBlock || 4) * 0.7),
+            isDuoSyncHit: true,
+          });
+          this.events.push({
+            type: 'duo_sync_hit',
+            ownerId: attacker.id,
+            defenderId: defender.id,
+            x: defender.x,
+            y: defender.y - 78,
+            doubleX: attacker.doubleX,
+            doubleY: attacker.doubleY,
+          });
+          this._applyHit(
+            attacker,
+            defender,
+            duoMove,
+            defenderInput,
+            defender.x,
+            defender.y - 78,
+            false
+          );
+        }
+      }
+
       const maxHits = m.multiHit || 1;
       if (maxHits > 1) {
         if (attacker.moveHitsDone >= maxHits || attacker.stateFrame < attacker.nextHitFrame) {
@@ -1466,6 +1807,33 @@
       const hurtbox = this.getHurtbox(defender);
       if (!rectsOverlap(hitbox, hurtbox)) return;
 
+      const impactX = (Math.max(hitbox.x, hurtbox.x) + Math.min(hitbox.x + hitbox.width, hurtbox.x + hurtbox.width)) / 2;
+      const impactY = (Math.max(hitbox.y, hurtbox.y) + Math.min(hitbox.y + hitbox.height, hurtbox.y + hurtbox.height)) / 2;
+
+      // Posture de Contre (Charlotte Special Bas) : pare melee (hors Super) -> Riposte immediate !
+      if (this._isInCounterWindow(defender) && m.category !== 'super') {
+        const cw = defender.currentMove.counterWindow;
+        attacker.moveHasHit = true;
+        attacker.moveHitsDone = maxHits;
+        if (attacker.x !== defender.x) {
+          defender.facing = attacker.x > defender.x ? 1 : -1;
+        }
+        this.hitstopFrames = Math.max(this.hitstopFrames, 9);
+        this.events.push({
+          type: 'counter_parry',
+          x: impactX,
+          y: impactY,
+          attackerId: attacker.id,
+          defenderId: defender.id,
+        });
+        const riposteMove = MOVES[cw.riposteMoveId];
+        if (riposteMove) {
+          this._startMove(defender, riposteMove);
+        }
+        defender.counterParriedThisMove = true;
+        return;
+      }
+
       attacker.moveHitsDone++;
       if (maxHits > 1) {
         attacker.nextHitFrame = attacker.stateFrame + (m.multiHitInterval || 4);
@@ -1475,8 +1843,14 @@
       }
       attacker.moveConnected = true;
 
-      const impactX = (Math.max(hitbox.x, hurtbox.x) + Math.min(hitbox.x + hitbox.width, hurtbox.x + hurtbox.width)) / 2;
-      const impactY = (Math.max(hitbox.y, hurtbox.y) + Math.min(hitbox.y + hitbox.height, hurtbox.y + hurtbox.height)) / 2;
+      if (
+        attacker.doubleTimer > 0 &&
+        attacker.moveHitsDone === 1 &&
+        !attacker.duoSyncHitDone &&
+        m.id !== 'charlotte_super_duo'
+      ) {
+        attacker.nextDuoHitFrame = attacker.stateFrame + 4;
+      }
 
       this._applyHit(attacker, defender, m, defenderInput, impactX, impactY, false);
     }
@@ -1485,6 +1859,7 @@
       for (let i = this.projectiles.length - 1; i >= 0; i--) {
         const p = this.projectiles[i];
         if (p.hitCooldown > 0) continue;
+        if (p.kind === 'blade_boomerang' && p.phase === 'return' && p.returnedHitDone) continue;
 
         const attacker = p.ownerId === 'p1' ? this.p1 : this.p2;
         const defender = p.ownerId === 'p1' ? this.p2 : this.p1;
@@ -1503,9 +1878,39 @@
         const hurtbox = this.getHurtbox(defender);
 
         if (rectsOverlap(pRect, hurtbox)) {
-          this._applyHit(attacker, defender, p.move, defInput, p.x, p.y, true);
+          // Posture de Contre face a un projectile (hors Super) : destruction + gain de jauge
+          if (this._isInCounterWindow(defender) && !p.isSuper) {
+            defender.meter = clamp(defender.meter + 12, 0, C.MAX_METER);
+            defender.counterParriedThisMove = true;
+            defender.state = STATE.IDLE;
+            defender.stateFrame = 0;
+            defender.currentMove = null;
+            defender.gatlingChain = 0;
+            this.hitstopFrames = Math.max(this.hitstopFrames, 6);
+            this.events.push({
+              type: 'projectile_parry',
+              x: p.x,
+              y: p.y,
+              defenderId: defender.id,
+            });
+            this.projectiles.splice(i, 1);
+            continue;
+          }
+
+          const hitMove = p.duoBoosted
+            ? Object.assign({}, p.move, {
+                damage: Math.round(p.move.damage * 1.25),
+                chipDamage: Math.round((p.move.chipDamage || 0) * 1.25),
+              })
+            : p.move;
+          this._applyHit(attacker, defender, hitMove, defInput, p.x, p.y, true);
           p.hitsRemaining--;
-          p.hitCooldown = 6;
+          if (p.kind === 'blade_boomerang') {
+            p.hitCooldown = 28;
+            if (p.phase === 'return') p.returnedHitDone = true;
+          } else {
+            p.hitCooldown = 6;
+          }
           if (p.hitsRemaining <= 0) {
             this.projectiles.splice(i, 1);
           }
@@ -1533,7 +1938,19 @@
     }
 
     _applyHit(attacker, defender, move, defenderInput, impactX, impactY, isProjectile) {
-      const blocked = this._canBlock(defender, defenderInput, move.hitLevel);
+      const wouldBlock = this._canBlock(defender, defenderInput, move.hitLevel);
+      let blocked = wouldBlock;
+      if (move.unblockable && wouldBlock) {
+        blocked = false;
+        this.events.push({
+          type: 'guard_break',
+          x: impactX,
+          y: impactY,
+          attackerId: attacker.id,
+          defenderId: defender.id,
+          moveId: move.id,
+        });
+      }
       const pushDir = attacker.x <= defender.x ? 1 : -1;
 
       this.hitstopFrames = Math.max(this.hitstopFrames, move.hitstop);
@@ -1590,6 +2007,12 @@
         defender.currentMove = null;
         defender.gatlingChain = 0;
 
+        const isMultiHitIntermediate =
+          !isProjectile &&
+          !move.isDuoSyncHit &&
+          move.multiHit &&
+          attacker.moveHitsDone < move.multiHit;
+
         // Effet Wrap & Pull (Heart Lasso)
         if (move.pullTarget) {
           const targetX = clamp(
@@ -1608,13 +2031,26 @@
             defenderId: defender.id,
           });
         } else {
-          defender.vx = pushDir * move.pushbackHit;
+          let pb = move.pushbackHit;
+          if (
+            !isProjectile &&
+            !move.isDuoSyncHit &&
+            attacker.doubleTimer > 0 &&
+            move.id !== 'charlotte_super_duo'
+          ) {
+            pb *= 0.2;
+          } else if (isMultiHitIntermediate) {
+            pb *= 0.25;
+          }
+          defender.vx = pushDir * pb;
         }
 
-        // Effet Whip Trip (Normal Bas) : attrape les jambes et fait tomber au sol
+        // Effet Whip Trip / Slide Sweep (Normal Bas) : fait tomber au sol si pas d'enchainement
         if (move.wrapTrip) {
           defender.wrappedFrames = Math.max(defender.wrappedFrames, 18);
-          defender.tripKnockdownTimer = move.tripKnockdownDelay || 0;
+        }
+        if (move.tripKnockdownDelay) {
+          defender.tripKnockdownTimer = move.tripKnockdownDelay;
         } else {
           defender.tripKnockdownTimer = 0;
         }
@@ -1664,7 +2100,10 @@
           });
         }
 
-        if (move.knockdown || (!defender.grounded && !move.charmStunFrames)) {
+        const triggerKnockdown =
+          !isMultiHitIntermediate &&
+          (move.knockdown || (!defender.grounded && !move.charmStunFrames));
+        if (triggerKnockdown) {
           defender.state = STATE.KNOCKDOWN;
           defender.stateFrame = 0;
           defender.vy = move.launchVy || -8.2;

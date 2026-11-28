@@ -1,13 +1,15 @@
 /**
- * Rendu 3D temps reel 2.5D (Three.js + @pixiv/three-vrm) pour Sonya (Love Song).
+ * Rendu 3D temps reel 2.5D multi-personnages (Three.js + @pixiv/three-vrm).
  *
- * - Charge sonya.vrm (VRM 1.0 complet : 54 os humanoid, 28 Spring Bones + 28 Colliders,
- *   14 BlendShapes faciaux, LookAt).
+ * - Supporte simultanement Sonya (SonyaV2.vrm + SonyaFX3DManager) et Charlotte
+ *   (CharlotteV1.vrm + CharlesV1.vrm + CharlotteFX3DManager) dans n'importe quel matchup
+ *   (Sonya vs Charlotte, miroir Charlotte vs Charlotte, miroir Sonya vs Sonya, vs Ryu).
+ * - Cache les ArrayBuffers par chemin de modele afin que les miroirs ne re-telechargent jamais.
  * - Retargete automatiquement les animations humaines CC0 (Quaternius Universal Animation
  *   Library : ual_standard.gltf) sur les os normalises VRM 1.0 (zero glissement, appuis realistes).
- * - Cross-fade fluide a 60 FPS entre Idle / Course / Accroupi / Saut / Atterrissage / Roulade / Coups.
- * - Time-warping des attaques Mocap sur la frame data exacte (startup / active / recovery)
- *   + gel strict pendant le hitstop avec micro-vibration +-3px et Squash & Stretch 3D.
+ * - Gere le changement d'arme dynamique de Charlotte (double-lame combinee <-> demi-lame A <->
+ *   demi-lames croisees sur Contre) et l'acteur compagnon Charles (rendu solide/opaque + demi-lame B)
+ *   pendant les 10s du Super Art Duo.
  * - Synchro camera 2.5D exacte au pixel pres avec la camera 2D de FightRenderer sur le plan z = 0.
  */
 
@@ -15,11 +17,20 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin } from '@pixiv/three-vrm';
 import { SonyaFX3DManager } from './sonya_fx3d.js';
+import { CharlotteFX3DManager } from './charlotte_fx3d.js';
 
 const PIXELS_PER_METER = 114;
 const CAMERA_FOV_DEG = 18;
-const SOLE_HEIGHT_METERS = 0.056; // Epaisseur de la semelle plateforme (toe -> sol)
+const SOLE_HEIGHT_METERS = 0.056; // Epaisseur de la semelle (toe -> sol)
 const BASE_YAW = Math.PI * 0.43;  // Profil 3/4 dynamique facon Smash Bros / SF6
+
+const MODEL_PATHS = {
+  sonya: 'assets/models/SonyaV2.vrm',
+  charlotte: 'assets/models/CharlotteV1.vrm',
+  charles: 'assets/models/CharlesV1.vrm',
+};
+
+const SUPPORTED_VRM_CHARS = new Set(['sonya', 'charlotte']);
 
 // Correspondance exacte des 52 os humains de ual_standard.gltf (Rigify) vers VRM 1.0 Humanoid
 const UAL_TO_VRM_BONES = {
@@ -90,7 +101,7 @@ for (const rawName of Object.keys(UAL_TO_VRM_BONES)) {
   SANITIZED_TO_RAW[THREE.PropertyBinding.sanitizeNodeName(rawName)] = rawName;
 }
 
-// Clips Mocap necessaires pour tout le moveset de Sonya
+// Clips Mocap necessaires pour les movesets de Sonya, Charlotte et Charles
 const NEEDED_CLIPS = [
   'Sword_Idle',
   'Idle_Loop',
@@ -114,48 +125,74 @@ const NEEDED_CLIPS = [
 ];
 
 // Mapping coup -> clip mocap + fenetre d'impact normalisee [impactStart, impactEnd]
-// Chaque coup de la chaine Gatling (1 / 2 / 3) et chaque Special a sa propre animation !
 const MOVE_MOCAP_MAP = {
-  // 1. Normal Neutre : Mic Punch (1 -> 2 -> 3)
+  // === SONYA (Aphrodite · Love Song) ===
   sonya_neutral_1: { clip: 'Punch_Jab', impactStart: 0.24, impactEnd: 0.44, crouchDrop: 0 },
   sonya_neutral_2: { clip: 'Punch_Cross', impactStart: 0.26, impactEnd: 0.46, crouchDrop: 0 },
   sonya_neutral_3: { clip: 'Sword_Attack', impactStart: 0.26, impactEnd: 0.48, crouchDrop: 0 },
 
-  // 2. Normal Cote : Mic Throw (lance le micro & tire le fouet, 1 -> 2 -> 3)
   sonya_side_1: { clip: 'Punch_Cross', impactStart: 0.24, impactEnd: 0.46, crouchDrop: 0, hideHandMicOnActive: true },
   sonya_side_2: { clip: 'Sword_Attack', impactStart: 0.26, impactEnd: 0.46, crouchDrop: 0, hideHandMicOnActive: true },
   sonya_side_3: { clip: 'Sword_Attack', impactStart: 0.24, impactEnd: 0.50, crouchDrop: 0, hideHandMicOnActive: true },
 
-  // 3. Normal Haut : Arc Whip (demi-cercle au-dessus d'elle, 1 -> 2 -> 3)
   sonya_up_1: { clip: 'Punch_Jab', impactStart: 0.22, impactEnd: 0.48, crouchDrop: 0, pitchUp: -0.18 },
   sonya_up_2: { clip: 'Punch_Cross', impactStart: 0.24, impactEnd: 0.48, crouchDrop: 0, pitchUp: -0.24 },
   sonya_up_3: { clip: 'Sword_Attack', impactStart: 0.26, impactEnd: 0.52, crouchDrop: 0, pitchUp: -0.28 },
 
-  // 4. Normal Bas : Whip Trip (longue portee au sol, 1 -> 2 -> 3)
   sonya_down_1: { clip: 'Punch_Jab', impactStart: 0.24, impactEnd: 0.46, crouchDrop: 0.34 },
   sonya_down_2: { clip: 'Punch_Cross', impactStart: 0.26, impactEnd: 0.46, crouchDrop: 0.38 },
   sonya_down_3: { clip: 'Sword_Attack', impactStart: 0.26, impactEnd: 0.50, crouchDrop: 0.44 },
 
-  // Aeriens
   sonya_jump_light: { clip: 'Punch_Jab', impactStart: 0.22, impactEnd: 0.46, crouchDrop: 0 },
   sonya_jump_heavy: { clip: 'Sword_Attack', impactStart: 0.28, impactEnd: 0.50, crouchDrop: 0 },
 
-  // 4 Speciaux
   sonya_special_lasso: { clip: 'Sword_Attack', impactStart: 0.26, impactEnd: 0.48, crouchDrop: 0 },
   sonya_special_vocal_wave: { clip: 'Spell_Simple_Shoot', impactStart: 0.22, impactEnd: 0.72, crouchDrop: 0, singing: true },
   sonya_special_pink_cloud: { clip: 'Spell_Simple_Shoot', impactStart: 0.32, impactEnd: 0.65, crouchDrop: 0.16, singing: true },
   sonya_special_spotlight: { clip: 'Jump_Start', impactStart: 0.18, impactEnd: 0.68, crouchDrop: 0, pitchUp: -0.18 },
 
-  // Super Art (Stun 5s)
   sonya_super_love_song: { clip: 'Spell_Simple_Shoot', impactStart: 0.28, impactEnd: 0.68, crouchDrop: 0, singing: true },
+
+  // === CHARLOTTE (Apollon · Twin-Blade Dancer) — 20 coups complets ===
+  // 1. Normal Neutre : Slashs rapides (1 -> 2 -> 3)
+  charlotte_neutral_1: { clip: 'Punch_Jab', impactStart: 0.22, impactEnd: 0.44, crouchDrop: 0 },
+  charlotte_neutral_2: { clip: 'Punch_Cross', impactStart: 0.24, impactEnd: 0.46, crouchDrop: 0 },
+  charlotte_neutral_3: { clip: 'Sword_Attack', impactStart: 0.24, impactEnd: 0.50, crouchDrop: 0 },
+
+  // 2. Normal Cote : Grands slashs double-lame longue portee (1 -> 2 -> 3)
+  charlotte_side_1: { clip: 'Sword_Attack', impactStart: 0.24, impactEnd: 0.48, crouchDrop: 0 },
+  charlotte_side_2: { clip: 'Punch_Cross', impactStart: 0.24, impactEnd: 0.48, crouchDrop: 0, yawTwist: 0.36 },
+  charlotte_side_3: { clip: 'Sword_Attack', impactStart: 0.22, impactEnd: 0.52, crouchDrop: 0, yawTwist: 0.48 },
+
+  // 3. Normal Haut : Pirouette ascendante 360 deg anti-air (1 -> 2 -> 3)
+  charlotte_up_1: { clip: 'Sword_Attack', impactStart: 0.20, impactEnd: 0.50, crouchDrop: 0, pitchUp: -0.18, yawSpin: Math.PI * 2 },
+  charlotte_up_2: { clip: 'Punch_Cross', impactStart: 0.22, impactEnd: 0.52, crouchDrop: 0, pitchUp: -0.24, yawSpin: Math.PI * 2 },
+  charlotte_up_3: { clip: 'Sword_Attack', impactStart: 0.22, impactEnd: 0.56, crouchDrop: 0, pitchUp: -0.30, yawSpin: Math.PI * 2 },
+
+  // 4. Normal Bas : Glissade choregraphiee low sweep (1 -> 2 -> 3)
+  charlotte_down_1: { clip: 'Punch_Jab', impactStart: 0.22, impactEnd: 0.46, crouchDrop: 0.34, pitchForward: 0.16 },
+  charlotte_down_2: { clip: 'Punch_Cross', impactStart: 0.24, impactEnd: 0.48, crouchDrop: 0.38, pitchForward: 0.20 },
+  charlotte_down_3: { clip: 'Sword_Attack', impactStart: 0.24, impactEnd: 0.52, crouchDrop: 0.44, pitchForward: 0.26 },
+
+  // Aeriens
+  charlotte_jump_light: { clip: 'Punch_Jab', impactStart: 0.22, impactEnd: 0.48, crouchDrop: 0 },
+  charlotte_jump_heavy: { clip: 'Sword_Attack', impactStart: 0.24, impactEnd: 0.52, crouchDrop: 0, yawSpin: Math.PI * 2 },
+
+  // 4 Speciaux + Riposte Contre
+  charlotte_special_pierce: { clip: 'Sword_Attack', impactStart: 0.28, impactEnd: 0.54, crouchDrop: 0.08, pitchForward: 0.24 },
+  charlotte_special_boomerang: { clip: 'Punch_Cross', impactStart: 0.26, impactEnd: 0.52, crouchDrop: 0, yawTwist: 0.52 },
+  charlotte_special_counter: { clip: 'Push_Loop', impactStart: 0.15, impactEnd: 0.80, crouchDrop: 0.06, counterPose: true },
+  charlotte_counter_riposte: { clip: 'Sword_Attack', impactStart: 0.18, impactEnd: 0.58, crouchDrop: 0, yawSpin: Math.PI * 2 },
+  charlotte_special_sky_blade: { clip: 'Jump_Start', impactStart: 0.20, impactEnd: 0.60, crouchDrop: 0, pitchUp: -0.22 },
+
+  // Super Art : Sync Duo 10s (Charles)
+  charlotte_super_duo: { clip: 'Dance_Loop', impactStart: 0.18, impactEnd: 0.78, crouchDrop: 0, duoPose: true },
 };
 
 const IN_PLACE_CLIPS = new Set(['Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Roll', 'Crouch_Idle_Loop']);
 
 /**
  * Retargete un AnimationClip de ual_standard.gltf vers les os normalises d'un VRM 1.0.
- * Les deux squelettes sont en T-Pose orientee +Z (+X gauche, +Y haut), donc :
- *   q_vrm = parentRestWorld * q_local * boneRestWorld^(-1)
  */
 function retargetUALClipToVRM(clip, srcScene, vrm) {
   srcScene.updateMatrixWorld(true);
@@ -197,7 +234,6 @@ function retargetUALClipToVRM(clip, srcScene, vrm) {
       const vals = new Float32Array(track.values.length);
       for (let i = 0; i < track.values.length; i += 4) {
         tmpQuat.set(track.values[i], track.values[i + 1], track.values[i + 2], track.values[i + 3]);
-        // Conversion exacte vers l'espace monde normalise T-Pose VRM 1.0
         tmpQuat.premultiply(parentRestWorld).multiply(restQuatInv);
         vals[i] = tmpQuat.x;
         vals[i + 1] = tmpQuat.y;
@@ -216,7 +252,6 @@ function retargetUALClipToVRM(clip, srcScene, vrm) {
 
       for (let i = 0; i < track.values.length; i += 3) {
         tmpVec.set(track.values[i], track.values[i + 1], track.values[i + 2]);
-        // Position locale dans root -> espace monde
         tmpVec.applyQuaternion(parentRestWorld);
         const dx = (tmpVec.x - srcHipsWorldPos.x) * hipsScale * horizFactor;
         const dy = (tmpVec.y - srcHipsWorldPos.y) * hipsScale;
@@ -234,19 +269,17 @@ function retargetUALClipToVRM(clip, srcScene, vrm) {
 }
 
 /**
- * Construit le micro 3D stylise de Sonya + lame d'energie smear rose/noir
- * attache directement dans sa paume droite.
+ * Fallback procedural du micro de Sonya si SonyaFX3DManager n'est pas disponible.
  */
-function createMicrophoneProp() {
+function createFallbackMicrophoneProp() {
   const group = new THREE.Group();
-  group.name = 'SonyaMic3D';
+  group.name = 'SonyaMic3DFallback';
 
   const matBlue = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
   const matGold = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
   const matSilver = new THREE.MeshBasicMaterial({ color: 0xe2e8f0 });
   const matInk = new THREE.MeshBasicMaterial({ color: 0x161026 });
 
-  // Axe Z = axe du poing (+Z sort cote pouce)
   const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.014, 0.16, 12), matBlue);
   handle.rotation.x = Math.PI / 2;
   group.add(handle);
@@ -265,72 +298,135 @@ function createMicrophoneProp() {
   cordBase.position.z = -0.095;
   group.add(cordBase);
 
-  // Lame d'energie smear rose/noir visible uniquement pendant les frames actives d'attaque
-  const smearGroup = new THREE.Group();
-  smearGroup.position.z = 0.14;
-  smearGroup.visible = false;
-
-  const smearPink = new THREE.Mesh(
-    new THREE.ConeGeometry(0.048, 0.55, 10),
-    new THREE.MeshBasicMaterial({ color: 0xf472b6, transparent: true, opacity: 0.82 })
-  );
-  smearPink.rotation.x = Math.PI / 2;
-  smearPink.position.z = 0.27;
-  smearGroup.add(smearPink);
-
-  const smearCore = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.011, 0.011, 0.58, 8),
-    new THREE.MeshBasicMaterial({ color: 0x161026 })
-  );
-  smearCore.rotation.x = Math.PI / 2;
-  smearCore.position.z = 0.28;
-  smearGroup.add(smearCore);
-
-  group.add(smearGroup);
-
-  // Position anatomique dans la paume droite (rightHand) en repere glTF Y-up
   group.position.set(-0.062, -0.026, 0.012);
   group.rotation.set(0.06, -0.1, 0.0);
-
-  return { group, smearGroup };
+  return group;
 }
 
-class SonyaActor {
-  constructor(vrm, ualGltf, isMirrorP2 = false, fx3d = null) {
+/**
+ * Fallback stylise UAL Mannequin (uniquement si CharlesV1.vrm echoue au chargement).
+ * Produit un acteur compatible avec l'interface updateAsCompanion() de VRMFighterActor.
+ */
+class StylizedMannequinCompanionActor {
+  constructor(charlotteFx3d) {
+    this.charId = 'charles';
+    this.vrm = null;
+    this.root = new THREE.Group();
+    this.pivot = new THREE.Group();
+    this.root.add(this.pivot);
+    this.lookTarget = new THREE.Object3D();
+
+    const matSuit = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.38,
+      metalness: 0.25,
+      emissive: 0x1d4ed8,
+      emissiveIntensity: 0.22,
+    });
+    const matTrim = new THREE.MeshStandardMaterial({
+      color: 0x60a5fa,
+      roughness: 0.25,
+      metalness: 0.4,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.45,
+    });
+    const matHead = new THREE.MeshStandardMaterial({
+      color: 0xf1f5f9,
+      roughness: 0.35,
+      metalness: 0.1,
+    });
+
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.42, 6, 12), matSuit);
+    torso.position.y = 1.05;
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.03, 8, 18), matTrim);
+    collar.rotation.x = Math.PI * 0.5;
+    collar.position.y = 1.32;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 12), matHead);
+    head.position.y = 1.54;
+    const legL = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.62, 4, 8), matSuit);
+    legL.position.set(-0.10, 0.38, 0);
+    const legR = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.62, 4, 8), matSuit);
+    legR.position.set(0.10, 0.38, 0);
+
+    this.armPivot = new THREE.Group();
+    this.armPivot.position.set(-0.22, 1.24, 0);
+    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.42, 4, 8), matSuit);
+    arm.position.y = -0.22;
+    this.armPivot.add(arm);
+
+    if (charlotteFx3d) {
+      const blade = charlotteFx3d.createHalfBladeProp('B', 'right');
+      blade.position.set(0, -0.42, 0.04);
+      this.armPivot.add(blade);
+    }
+
+    this.pivot.add(torso, collar, head, legL, legR, this.armPivot);
+    this.currentYaw = BASE_YAW;
+    this.root.visible = false;
+  }
+
+  updateAsCompanion(f, opp, engine, dt, C) {
+    const worldX = (f.doubleX - C.STAGE_WIDTH / 2) / PIXELS_PER_METER;
+    const worldY = (C.GROUND_Y - (f.doubleY !== undefined ? f.doubleY : f.y)) / PIXELS_PER_METER;
+    const worldZ = f.doubleAttacking ? -0.06 : -0.34;
+    this.root.position.set(worldX, worldY, worldZ);
+
+    const cFacing = f.doubleFacing !== undefined ? f.doubleFacing : f.facing;
+    const targetYaw = cFacing >= 0 ? BASE_YAW : -BASE_YAW;
+    this.currentYaw += (targetYaw - this.currentYaw) * (1 - Math.exp(-22 * dt));
+    this.pivot.rotation.set(0, this.currentYaw, 0);
+
+    const t = engine.frame * 0.12;
+    this.armPivot.rotation.x = f.doubleAttacking ? -1.45 + Math.sin(t * 2.5) * 0.5 : -0.45 + Math.sin(t) * 0.25;
+  }
+}
+
+/**
+ * Acteur VRM 1.0 generique pour Sonya, Charlotte et le compagnon Charles.
+ */
+class VRMFighterActor {
+  constructor(charId, vrm, ualGltf, options = {}) {
+    this.charId = charId;
     this.vrm = vrm;
-    this.isMirrorP2 = isMirrorP2;
+    this.isCompanion = Boolean(options.isCompanion);
+    this._sonyaFx3d = options.sonyaFx3d || null;
+    this._charlotteFx3d = options.charlotteFx3d || null;
 
     this.root = new THREE.Group();
     this.pivot = new THREE.Group();
     this.root.add(this.pivot);
     this.pivot.add(vrm.scene);
 
-    // Teinte subtile violette pour le miroir P2 (Sonya vs Sonya)
-    if (isMirrorP2) {
-      vrm.scene.traverse((obj) => {
-        if (obj.isMesh && obj.material) {
-          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          for (const m of mats) {
-            if (m.color) m.color.offsetHSL(0.09, 0.05, 0.0);
-          }
+    // Sauvegarde des couleurs originales pour basculer proprement la teinte miroir P2
+    this._baseColors = [];
+    this._mirrorTinted = false;
+    vrm.scene.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (m.color) {
+          this._baseColors.push({ mat: m, color: m.color.clone() });
         }
-      });
+        // Pour Charles : garantir un rendu 100% SOLIDE / OPAQUE (zero transparence delavee)
+        if (this.isCompanion && m.opacity !== undefined) {
+          m.opacity = 1.0;
+        }
+      }
+    });
+
+    if (options.isMirrorP2) {
+      this.setMirrorTint(true);
     }
 
-    // Attacher le micro 3D sculpte Blender (avec etoile 5 branches doree) a la main droite
-    const rightHand = vrm.humanoid.getRawBoneNode('rightHand');
-    if (fx3d) {
-      this.micGroup = fx3d.createHandMicProp();
-      this.micSmear = null;
-      if (rightHand) rightHand.add(this.micGroup);
-    } else {
-      const micProp = createMicrophoneProp();
-      this.micGroup = micProp.group;
-      this.micSmear = micProp.smearGroup;
-      if (rightHand) rightHand.add(micProp.group);
-    }
+    // Attachement des armes 3D dans les mains (rightHand / leftHand)
+    this.micGroup = null;
+    this.bladeCombined = null;
+    this.bladeHalfA = null;
+    this.bladeHalfLeft = null;
+    this.charlesBlade = null;
+    this._attachProps();
 
-    // Cible LookAt dynamique (suit la tete de l'adversaire)
+    // Cible LookAt dynamique
     this.lookTarget = new THREE.Object3D();
     if (vrm.lookAt) {
       vrm.lookAt.target = this.lookTarget;
@@ -376,6 +472,81 @@ class SonyaActor {
     this._playAction('Sword_Idle', 0.0, true);
   }
 
+  _attachProps() {
+    const rightHand = this.vrm.humanoid.getRawBoneNode('rightHand');
+    const leftHand = this.vrm.humanoid.getRawBoneNode('leftHand');
+
+    if (this.charId === 'sonya') {
+      if (rightHand) {
+        this.micGroup = this._sonyaFx3d ? this._sonyaFx3d.createHandMicProp() : createFallbackMicrophoneProp();
+        rightHand.add(this.micGroup);
+      }
+    } else if (this.charId === 'charlotte') {
+      if (rightHand && this._charlotteFx3d) {
+        this.bladeCombined = this._charlotteFx3d.createCombinedBladeProp();
+        this.bladeHalfA = this._charlotteFx3d.createHalfBladeProp('A', 'right');
+        this.bladeHalfA.visible = false;
+        rightHand.add(this.bladeCombined);
+        rightHand.add(this.bladeHalfA);
+      }
+      if (leftHand && this._charlotteFx3d) {
+        this.bladeHalfLeft = this._charlotteFx3d.createHalfBladeProp('B', 'left');
+        this.bladeHalfLeft.visible = false;
+        leftHand.add(this.bladeHalfLeft);
+      }
+    } else if (this.charId === 'charles') {
+      if (rightHand && this._charlotteFx3d) {
+        this.charlesBlade = this._charlotteFx3d.createHalfBladeProp('B', 'right');
+        rightHand.add(this.charlesBlade);
+      }
+    }
+  }
+
+  /**
+   * Re-attache les props Blender de Charlotte/Charles si charlotte_fx.glb vient juste d'etre charge.
+   */
+  refreshCharlotteProps(charlotteFx3d) {
+    this._charlotteFx3d = charlotteFx3d;
+    if (!charlotteFx3d) return;
+    const rightHand = this.vrm.humanoid.getRawBoneNode('rightHand');
+    const leftHand = this.vrm.humanoid.getRawBoneNode('leftHand');
+
+    if (this.charId === 'charlotte') {
+      if (rightHand) {
+        if (this.bladeCombined) rightHand.remove(this.bladeCombined);
+        if (this.bladeHalfA) rightHand.remove(this.bladeHalfA);
+        this.bladeCombined = charlotteFx3d.createCombinedBladeProp();
+        this.bladeHalfA = charlotteFx3d.createHalfBladeProp('A', 'right');
+        this.bladeHalfA.visible = false;
+        rightHand.add(this.bladeCombined);
+        rightHand.add(this.bladeHalfA);
+      }
+      if (leftHand) {
+        if (this.bladeHalfLeft) leftHand.remove(this.bladeHalfLeft);
+        this.bladeHalfLeft = charlotteFx3d.createHalfBladeProp('B', 'left');
+        this.bladeHalfLeft.visible = false;
+        leftHand.add(this.bladeHalfLeft);
+      }
+    } else if (this.charId === 'charles' && rightHand) {
+      if (this.charlesBlade) rightHand.remove(this.charlesBlade);
+      this.charlesBlade = charlotteFx3d.createHalfBladeProp('B', 'right');
+      rightHand.add(this.charlesBlade);
+    }
+  }
+
+  setMirrorTint(enabled) {
+    const want = Boolean(enabled);
+    if (this._mirrorTinted === want) return;
+    this._mirrorTinted = want;
+    const hueShift = this.charId === 'charlotte' ? -0.07 : 0.09;
+    for (const entry of this._baseColors) {
+      entry.mat.color.copy(entry.color);
+      if (want) {
+        entry.mat.color.offsetHSL(hueShift, 0.05, 0.0);
+      }
+    }
+  }
+
   _playAction(name, fadeSec = 0.1, reset = false) {
     const next = this.actions[name] || this.actions.Sword_Idle || this.actions.Idle_Loop;
     if (!next) return null;
@@ -400,19 +571,92 @@ class SonyaActor {
     return next;
   }
 
+  _applyGroundClamp(shouldClamp, dt) {
+    if (shouldClamp) {
+      this.root.updateMatrixWorld(true);
+      const toeL = this.vrm.humanoid.getRawBoneNode('leftToes');
+      const toeR = this.vrm.humanoid.getRawBoneNode('rightToes');
+      if (toeL && toeR) {
+        toeL.getWorldPosition(this._tmpToeL);
+        toeR.getWorldPosition(this._tmpToeR);
+        const lowestSoleY = Math.min(this._tmpToeL.y, this._tmpToeR.y) - SOLE_HEIGHT_METERS;
+        const targetCorrection = -lowestSoleY;
+        const clampedCorrection = Math.max(-0.22, Math.min(0.28, targetCorrection));
+        this.groundOffsetY += (clampedCorrection - this.groundOffsetY) * (1 - Math.exp(-24 * dt));
+        this.vrm.scene.position.y += this.groundOffsetY;
+      }
+    } else {
+      this.groundOffsetY *= Math.exp(-16 * dt);
+      this.vrm.scene.position.y += this.groundOffsetY;
+    }
+  }
+
+  _updateCharlotteWeaponHands(f, engine, C) {
+    if (this.charId !== 'charlotte') return;
+
+    const STATE = C.STATE;
+    const bladeInFlight =
+      typeof engine.hasActiveBladeProjectile === 'function'
+        ? engine.hasActiveBladeProjectile(f.id)
+        : (engine.projectiles || []).some(
+            (p) => p && p.ownerId === f.id && (p.kind === 'blade_boomerang' || p.kind === 'blade_homing')
+          );
+    const duoActive = (f.doubleTimer || 0) > 0;
+    const moveId = f.state === STATE.ATTACK && f.currentMove ? f.currentMove.id : '';
+    const isCounterStance = moveId === 'charlotte_special_counter';
+    const isCounterRiposte = moveId === 'charlotte_counter_riposte';
+
+    if (isCounterStance || isCounterRiposte) {
+      // Sur Contre & Riposte : demi-lames croisees (ou demi-lame A si Charles tient deja la B / lame en vol)
+      if (this.bladeCombined) this.bladeCombined.visible = false;
+      if (this.bladeHalfA) this.bladeHalfA.visible = true;
+      if (this.bladeHalfLeft) this.bladeHalfLeft.visible = !bladeInFlight && !duoActive;
+    } else if (bladeInFlight || duoActive) {
+      // Lame en vol OU Super Duo 10s : Charlotte combat avec sa demi-lame A !
+      if (this.bladeCombined) this.bladeCombined.visible = false;
+      if (this.bladeHalfA) this.bladeHalfA.visible = true;
+      if (this.bladeHalfLeft) this.bladeHalfLeft.visible = false;
+    } else {
+      // Etat normal : double-lame complete reunie !
+      if (this.bladeCombined) this.bladeCombined.visible = true;
+      if (this.bladeHalfA) this.bladeHalfA.visible = false;
+      if (this.bladeHalfLeft) this.bladeHalfLeft.visible = false;
+    }
+  }
+
+  _computeAttackTimeWarping(act, m, cfg, stateFrame) {
+    act.timeScale = 0;
+    const dur = act.getClip().duration;
+    const sf = Math.max(0, stateFrame);
+    let normTime = 0;
+    if (sf < m.startup) {
+      const u = sf / Math.max(1, m.startup);
+      normTime = cfg.impactStart * (u * u * 0.35 + u * 0.65);
+    } else if (sf < m.startup + m.active) {
+      const u = (sf - m.startup + 0.5) / Math.max(1, m.active);
+      normTime = cfg.impactStart + (cfg.impactEnd - cfg.impactStart) * Math.min(1, u);
+    } else {
+      const u = (sf - (m.startup + m.active)) / Math.max(1, m.recovery);
+      const eased = 1 - Math.pow(1 - Math.min(1, u), 1.6);
+      normTime = cfg.impactEnd + (1 - cfg.impactEnd) * eased;
+    }
+    act.time = Math.min(dur * 0.995, normTime * dur);
+  }
+
   update(f, opp, engine, fx, hitJitterX, dt, C) {
     const STATE = C.STATE;
     const inHitstop = engine.hitstopFrames > 0;
     const inSuperFlash = engine.superFlashFrames > 0;
     const frozen = inHitstop || inSuperFlash;
 
-    // 1. Position monde alignee au pixel pres sur le plan z = 0 de FightRenderer
+    // 1. Position monde alignee au pixel pres sur le plan z = 0
     const worldX = (f.x + hitJitterX - C.STAGE_WIDTH / 2) / PIXELS_PER_METER;
     const worldY = (C.GROUND_Y - f.y) / PIXELS_PER_METER;
     this.root.position.set(worldX, worldY, 0);
 
-    // 2. Orientation 3/4 fluide (tourne naturellement en 3D sur les cross-ups !)
-    const targetYaw = f.facing >= 0 ? BASE_YAW : -BASE_YAW;
+    // 2. Orientation 3/4 fluide
+    const dir = f.facing >= 0 ? 1 : -1;
+    const targetYaw = dir > 0 ? BASE_YAW : -BASE_YAW;
     const yawStep = 1 - Math.exp(-22 * dt);
     this.currentYaw += (targetYaw - this.currentYaw) * yawStep;
 
@@ -422,7 +666,7 @@ class SonyaActor {
     const sz = 1 / Math.sqrt(Math.max(0.5, sx * sy));
     this.pivot.scale.set(sx, sy, sz);
 
-    // 4. Detection atterrissage pour animer Jump_Land fluidement
+    // 4. Detection atterrissage
     if (!this.wasGrounded && f.grounded && f.state === STATE.IDLE) {
       this.landBlendTimer = 0.16;
     }
@@ -431,10 +675,10 @@ class SonyaActor {
       this.landBlendTimer = Math.max(0, this.landBlendTimer - dt);
     }
 
-    // 5. Machine a etats d'animation Mocap + Cross-fade + Frame Data Sync
+    // 5. Machine a etats d'animation Mocap + Frame Data Sync
     let extraDropY = 0;
     let extraPitchX = 0;
-    let smearVisible = false;
+    let extraYaw = 0;
     let hideHandMic = false;
 
     if (f.state === STATE.KO || f.state === STATE.KNOCKDOWN) {
@@ -467,36 +711,29 @@ class SonyaActor {
       }
     } else if (f.state === STATE.ATTACK && f.currentMove) {
       const m = f.currentMove;
-      const cfg = MOVE_MOCAP_MAP[m.id] || { clip: 'Sword_Attack', impactStart: 0.28, impactEnd: 0.48, crouchDrop: 0 };
+      const cfg = MOVE_MOCAP_MAP[m.id] || { clip: 'Sword_Attack', impactStart: 0.26, impactEnd: 0.48, crouchDrop: 0 };
       const restart = this.currentActionName !== cfg.clip || f.stateFrame <= 1;
       const act = this._playAction(cfg.clip, 0.05, restart);
 
       if (act) {
-        // Time-warping par phase sur startup / active / recovery (synchro exacte avec la frame data !)
-        act.timeScale = 0;
-        const dur = act.getClip().duration;
-        const sf = f.stateFrame;
-        let normTime = 0;
-        if (sf < m.startup) {
-          const u = sf / Math.max(1, m.startup);
-          // Anticipation fluide avec legere acceleration avant l'impact
-          normTime = cfg.impactStart * (u * u * 0.35 + u * 0.65);
-        } else if (sf < m.startup + m.active) {
-          const u = (sf - m.startup + 0.5) / Math.max(1, m.active);
-          normTime = cfg.impactStart + (cfg.impactEnd - cfg.impactStart) * Math.min(1, u);
-          smearVisible = Boolean(m.whipVisual || m.damage >= 40);
-        } else {
-          const u = (sf - (m.startup + m.active)) / Math.max(1, m.recovery);
-          // Follow-through fluide avec deceleration naturelle
-          const eased = 1 - Math.pow(1 - Math.min(1, u), 1.6);
-          normTime = cfg.impactEnd + (1 - cfg.impactEnd) * eased;
-        }
-        act.time = Math.min(dur * 0.995, normTime * dur);
+        this._computeAttackTimeWarping(act, m, cfg, f.stateFrame);
       }
 
       extraDropY = -(cfg.crouchDrop || 0);
       if (cfg.pitchUp && f.stateFrame >= m.startup && f.stateFrame < m.startup + m.active + 6) {
         extraPitchX = cfg.pitchUp;
+      }
+      if (cfg.pitchForward && f.stateFrame >= m.startup - 2 && f.stateFrame < m.startup + m.active + 5) {
+        extraPitchX = cfg.pitchForward;
+      }
+      if (cfg.yawSpin) {
+        const totalSpinFrames = Math.max(1, m.startup + m.active + Math.min(6, m.recovery));
+        const spinProg = Math.min(1, f.stateFrame / totalSpinFrames);
+        // Courbe souple acceleree pendant les frames actives pour une pirouette 360 deg nette !
+        const eased = spinProg < 0.5 ? 2 * spinProg * spinProg : 1 - Math.pow(-2 * spinProg + 2, 2) / 2;
+        extraYaw = dir * cfg.yawSpin * eased;
+      } else if (cfg.yawTwist && f.stateFrame >= m.startup && f.stateFrame < m.startup + m.active + 4) {
+        extraYaw = dir * cfg.yawTwist;
       }
       if (cfg.hideHandMicOnActive && f.stateFrame >= m.startup && f.stateFrame < m.startup + m.active + 4) {
         hideHandMic = true;
@@ -534,15 +771,17 @@ class SonyaActor {
       if (act) act.timeScale = 1.05;
     }
 
-    this.pivot.rotation.set(extraPitchX, this.currentYaw, 0);
+    this.pivot.rotation.set(extraPitchX, this.currentYaw + extraYaw, 0);
+
+    // Visibilite des props d'arme
     if (this.micGroup) {
       this.micGroup.visible = !hideHandMic;
     }
-    if (this.micSmear) {
-      this.micSmear.visible = smearVisible && !hideHandMic;
+    if (this.charId === 'charlotte') {
+      this._updateCharlotteWeaponHands(f, engine, C);
     }
 
-    // 6. Expressions faciales VRM (clignement naturel, chant Love Song, colere, hit, victoire)
+    // 6. Expressions faciales VRM
     this._updateExpressions(f, engine, dt, C);
 
     // 7. Regard (LookAt) vers la tete de l'adversaire
@@ -552,8 +791,7 @@ class SonyaActor {
       this.lookTarget.position.set(oppX, oppY, 0.25);
     }
 
-    // 8. Avancer le mixer + VRM (Humanoid + 28 Spring Bones avec 28 Colliders + BlendShapes)
-    // Pendant le hitstop : corps fige (mixerDt = 0), mais legere vibration des cheveux (vrmDt = dt * 0.25) !
+    // 8. Avancer le mixer + VRM (Humanoid + Spring Bones + BlendShapes)
     const mixerDt = frozen ? 0 : dt;
     const vrmDt = inHitstop ? dt * 0.25 : inSuperFlash ? dt * 0.1 : dt;
 
@@ -561,31 +799,127 @@ class SonyaActor {
     this.vrm.scene.position.y = extraDropY;
     this.vrm.update(vrmDt);
 
-    // 9. Ancrage precis des chaussures plateformes sur le sol (zero pieds flottants !)
+    // 9. Ancrage precis des chaussures sur le sol
     const shouldGroundClamp =
       f.grounded &&
       f.state !== STATE.ROLL &&
       f.state !== STATE.KNOCKDOWN &&
       f.state !== STATE.KO &&
       extraDropY === 0;
+    this._applyGroundClamp(shouldGroundClamp, dt);
+  }
 
-    if (shouldGroundClamp) {
-      this.root.updateMatrixWorld(true);
-      const toeL = this.vrm.humanoid.getRawBoneNode('leftToes');
-      const toeR = this.vrm.humanoid.getRawBoneNode('rightToes');
-      if (toeL && toeR) {
-        toeL.getWorldPosition(this._tmpToeL);
-        toeR.getWorldPosition(this._tmpToeR);
-        const lowestSoleY = Math.min(this._tmpToeL.y, this._tmpToeR.y) - SOLE_HEIGHT_METERS;
-        const targetCorrection = -lowestSoleY;
-        const clampedCorrection = Math.max(-0.22, Math.min(0.28, targetCorrection));
-        this.groundOffsetY += (clampedCorrection - this.groundOffsetY) * (1 - Math.exp(-24 * dt));
-        this.vrm.scene.position.y += this.groundOffsetY;
+  /**
+   * Mise a jour specifique du compagnon Charles (Super Art Duo 10s de Charlotte).
+   * - Positionne a (f.doubleX, f.doubleY, z = f.doubleAttacking ? -0.06 : -0.34)
+   * - Miroir choregraphique des animations de Charlotte avec un decalage rythmique de ~3 frames
+   *   pendant les attaques pour un double-slash sandwich electrique !
+   */
+  updateAsCompanion(f, opp, engine, dt, C) {
+    const STATE = C.STATE;
+    const inHitstop = engine.hitstopFrames > 0;
+    const inSuperFlash = engine.superFlashFrames > 0;
+    const frozen = inHitstop || inSuperFlash;
+
+    const cX = f.doubleX !== undefined ? f.doubleX : f.x - f.facing * 44;
+    const cY = f.doubleY !== undefined ? f.doubleY : f.y;
+    const cFacing = f.doubleFacing !== undefined ? f.doubleFacing : f.facing;
+    const dir = cFacing >= 0 ? 1 : -1;
+
+    const worldX = (cX - C.STAGE_WIDTH / 2) / PIXELS_PER_METER;
+    const worldY = (C.GROUND_Y - cY) / PIXELS_PER_METER;
+    const worldZ = f.doubleAttacking ? -0.06 : -0.34;
+    this.root.position.set(worldX, worldY, worldZ);
+
+    const targetYaw = dir > 0 ? BASE_YAW : -BASE_YAW;
+    const yawStep = 1 - Math.exp(-24 * dt);
+    this.currentYaw += (targetYaw - this.currentYaw) * yawStep;
+
+    // Pop-in rapide sur les 6 premieres frames du Duo
+    const elapsedDuo = (f.doubleMaxTimer || 600) - (f.doubleTimer || 0);
+    const popScale = Math.min(1, (elapsedDuo + 1) / 6);
+    const fadeOutScale = f.doubleTimer < 16 ? Math.max(0.25, f.doubleTimer / 16) : 1.0;
+    const sc = popScale * fadeOutScale;
+    this.pivot.scale.set(sc, sc, sc);
+
+    let extraDropY = 0;
+    let extraPitchX = 0;
+    let extraYaw = 0;
+
+    if (f.state === STATE.ATTACK && f.currentMove) {
+      const m = f.currentMove;
+      const cfg = MOVE_MOCAP_MAP[m.id] || { clip: 'Sword_Attack', impactStart: 0.26, impactEnd: 0.48, crouchDrop: 0 };
+      // Decalage rythmique de 3 frames pour un vrai duo synchronise !
+      const echoFrame = Math.max(0, f.stateFrame - 3);
+      const restart = this.currentActionName !== cfg.clip || echoFrame <= 1;
+      const act = this._playAction(cfg.clip, 0.04, restart);
+      if (act) {
+        this._computeAttackTimeWarping(act, m, cfg, echoFrame);
       }
+
+      extraDropY = -(cfg.crouchDrop || 0);
+      if (cfg.pitchUp && echoFrame >= m.startup && echoFrame < m.startup + m.active + 6) {
+        extraPitchX = cfg.pitchUp;
+      }
+      if (cfg.pitchForward && echoFrame >= m.startup - 2 && echoFrame < m.startup + m.active + 5) {
+        extraPitchX = cfg.pitchForward;
+      }
+      if (cfg.yawSpin) {
+        const totalSpinFrames = Math.max(1, m.startup + m.active + Math.min(6, m.recovery));
+        const spinProg = Math.min(1, echoFrame / totalSpinFrames);
+        const eased = spinProg < 0.5 ? 2 * spinProg * spinProg : 1 - Math.pow(-2 * spinProg + 2, 2) / 2;
+        extraYaw = dir * cfg.yawSpin * eased;
+      }
+    } else if (!f.grounded || cY < C.GROUND_Y - 4) {
+      const act = this._playAction('Jump_Loop', 0.10, false);
+      if (act) act.timeScale = 1.0;
+    } else if (f.state === STATE.WALK_FWD) {
+      const act = this._playAction('Jog_Fwd_Loop', 0.10, false);
+      if (act) act.timeScale = Math.max(0.85, Math.abs(f.vx) / 5.4);
+    } else if (f.state === STATE.WALK_BACK) {
+      const act = this._playAction('Walk_Loop', 0.10, false);
+      if (act) act.timeScale = -Math.max(0.85, Math.abs(f.vx) / 4.2);
+    } else if (f.state === STATE.CROUCH) {
+      const act = this._playAction('Crouch_Idle_Loop', 0.10, false);
+      if (act) act.timeScale = 1.0;
+    } else if (f.state === STATE.ROLL) {
+      const act = this._playAction('Roll', 0.06, this.currentActionName !== 'Roll' || f.stateFrame <= 1);
+      if (act) act.timeScale = 1.1;
     } else {
-      this.groundOffsetY *= Math.exp(-16 * dt);
-      this.vrm.scene.position.y += this.groundOffsetY;
+      // Hors attaque : danse choregraphique aux cotes de Charlotte !
+      const act = this._playAction('Dance_Loop', 0.14, false);
+      if (act) act.timeScale = 1.08;
     }
+
+    this.pivot.rotation.set(extraPitchX, this.currentYaw + extraYaw, 0);
+
+    if (this.charlesBlade) {
+      this.charlesBlade.visible = true;
+    }
+
+    // Expressions confiant / concentre pour Charles
+    const em = this.vrm.expressionManager;
+    if (em) {
+      em.setValue('happy', f.doubleAttacking ? 0.25 : 0.6);
+      em.setValue('angry', f.doubleAttacking ? 0.65 : 0.0);
+      em.setValue('blink', 0);
+    }
+
+    if (opp) {
+      const oppX = (opp.x - C.STAGE_WIDTH / 2) / PIXELS_PER_METER;
+      const oppY = (C.GROUND_Y - opp.y) / PIXELS_PER_METER + 1.42;
+      this.lookTarget.position.set(oppX, oppY, 0.25);
+    }
+
+    const mixerDt = frozen ? 0 : dt;
+    const vrmDt = inHitstop ? dt * 0.25 : inSuperFlash ? dt * 0.1 : dt;
+
+    this.mixer.update(mixerDt);
+    this.vrm.scene.position.y = extraDropY;
+    this.vrm.update(vrmDt);
+
+    const grounded = cY >= C.GROUND_Y - 2 && extraDropY === 0;
+    this._applyGroundClamp(grounded, dt);
   }
 
   _updateExpressions(f, engine, dt, C) {
@@ -593,7 +927,6 @@ class SonyaActor {
     if (!em) return;
     const STATE = C.STATE;
 
-    // Clignement naturel des yeux
     this.blinkTimer -= dt;
     if (this.blinkTimer <= 0) {
       this.blinkProgress = 1.0;
@@ -625,19 +958,23 @@ class SonyaActor {
     } else if (f.state === STATE.ATTACK && f.currentMove) {
       const cfg = MOVE_MOCAP_MAP[f.currentMove.id];
       if (cfg && cfg.singing) {
-        // Chante vraiment sur Vocal Wave, Pink Mist Cloud et Love Song Finale !
         happy = f.currentMove.id === 'sonya_super_love_song' ? 0.85 : 0.55;
         const wave = 0.5 + 0.5 * Math.sin(engine.frame * 0.48);
         aa = 0.35 + wave * 0.55;
         oh = 0.25 + (1 - wave) * 0.35;
+      } else if (cfg && cfg.duoPose) {
+        happy = 0.85;
+        aa = 0.35;
+      } else if (cfg && cfg.counterPose) {
+        angry = 0.42;
       } else {
         angry = 0.72;
         if (f.stateFrame >= f.currentMove.startup && f.stateFrame < f.currentMove.startup + f.currentMove.active + 2) {
-          aa = 0.4;
+          aa = 0.38;
         }
       }
     } else if (f.state === STATE.IDLE) {
-      happy = 0.22; // Sourire pop-star confiant
+      happy = this.charId === 'charlotte' ? 0.30 : 0.22;
     }
 
     em.setValue('blink', blinkVal);
@@ -650,7 +987,7 @@ class SonyaActor {
   }
 }
 
-export class SonyaVRMStage {
+export class MultiVRMStage {
   constructor(width = 960, height = 540) {
     this.width = width;
     this.height = height;
@@ -665,7 +1002,10 @@ export class SonyaVRMStage {
     };
     this._onProgressCallback = null;
     this._progressListeners = [];
-    this._vrmArrayBuffer = null;
+
+    // Cache partage d'ArrayBuffers par chemin de modele (zero re-telechargement en miroir !)
+    this._vrmBuffers = {};
+    this._vrmBufferPromises = {};
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(CAMERA_FOV_DEG, width / height, 0.1, 80);
@@ -688,7 +1028,7 @@ export class SonyaVRMStage {
       return;
     }
 
-    // Eclairage calibre MToon VRM 1.0 (irradiance totale ~1.05 pour couleurs riches et fideles sans surexposition)
+    // Eclairage calibre MToon VRM 1.0
     this.keyLight = new THREE.DirectionalLight(0xfffaf5, 0.92);
     this.keyLight.position.set(1.8, 2.8, 3.8);
     this.scene.add(this.keyLight);
@@ -700,11 +1040,21 @@ export class SonyaVRMStage {
     this.rimLight.position.set(-2.6, 2.2, -3.2);
     this.scene.add(this.rimLight);
 
+    // Pool d'acteurs par slot et par personnage (Sonya + Charlotte simultanes !)
+    this.actorPool = { p1: {}, p2: {} };
     this.actors = { p1: null, p2: null };
+    this.doubleActors = { p1: null, p2: null };
+    this._loadingActorKeys = new Set();
+    this._loadingDoubleSlots = new Set();
+
     this._ualGltf = null;
     this.fx3d = null;
+    this.charlotteFx3d = null;
+    this.sonyaFxReady = false;
+    this.charlotteFxReady = false;
     this.fxReady = false;
-    this._loadingP2 = false;
+
+    this._lastMatchChars = { p1: 'sonya', p2: 'ryu' };
     this._lastRenderMs = 0;
 
     this._initAssets();
@@ -747,9 +1097,12 @@ export class SonyaVRMStage {
     }
   }
 
-  /**
-   * Adapte l'eclairage 3D de Sonya (keyLight / ambientLight / rimLight) au stage actif.
-   */
+  has3DFXFor(charId) {
+    if (charId === 'sonya') return Boolean(this.sonyaFxReady);
+    if (charId === 'charlotte') return Boolean(this.charlotteFxReady);
+    return false;
+  }
+
   setStageLighting(cfg) {
     if (!cfg) return;
     if (this.keyLight) {
@@ -774,7 +1127,7 @@ export class SonyaVRMStage {
     const contentLength = Number(response.headers.get('content-length') || 0);
     if (!response.body || typeof response.body.getReader !== 'function' || !contentLength) {
       const buf = await response.arrayBuffer();
-      this._emitProgress(endPct, label, false, false);
+      if (label) this._emitProgress(endPct, label, false, false);
       return buf;
     }
 
@@ -790,7 +1143,7 @@ export class SonyaVRMStage {
       received += value.byteLength;
       const ratio = Math.min(1, received / contentLength);
       const pct = startPct + ratio * (endPct - startPct);
-      if (pct - lastEmitPct >= 2 || ratio >= 1) {
+      if (label && (pct - lastEmitPct >= 2 || ratio >= 1)) {
         lastEmitPct = pct;
         this._emitProgress(pct, label, false, false);
       }
@@ -805,56 +1158,128 @@ export class SonyaVRMStage {
     return combined.buffer;
   }
 
+  /**
+   * Recupere un ArrayBuffer VRM depuis le cache ou le telecharge une seule fois.
+   */
+  _getVrmArrayBuffer(url, progressOpts = null) {
+    if (this._vrmBuffers[url]) {
+      return Promise.resolve(this._vrmBuffers[url]);
+    }
+    if (this._vrmBufferPromises[url]) {
+      return this._vrmBufferPromises[url];
+    }
+
+    const p = (
+      progressOpts
+        ? this._fetchArrayBufferWithProgress(url, progressOpts.start, progressOpts.end, progressOpts.label)
+        : fetch(url).then((res) => {
+            if (!res.ok) throw new Error(`HTTP ${res.status} sur ${url}`);
+            return res.arrayBuffer();
+          })
+    )
+      .then((buf) => {
+        this._vrmBuffers[url] = buf;
+        delete this._vrmBufferPromises[url];
+        return buf;
+      })
+      .catch((err) => {
+        delete this._vrmBufferPromises[url];
+        throw err;
+      });
+
+    this._vrmBufferPromises[url] = p;
+    return p;
+  }
+
+  async _parseVrmFromBuffer(buf) {
+    const loader = new GLTFLoader();
+    loader.register((parser) => new VRMLoaderPlugin(parser));
+    const gltf = await loader.parseAsync(buf.slice(0), 'assets/models/');
+    const vrm = gltf.userData.vrm;
+    if (!vrm) throw new Error('VRM non trouve dans le fichier');
+    return vrm;
+  }
+
   async _initAssets() {
     const loader = new GLTFLoader();
     loader.register((parser) => new VRMLoaderPlugin(parser));
 
     try {
-      this._emitProgress(4, 'Téléchargement modèle 3D Sonya...', false, false);
+      this._emitProgress(4, 'Téléchargement modèles 3D & animations...', false, false);
 
-      // Telecharge SonyaV2.vrm UNE SEULE FOIS en ArrayBuffer (reutilise en cache pour le miroir P2 !)
-      // en parallele avec les animations UAL et les FX 3D Blender
       let auxDone = 0;
       const onAuxStep = () => {
         auxDone++;
-        const base = Math.max(this.loadProgress.pct, 52 + auxDone * 10);
-        this._emitProgress(Math.min(72, base), 'Chargement animations & FX 3D...', false, false);
+        const base = Math.max(this.loadProgress.pct, 52 + auxDone * 8);
+        this._emitProgress(Math.min(76, base), 'Chargement animations & FX 3D...', false, false);
       };
 
-      const [vrmBuf, ualGltf, fxGltf] = await Promise.all([
-        this._fetchArrayBufferWithProgress(
-          'assets/models/SonyaV2.vrm',
-          6,
-          56,
-          'Téléchargement modèle 3D Sonya V2...'
-        ),
+      const [sonyaBuf, ualGltf, sonyaFxGltf, charlotteFxGltf] = await Promise.all([
+        this._getVrmArrayBuffer(MODEL_PATHS.sonya, {
+          start: 6,
+          end: 54,
+          label: 'Téléchargement modèle 3D Sonya V2...',
+        }),
         loader.loadAsync('assets/animations/ual_standard.gltf').then((res) => {
           onAuxStep();
           return res;
         }),
-        loader.loadAsync('assets/models/sonya_fx.glb').then((res) => {
-          onAuxStep();
-          return res;
-        }),
+        loader
+          .loadAsync('assets/models/sonya_fx.glb')
+          .then((res) => {
+            onAuxStep();
+            return res;
+          })
+          .catch((err) => {
+            console.warn('sonya_fx.glb indisponible:', err);
+            onAuxStep();
+            return null;
+          }),
+        loader
+          .loadAsync('assets/models/charlotte_fx.glb')
+          .then((res) => {
+            onAuxStep();
+            return res;
+          })
+          .catch((err) => {
+            console.warn('charlotte_fx.glb indisponible, repli procedural 3D actif:', err);
+            onAuxStep();
+            return null;
+          }),
       ]);
 
-      this._vrmArrayBuffer = vrmBuf;
       this._ualGltf = ualGltf;
 
-      this._emitProgress(78, 'Initialisation rig VRM 1.0...', false, false);
-      const vrmGltf = await loader.parseAsync(this._vrmArrayBuffer.slice(0), 'assets/models/');
-      const vrm = vrmGltf.userData.vrm;
-      if (!vrm) throw new Error('VRM non trouve dans SonyaV2.vrm');
+      this._emitProgress(80, 'Initialisation rigs VRM 1.0 & FX 3D...', false, false);
 
-      this._emitProgress(90, 'Préparation des animations & FX 3D...', false, false);
-      this.fx3d = new SonyaFX3DManager(this.scene, fxGltf);
-      this.fxReady = true;
+      if (sonyaFxGltf) {
+        this.fx3d = new SonyaFX3DManager(this.scene, sonyaFxGltf);
+        this.sonyaFxReady = true;
+      }
 
-      this.actors.p1 = new SonyaActor(vrm, ualGltf, false, this.fx3d);
-      this.scene.add(this.actors.p1.root);
-      this.scene.add(this.actors.p1.lookTarget);
+      // CharlotteFX3DManager gere nativement son repli procedural si charlotteFxGltf est null
+      this.charlotteFx3d = new CharlotteFX3DManager(this.scene, charlotteFxGltf);
+      this.charlotteFxReady = true;
+      this.fxReady = Boolean(this.sonyaFxReady || this.charlotteFxReady);
+
+      const sonyaVrm = await this._parseVrmFromBuffer(sonyaBuf);
+      this._emitProgress(92, 'Préparation scène 2.5D multi-combattants...', false, false);
+
+      const sonyaP1 = new VRMFighterActor('sonya', sonyaVrm, ualGltf, {
+        isMirrorP2: false,
+        sonyaFx3d: this.fx3d,
+        charlotteFx3d: this.charlotteFx3d,
+      });
+      this.actorPool.p1.sonya = sonyaP1;
+      this.actors.p1 = sonyaP1;
+      this.scene.add(sonyaP1.root);
+      this.scene.add(sonyaP1.lookTarget);
+
       this.ready = true;
-      this._emitProgress(100, 'Modèle 3D prêt !', true, false);
+      this._emitProgress(100, 'Modèles 3D prêts !', true, false);
+
+      // Prechargement silencieux en tache de fond de CharlotteV1.vrm pour un lancement instantane
+      this._getVrmArrayBuffer(MODEL_PATHS.charlotte).catch(() => {});
     } catch (err) {
       console.warn('Echec chargement VRM 3D temps reel, repli spritesheet 2D:', err);
       this.failed = true;
@@ -863,43 +1288,129 @@ export class SonyaVRMStage {
   }
 
   ingestEvents(events, C) {
-    if (this.fx3d && this.fxReady) {
-      this.fx3d.ingestEvents(events, C);
+    if (!events || !events.length || !C) return;
+
+    const sonyaEvents = [];
+    const charlotteEvents = [];
+    const matchChars = this._lastMatchChars;
+
+    for (const ev of events) {
+      const moveId = typeof ev.moveId === 'string' ? ev.moveId : '';
+      const isCharMove = moveId.startsWith('charlotte_');
+      const isSonyaMove = moveId.startsWith('sonya_');
+      const attackerChar = ev.attackerId ? matchChars[ev.attackerId] : null;
+      const ownerChar = ev.ownerId ? matchChars[ev.ownerId] : null;
+
+      if (
+        ev.type === 'guard_break' ||
+        ev.type === 'counter_parry' ||
+        ev.type === 'projectile_parry' ||
+        ev.type === 'blade_throw' ||
+        ev.type === 'duo_spawn' ||
+        ev.type === 'duo_sync_hit'
+      ) {
+        charlotteEvents.push(ev);
+      } else if (
+        ev.type === 'lasso_pull' ||
+        ev.type === 'love_song_stun' ||
+        ev.type === 'spotlight_grapple' ||
+        ev.type === 'pink_cloud_spawn'
+      ) {
+        sonyaEvents.push(ev);
+      } else if (isCharMove || attackerChar === 'charlotte' || ownerChar === 'charlotte') {
+        charlotteEvents.push(ev);
+      } else if (isSonyaMove || attackerChar === 'sonya' || ownerChar === 'sonya') {
+        sonyaEvents.push(ev);
+      } else {
+        // Repli generique si un autre personnage (ex: Ryu) declenche un hit/block/super_flash
+        // Un seul gestionnaire recoit l'evenement pour eviter tout double-burst
+        if (matchChars.p1 === 'sonya' || matchChars.p2 === 'sonya') {
+          sonyaEvents.push(ev);
+        } else if (matchChars.p1 === 'charlotte' || matchChars.p2 === 'charlotte') {
+          charlotteEvents.push(ev);
+        }
+      }
+    }
+
+    if (this.fx3d && this.sonyaFxReady && sonyaEvents.length > 0) {
+      this.fx3d.ingestEvents(sonyaEvents, C);
+    }
+    if (this.charlotteFx3d && this.charlotteFxReady && charlotteEvents.length > 0) {
+      this.charlotteFx3d.ingestEvents(charlotteEvents, C, matchChars);
     }
   }
 
-  _ensureActor(slot, isMirror) {
-    if (!this.ready || !this._ualGltf) return null;
-    if (slot === 'p1') return this.actors.p1;
-    if (this.actors.p2) return this.actors.p2;
-    if (!this._loadingP2) {
-      this._loadingP2 = true;
-      const loader = new GLTFLoader();
-      loader.register((parser) => new VRMLoaderPlugin(parser));
+  _ensureActor(slot, charId, isMirrorP2) {
+    if (!this.ready || !this._ualGltf || !SUPPORTED_VRM_CHARS.has(charId)) return null;
 
-      // Reutilise le buffer SonyaV2.vrm deja en cache (zero re-telechargement en miroir !)
-      const parsePromise = this._vrmArrayBuffer
-        ? loader.parseAsync(this._vrmArrayBuffer.slice(0), 'assets/models/')
-        : loader.loadAsync('assets/models/SonyaV2.vrm');
+    const existing = this.actorPool[slot][charId];
+    if (existing) {
+      existing.setMirrorTint(slot === 'p2' && isMirrorP2);
+      return existing;
+    }
 
-      parsePromise
-        .then((gltf) => {
-          const vrm = gltf.userData.vrm;
-          if (!vrm) return;
-          this.actors.p2 = new SonyaActor(vrm, this._ualGltf, isMirror, this.fx3d);
-          this.scene.add(this.actors.p2.root);
-          this.scene.add(this.actors.p2.lookTarget);
+    const loadKey = `${slot}:${charId}`;
+    if (!this._loadingActorKeys.has(loadKey)) {
+      this._loadingActorKeys.add(loadKey);
+      const url = MODEL_PATHS[charId];
+      this._getVrmArrayBuffer(url)
+        .then((buf) => this._parseVrmFromBuffer(buf))
+        .then((vrm) => {
+          const actor = new VRMFighterActor(charId, vrm, this._ualGltf, {
+            isMirrorP2: slot === 'p2' && isMirrorP2,
+            sonyaFx3d: this.fx3d,
+            charlotteFx3d: this.charlotteFx3d,
+          });
+          actor.root.visible = false;
+          this.actorPool[slot][charId] = actor;
+          this.scene.add(actor.root);
+          this.scene.add(actor.lookTarget);
+          this._loadingActorKeys.delete(loadKey);
         })
-        .catch(() => {
-          this._loadingP2 = false;
+        .catch((err) => {
+          console.warn(`Echec chargement acteur VRM ${charId} (${slot}):`, err);
+          this._loadingActorKeys.delete(loadKey);
         });
     }
     return null;
   }
 
   /**
-   * Synchronise la camera Perspective 3D exactement sur la camera 2D (camX, camY, camZoom, shake)
-   * afin que le plan z = 0 corresponde au pixel pres aux coordonnees du moteur de combat.
+   * Charge paresseusement CharlesV1.vrm (avec cache partage & repli UAL Mannequin stylise)
+   * des qu'une Charlotte est presente dans le match, afin qu'il apparaisse instantanement au Super Duo.
+   */
+  _ensureDoubleActor(slot) {
+    if (!this.ready || !this._ualGltf) return null;
+    if (this.doubleActors[slot]) return this.doubleActors[slot];
+
+    if (!this._loadingDoubleSlots.has(slot)) {
+      this._loadingDoubleSlots.add(slot);
+      this._getVrmArrayBuffer(MODEL_PATHS.charles)
+        .then((buf) => this._parseVrmFromBuffer(buf))
+        .then((vrm) => {
+          const actor = new VRMFighterActor('charles', vrm, this._ualGltf, {
+            isCompanion: true,
+            charlotteFx3d: this.charlotteFx3d,
+          });
+          actor.root.visible = false;
+          this.doubleActors[slot] = actor;
+          this.scene.add(actor.root);
+          this.scene.add(actor.lookTarget);
+          this._loadingDoubleSlots.delete(slot);
+        })
+        .catch((err) => {
+          console.warn(`CharlesV1.vrm indisponible (${slot}), repli Mannequin UAL stylise:`, err);
+          const fallback = new StylizedMannequinCompanionActor(this.charlotteFx3d);
+          this.doubleActors[slot] = fallback;
+          this.scene.add(fallback.root);
+          this._loadingDoubleSlots.delete(slot);
+        });
+    }
+    return null;
+  }
+
+  /**
+   * Synchronise la camera Perspective 3D exactement sur la camera 2D (camX, camY, camZoom, shake).
    */
   _syncCamera(camX, camY, camZoom, shakeX, shakeY, C) {
     const visibleHeightMeters = (this.height / camZoom) / PIXELS_PER_METER;
@@ -914,10 +1425,6 @@ export class SonyaVRMStage {
     this.camera.updateProjectionMatrix();
   }
 
-  /**
-   * Met a jour et rend le(s) modele(s) 3D VRM de Sonya sur le WebGL canvas,
-   * puis renvoie true si au moins un combattant Sonya a ete rendu en 3D.
-   */
   renderFrame(engine, paused, camState, fighterFx, getHitJitter, C) {
     if (!this.ready || this.failed || !this.renderer) return { p1: false, p2: false };
 
@@ -925,6 +1432,9 @@ export class SonyaVRMStage {
     const rawDt = this._lastRenderMs ? (now - this._lastRenderMs) / 1000 : 1 / 60;
     this._lastRenderMs = now;
     const dt = paused ? 0 : Math.min(0.05, Math.max(0.001, rawDt));
+
+    this._lastMatchChars.p1 = engine.p1.charId;
+    this._lastMatchChars.p2 = engine.p2.charId;
 
     this._syncCamera(
       camState.camX,
@@ -936,35 +1446,72 @@ export class SonyaVRMStage {
     );
 
     const rendered = { p1: false, p2: false };
-    const isMirror = engine.p1CharId === 'sonya' && engine.p2CharId === 'sonya';
+    const isMirror = engine.p1.charId === engine.p2.charId;
+    let anySonya = false;
+    let anyCharlotte = false;
 
     for (const [slot, f, opp] of [
       ['p1', engine.p1, engine.p2],
       ['p2', engine.p2, engine.p1],
     ]) {
-      const wantSonya = f.charId === 'sonya';
-      const actor = wantSonya ? this._ensureActor(slot, isMirror && slot === 'p2') : this.actors[slot];
-      if (!actor) continue;
+      const charId = f.charId;
+      const wantVrm = SUPPORTED_VRM_CHARS.has(charId);
+
+      if (charId === 'sonya') anySonya = true;
+      if (charId === 'charlotte') anyCharlotte = true;
+
+      // Masque les autres acteurs deja charges dans ce slot (ex: changement de personnage)
+      for (const [pooledChar, pooledActor] of Object.entries(this.actorPool[slot])) {
+        if (pooledChar !== charId && pooledActor) {
+          pooledActor.root.visible = false;
+        }
+      }
 
       const hiddenInCloud =
         typeof engine.isFighterInPinkCloud === 'function' &&
         engine.isFighterInPinkCloud(f);
 
-      actor.root.visible = wantSonya && !hiddenInCloud;
-      if (wantSonya) {
+      const actor = wantVrm ? this._ensureActor(slot, charId, isMirror && slot === 'p2') : null;
+      this.actors[slot] = actor;
+
+      if (actor) {
+        actor.root.visible = !hiddenInCloud;
         const fx = fighterFx[slot];
         const jitterX = getHitJitter(f, engine);
         actor.update(f, opp, engine, fx, jitterX, dt, C);
         rendered[slot] = true;
       }
+
+      // Compagnon Charles pour Charlotte (Super Art Duo 10s)
+      if (charId === 'charlotte') {
+        const doubleActor = this._ensureDoubleActor(slot);
+        const showDouble = Boolean(doubleActor && (f.doubleTimer || 0) > 0 && !hiddenInCloud);
+        if (doubleActor) {
+          doubleActor.root.visible = showDouble;
+          if (showDouble) {
+            doubleActor.updateAsCompanion(f, opp, engine, dt, C);
+          }
+        }
+      } else if (this.doubleActors[slot]) {
+        this.doubleActors[slot].root.visible = false;
+      }
     }
 
-    if (rendered.p1 || rendered.p2) {
-      if (this.fx3d) {
+    const hasBladeProjectiles = (engine.projectiles || []).some(
+      (p) => p && (p.kind === 'blade_boomerang' || p.kind === 'blade_homing')
+    );
+    const hasPinkClouds = (engine.pinkClouds || []).length > 0;
+
+    if (rendered.p1 || rendered.p2 || hasBladeProjectiles || hasPinkClouds) {
+      if (this.fx3d && (anySonya || hasPinkClouds || this.fx3d.bursts.length > 0)) {
         this.fx3d.update(engine, this.actors, dt, C);
+      }
+      if (this.charlotteFx3d && (anyCharlotte || hasBladeProjectiles || this.charlotteFx3d.bursts.length > 0)) {
+        this.charlotteFx3d.update(engine, this.actors, this.doubleActors, dt, C);
       }
       this.renderer.render(this.scene, this.camera);
     }
+
     return rendered;
   }
 
@@ -973,7 +1520,9 @@ export class SonyaVRMStage {
   }
 }
 
+export { MultiVRMStage as SonyaVRMStage };
+
 // Expose l'instance partagee pour FightRenderer (scripts classiques)
 window.SF = window.SF || {};
-window.SF.VRMStage = SonyaVRMStage;
-window.SF.vrmStage = new SonyaVRMStage(960, 540);
+window.SF.VRMStage = MultiVRMStage;
+window.SF.vrmStage = new MultiVRMStage(960, 540);

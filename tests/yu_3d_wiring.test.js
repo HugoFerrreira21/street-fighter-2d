@@ -59,7 +59,7 @@ test("Chaque personnage declare ses propres clips dans son module d'animation", 
   );
   assert.match(vrmStageSrc, /from '\.\/clips_sonya\.mjs'/, 'Sonya importe son module');
   assert.match(vrmStageSrc, /from '\.\/clips_charlotte\.mjs'/, 'Charlotte importe son module');
-  assert.match(vrmStageSrc, /from '\.\/clips_yu\.mjs'/, 'Yu importe son module');
+  assert.match(vrmStageSrc, /from '\.\/clips_yu\.mjs\?v=\d+'/, 'Yu importe son module (versionne, cache-busting)');
   assert.match(vrmStageSrc, /function createClipsForChar\(charId, vrm\)/, 'fabrique par personnage');
   assert.ok(!vrmStageSrc.includes('createYuBowClips'), 'plus de fabrique de clips mutualisee pour Yu');
   assert.ok(!vrmStageSrc.includes('createCharlotteThrowClips'), 'plus de fabrique de clips mutualisee');

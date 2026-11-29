@@ -22,7 +22,7 @@ import { YuFX3DManager } from './yu_fx3d.mjs?v=4';
 // Jeux d'animations exclusifs a chaque personnage (un clip dedie par coup).
 import { createSonyaClips, MOVE_CLIP_MAP as SONYA_MOVE_MAP } from './clips_sonya.mjs';
 import { createCharlotteClips, MOVE_CLIP_MAP as CHARLOTTE_MOVE_MAP } from './clips_charlotte.mjs';
-import { createYuClips, MOVE_CLIP_MAP as YU_MOVE_MAP } from './clips_yu.mjs';
+import { createYuClips, MOVE_CLIP_MAP as YU_MOVE_MAP } from './clips_yu.mjs?v=2';
 
 const PIXELS_PER_METER = 114;
 const CAMERA_FOV_DEG = 18;

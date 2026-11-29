@@ -134,6 +134,51 @@ for (const { id, module, count, prop } of CHARS) {
   });
 }
 
+test("Yu : recettes conformes au moveset officiel (estoc, tirs verses, gestes du Renard)", () => {
+  const map = yuClips.MOVE_CLIP_MAP;
+
+  // yu_side_2 (Coup de fleche en main) : estoc/taille, plus de balayage d'arc
+  assert.equal(map.yu_side_2.recipe, 'arrowSlash', 'yu_side_2 = estoc de fleche en main');
+  assert.ok(!map.yu_side_2.bowDraw, "yu_side_2 : l'arc n'est pas arme (la fleche est tenue en main)");
+
+  // Tirs plongeants : aim < 0 (la fleche de yu_jump_heavy part vers le bas, vy: 4.4)
+  assert.equal(map.yu_jump_heavy.recipe, 'shot', 'yu_jump_heavy reste un tir');
+  assert.equal(map.yu_jump_heavy.params.aim, -0.55, 'yu_jump_heavy vise vers le bas');
+  assert.ok(map.yu_jump_heavy.params.aim < 0, 'yu_jump_heavy : tir plongeant');
+
+  // yu_eagle_side (Volee chercheuse) : tir vers le ciel, plus de coup de melee
+  assert.equal(map.yu_eagle_side.recipe, 'shot', 'yu_eagle_side = tir a l\'arc');
+  assert.ok(map.yu_eagle_side.bowDraw, 'yu_eagle_side arme l\'arc');
+  assert.deepEqual(
+    map.yu_eagle_side.params,
+    { aim: 0.85, twist: 0.25, power: 0.9, flavor: 'eagle' },
+    'yu_eagle_side : volee montante du masque Aigle'
+  );
+  assert.ok(map.yu_eagle_side.params.aim > 0, 'yu_eagle_side : tir vers le ciel');
+
+  // yu_eagle_up (Tir saute en pique) : vise le sol, reste face a l'adversaire
+  assert.equal(map.yu_eagle_up.recipe, 'shot', 'yu_eagle_up reste un tir');
+  assert.equal(map.yu_eagle_up.params.aim, -0.75, 'yu_eagle_up vise vers le bas');
+  assert.ok(map.yu_eagle_up.params.aim < 0, 'yu_eagle_up : tir plongeant');
+  assert.equal(map.yu_eagle_up.yawSpin, undefined, 'yu_eagle_up : aucun demi-tour retourné');
+  assert.equal(map.yu_eagle_up.pitchUp, undefined, 'yu_eagle_up : plus de bascule vers le ciel');
+
+  // Gestes dedies du Renard (dash cross-up, leurre, appel du double)
+  assert.equal(map.yu_fox_side.recipe, 'foxDash', 'yu_fox_side = dash furtif du Renard');
+  assert.equal(map.yu_fox_side.params.flavor, 'fox', 'yu_fox_side : signature Renard');
+  assert.equal(map.yu_fox_down.recipe, 'foxDecoy', 'yu_fox_down = leurre projete, debout');
+  assert.equal(map.yu_fox_down.params.flavor, 'fox', 'yu_fox_down : signature Renard');
+  assert.equal(map.yu_fox_down.trapSet, undefined, 'yu_fox_down : plus de pose de piege au sol');
+  assert.equal(map.yu_fox_down.crouchDrop, undefined, 'yu_fox_down : aucun agenouillement');
+  assert.equal(map.yu_fox_up.recipe, 'foxGhost', 'yu_fox_up = appel du double fantome');
+  assert.equal(map.yu_fox_up.params.flavor, 'fox', 'yu_fox_up : signature Renard');
+
+  // La recette hors-spec "piege de corde" a disparu du module, avec son flag
+  assert.ok(!('trap' in yuClips.RECIPES), 'recette trap supprimee de RECIPES');
+  const yuSrc = fs.readFileSync(path.join(ROOT, 'src', 'clips_yu.mjs'), 'utf8');
+  assert.ok(!/trap/i.test(yuSrc), 'aucune reference a trap/trapSet dans clips_yu.mjs');
+});
+
 test('Les trois sets de clips sont disjoints et non vides', () => {
   const sets = CHARS.map(({ id, module }) => [
     id,

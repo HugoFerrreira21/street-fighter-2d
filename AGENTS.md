@@ -36,8 +36,9 @@ Entraînement / PvP en ligne (WebRTC rollback). Interface et commentaires en fra
 - `style.css` : toute l'UI hors Canvas. `debug.html` : page de diagnostic standalone (charge un
   sous-ensemble de scripts, versions `?v=` propres — ne pas la prendre pour référence).
 - `assets/` : VRM (`.vrm` complet + `.opt.vrm` allégé), GLB de FX, sprites (`*.png|webp` +
-  `*_sheet.js`), arènes, motions de capture `ual_*.glb|gltf`. `yu` fait exception : il pointe
-  directement `YUV1.vrm`, aucun `YUV1.opt.vrm` n'existe.
+  `*_sheet.js`), arènes, motions de capture `ual_*.glb|gltf`. Les 4 VRM (`SonyaV2`,
+  `CharlotteV1`, `CharlesV1`, `YUV1`) ont chacun leur `.opt.vrm` généré par
+  `npm run optimize-assets`, avec repli sur le `.vrm` complet.
 - `tools/` : `signaling_server.js` (statique + signaling SSE), `optimize_assets.js`, scripts
   Blender Python de génération/rendu des FX et sprite sheets.
 

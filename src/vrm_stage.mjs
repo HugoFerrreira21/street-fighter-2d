@@ -33,7 +33,7 @@ const MODEL_PATHS = {
   sonya: 'assets/models/SonyaV2.opt.vrm',
   charlotte: 'assets/models/CharlotteV1.opt.vrm',
   charles: 'assets/models/CharlesV1.opt.vrm',
-  yu: 'assets/models/YUV1.vrm',
+  yu: 'assets/models/YUV1.opt.vrm',
 };
 
 const MODEL_FALLBACK_PATHS = {

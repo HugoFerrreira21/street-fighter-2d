@@ -420,6 +420,7 @@ function main() {
   optimizeVrmModel('assets/models/SonyaV2.vrm', 'assets/models/SonyaV2.opt.vrm', 1024, 82);
   optimizeVrmModel('assets/models/CharlotteV1.vrm', 'assets/models/CharlotteV1.opt.vrm', 1024, 82);
   optimizeVrmModel('assets/models/CharlesV1.vrm', 'assets/models/CharlesV1.opt.vrm', 1024, 82);
+  optimizeVrmModel('assets/models/YUV1.vrm', 'assets/models/YUV1.opt.vrm', 1024, 82);
 }
 
 main();

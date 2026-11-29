@@ -87,13 +87,16 @@
     YU_FOX_GHOST_FRAMES: 300, // 5 s : double fantomatique qui tire en rafale
     YU_FOX_GHOST_INTERVAL: 20, // Une salve toutes les 20 frames
     YU_FOX_STUN_FRAMES: 90, // 1.5 s de stun à l'apparition du double
+    YU_EAGLE_MARK_DELAY_FRAMES: 48, // Œil de l'Aigle : délai avant la frappe céleste sur la marque
     YU_SUPER_DURATION_FRAMES: 270, // 4.5 s de Pluie des 4 Masques
     YU_SUPER_INVULN_FRAMES: 34, // Invincibilité de démarrage pendant la flèche vers le ciel
+    // Vagues densifiées : plusieurs flèches réelles par tick (l'Aigle reste
+    // raisonnable : ses flèches guidées suivent déjà la cible).
     YU_SUPER_WAVES: [
-      { mask: 'fox', start: 14, end: 64, every: 8, illusion: true },
-      { mask: 'wolf', start: 84, end: 130, every: 7 },
-      { mask: 'eagle', start: 150, end: 194, every: 9 },
-      { mask: 'bear', start: 214, end: 250, every: 11 },
+      { mask: 'fox', start: 14, end: 64, every: 4, shots: 2, illusion: true },
+      { mask: 'wolf', start: 84, end: 130, every: 3, shots: 2 },
+      { mask: 'eagle', start: 150, end: 194, every: 8, shots: 1 },
+      { mask: 'bear', start: 214, end: 250, every: 5, shots: 2 },
     ],
 
     // Etats des combattants

@@ -431,16 +431,16 @@
       bowVisual: { drawLength: 96, arrowCharge: 1, heavy: true },
       spawnsProjectile: yuShot({
         kind: 'arrow_heavy',
-        speed: 11,
+        speed: 9.2,
         width: 74,
         height: 24,
         offsetX: 58,
         offsetY: -90,
-        lifetime: 62, // courte portée
+        lifetime: 46, // courte portée : la flèche lourde s'éteint vite
         heavy: 1.9,
-        gravity: 0.22,
-        gravityDelay: 26,
-        vanishOnGround: true,
+        gravity: 0.42,
+        gravityDelay: 12,
+        vanishOnGround: true, // vraie retombée lourde : elle s'écrase au sol
       }),
     }),
     yu_bear_side: yuMove({
@@ -461,13 +461,16 @@
       bowVisual: { drawLength: 78, arrowCharge: 1, heavy: true },
       spawnsProjectile: yuShot({
         kind: 'arrow_heavy_short',
-        speed: 21,
+        speed: 14,
         width: 56,
         height: 18,
         offsetX: 52,
         offsetY: -88,
-        lifetime: 16,
+        lifetime: 42,
         heavy: 1.5,
+        gravity: 0.85, // au lieu de disparaître en plein vol, la flèche retombe lourdement
+        gravityDelay: 6,
+        vanishOnGround: true,
         knockbackCorner: true,
       }),
     }),
@@ -524,14 +527,17 @@
       bowVisual: { drawLength: 84, arrowCharge: 1, heavy: true, aimUp: true },
       spawnsProjectile: yuShot({
         kind: 'arrow_heavy_antiair',
-        speed: 15,
+        speed: 9.5,
         width: 58,
         height: 22,
         offsetX: 28,
         offsetY: -112,
-        vy: -13,
+        vy: -10.5,
         heavy: 1.6,
-        lifetime: 52,
+        gravity: 0.58, // moins vite, portée plus courte : elle retombe lourdement
+        gravityDelay: 4,
+        vanishOnGround: true,
+        lifetime: 46,
         slamDown: true,
         antiair: true,
       }),
@@ -557,15 +563,18 @@
       bowVisual: { drawLength: 34, arrowCharge: 0.2, rapid: true },
       spawnsProjectile: yuShot({
         kind: 'arrow_thin',
-        speed: 23,
+        speed: 22,
         width: 30,
         height: 6,
         offsetX: 44,
         offsetY: -94,
         lifetime: 90,
+        // Les 2 flèches sont nettement décalées sur X : la 2e suit la 1re de
+        // 36 px, ce qui garantit que les 2 touches s'appliquent à la cible
+        // (aucune collision/invulnérabilité parasite entre les 2 impacts).
         shots: [
-          { offsetY: -96, speed: 23 },
-          { offsetY: -76, speed: 22, width: 28 },
+          { offsetX: 52, offsetY: -94, speed: 22 },
+          { offsetX: 16, offsetY: -82, speed: 22 },
         ],
       }),
     }),
@@ -712,7 +721,7 @@
     }),
     yu_eagle_down: yuMove({
       id: 'yu_eagle_down',
-      name: 'FLÈCHE EN CLOCHE',
+      name: "ŒIL DE L'AIGLE",
       maskIndex: MASK.EAGLE,
       startup: 10,
       active: 4,
@@ -723,20 +732,11 @@
       hitstop: 7,
       pushbackHit: 5,
       hitLevel: 'high',
+      // Œil de l'Aigle : plus de flèche directe — Yù pose une marque piégée
+      // sous l'adversaire ; 48 frames plus tard, 3 flèches blanches guidées
+      // fondent du ciel sur la marque (dégâts portés par yu_eagle_down).
+      placesEagleMark: { delay: 48, shots: 3 },
       bowVisual: { drawLength: 62, arrowCharge: 0.7, arc: true },
-      spawnsProjectile: yuShot({
-        kind: 'arrow_arc',
-        speed: 9,
-        width: 42,
-        height: 10,
-        offsetX: 30,
-        offsetY: -96,
-        vy: -15,
-        gravity: 0.42,
-        vanishOnGround: true,
-        lifetime: 180,
-        homing: { x: 0.16, y: 0, frames: 180 },
-      }),
     }),
     yu_eagle_up: yuMove({
       id: 'yu_eagle_up',
@@ -752,8 +752,10 @@
       pushbackHit: 4.5,
       hitLevel: 'high',
       takeoffFrame: 1,
-      selfVelX: -5.5,
-      selfVelY: -14.5,
+      // Vraie fuite aérienne : gros recul + grande hauteur, tout en tirant
+      // les 2 flèches guidées vers le bas pendant la chute.
+      selfVelX: -11.5,
+      selfVelY: -19.5,
       bowVisual: { drawLength: 60, arrowCharge: 0.6, guided: true, aimDown: true },
       spawnsProjectile: yuShot({
         kind: 'arrow_guided',
@@ -791,18 +793,20 @@
       bowVisual: { drawLength: 48, arrowCharge: 0.45, mirage: true },
       spawnsProjectile: yuShot({
         kind: 'arrow_mirage',
-        speed: 18,
+        speed: 17,
         width: 36,
         height: 8,
-        offsetX: 46,
+        offsetX: 44,
         offsetY: -92,
-        lifetime: 110,
-        miragePick: 3, // le moteur désigne la VRAIE flèche de façon déterministe
-        shots: [
-          { offsetY: -142, speed: 18 }, // haute
-          { offsetY: -92, speed: 18 }, // milieu
-          { offsetY: -48, speed: 18 }, // basse
-        ],
+        lifetime: 95,
+        vanishOnGround: true,
+        // Éventail en arc de cercle : 17 flèches de -52° à +52° devant Yù,
+        // générées par le moteur (vx = facing * 17 * cos(a), vy = 17 * sin(a)).
+        mirageFan: { count: 17, fromDeg: -52, toDeg: 52 },
+        // 1 seule VRAIE flèche, choisie de façon déterministe (rollback-safe)
+        // parmi les indices centraux touchables [5..11] : les 16 autres sont
+        // des illusions strictement identiques (même taille, même vitesse).
+        mirageRealRange: [5, 11],
       }),
     }),
     yu_fox_side: yuMove({

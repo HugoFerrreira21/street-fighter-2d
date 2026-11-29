@@ -413,6 +413,64 @@ test('Yu Ours Haut: anti-air lourd plaque l’adversaire au sol', () => {
   assert.equal(shot.slamDown, true, 'la cible est plaquée au sol');
 });
 
+test('Yu Ours: portée réduite et vraie retombée lourde (les flèches s’écrasent au sol)', () => {
+  // Frame data exacte des 3 flèches de l’Ours
+  const bearNeutral = MOVES.yu_bear_neutral.spawnsProjectile;
+  assert.equal(bearNeutral.speed, 9.2, 'Flèche Lourde plus lente');
+  assert.equal(bearNeutral.gravity, 0.42);
+  assert.equal(bearNeutral.gravityDelay, 12);
+  assert.equal(bearNeutral.vanishOnGround, true);
+  assert.equal(bearNeutral.lifetime, 46, 'portée plus courte');
+
+  const bearSide = MOVES.yu_bear_side.spawnsProjectile;
+  assert.equal(bearSide.speed, 14);
+  assert.equal(bearSide.gravity, 0.85, 'Impact Brise-Élan : chute rapide');
+  assert.equal(bearSide.gravityDelay, 6);
+  assert.equal(bearSide.vanishOnGround, true, 'la flèche retombe au sol au lieu de disparaître en plein vol');
+  assert.equal(bearSide.lifetime, 42);
+  assert.equal(bearSide.knockbackCorner, true, 'garde la projection jusqu’au coin');
+
+  const bearUp = MOVES.yu_bear_up.spawnsProjectile;
+  assert.equal(bearUp.speed, 9.5, 'Anti-Air Lourd moins vite');
+  assert.equal(bearUp.vy, -10.5);
+  assert.equal(bearUp.gravity, 0.58);
+  assert.equal(bearUp.gravityDelay, 4);
+  assert.equal(bearUp.vanishOnGround, true, 'il retombe lourdement');
+  assert.equal(bearUp.lifetime, 46, 'portée plus courte');
+
+  // Comportement : la Flèche Lourde retombe et s'écrase au sol (aucun impact adverse)
+  const engine = newFight();
+  equip(engine, 0);
+  engine.p1.yuHeavyCharge = C.YU_HEAVY_ARROW_RECHARGE_FRAMES;
+  step1(engine, { special: true });
+  run(engine, MOVES.yu_bear_neutral.startup + 1);
+  const heavy = yuArrows(engine).find((p) => p.kind === 'arrow_heavy');
+  assert.ok(heavy, 'flèche lourde en vol');
+  let heavyGround = false;
+  for (let i = 0; i < 60 && !heavyGround; i++) {
+    step1(engine);
+    heavyGround = engine.events.some(
+      (e) => e.type === 'yu_arrow_ground' && e.ownerId === engine.p1.id
+    );
+  }
+  assert.ok(heavyGround, 'la Flèche Lourde s’écrase au sol');
+
+  // Comportement : l'Impact Brise-Élan retombe lourdement au sol
+  const engine2 = newFight();
+  equip(engine2, 0);
+  step1(engine2, { special: true, right: true });
+  run(engine2, MOVES.yu_bear_side.startup + 1);
+  assert.ok(yuArrows(engine2).some((p) => p.kind === 'arrow_heavy_short'), 'flèche brise-élan en vol');
+  let sideGround = false;
+  for (let i = 0; i < 60 && !sideGround; i++) {
+    step1(engine2);
+    sideGround = engine2.events.some(
+      (e) => e.type === 'yu_arrow_ground' && e.ownerId === engine2.p1.id
+    );
+  }
+  assert.ok(sideGround, 'l’Impact Brise-Élan retombe lourdement au sol');
+});
+
 // ===========================================================================
 // MASQUE LOUP (noir/gris) — fin, très rapide, anti-garde
 // ===========================================================================
@@ -429,6 +487,47 @@ test('Yu Loup Neutre: double tir rapide de flèches fines', () => {
   assert.ok(thin.every((p) => p.width <= 30 && p.height <= 6), 'les flèches du Loup sont fines');
   assert.ok(thin.every((p) => Math.abs(p.vx) >= 20), 'et très rapides');
   assert.ok(thin.every((p) => !p.unblockable), 'le double tir reste bloquable');
+  // Les 2 flèches sont nettement décalées sur X (52 px puis 16 px devant Yù)
+  const cfg = MOVES.yu_wolf_neutral.spawnsProjectile;
+  assert.deepEqual(cfg.shots, [
+    { offsetX: 52, offsetY: -94, speed: 22 },
+    { offsetX: 16, offsetY: -82, speed: 22 },
+  ]);
+  const xs = thin.map((p) => p.originX).sort((a, b) => a - b);
+  assert.ok(xs[1] - xs[0] >= 30, `décalage net sur X (écart: ${xs[1] - xs[0]} px)`);
+});
+
+test('Yu Loup Neutre: les 2 flèches touchent toutes les deux (double hit fiable à 100 %)', () => {
+  // Cible immobile à moyenne distance : la 1re flèche touche, la 2e (36 px
+  // derrière) rattrape la cible pendant le hitstun — aucun hitstop, aucune
+  // invulnérabilité parasite ne fait rater les dégâts de la 2e flèche.
+  const engine = newFight();
+  equip(engine, 1);
+  engine.p2.x = 560;
+  step1(engine, { special: true });
+  run(engine, 60);
+
+  const hits = eventsOf(engine, 'hit').filter(
+    (e) => e.attackerId === engine.p1.id && e.moveId === 'yu_wolf_neutral'
+  );
+  assert.equal(hits.length, 2, `les DEUX flèches du double tir touchent (hits: ${hits.length})`);
+  // 18 puis 18*0.9 (combo scale 2e hit) = 34 dégâts réels
+  assert.equal(
+    engine.p2.maxHealth - engine.p2.health,
+    34,
+    `double hit complet (dégâts: ${engine.p2.maxHealth - engine.p2.health})`
+  );
+
+  // Même garantie à bout portant : les 2 flèches partent déjà dans la hurtbox
+  const engine2 = newFight();
+  equip(engine2, 1);
+  engine2.p2.x = 380;
+  step1(engine2, { special: true });
+  run(engine2, 40);
+  const hits2 = eventsOf(engine2, 'hit').filter(
+    (e) => e.attackerId === engine2.p1.id && e.moveId === 'yu_wolf_neutral'
+  );
+  assert.equal(hits2.length, 2, `à bout portant aussi, 2 hits (hits: ${hits2.length})`);
 });
 
 test('Yu Loup Côté: bond vif + tir en mouvement', () => {
@@ -530,16 +629,92 @@ test('Yu Aigle Côté: volée chercheuse (plusieurs flèches attirées)', () => 
   assert.ok(volley.every((p) => p.homing), 'toutes les flèches de la volée sont guidées');
 });
 
-test('Yu Aigle Bas: flèche en cloche qui retombe en arc', () => {
+test("Yu Aigle Bas: ŒIL DE L'AIGLE — marque piégée sous l'adversaire, puis 3 flèches guidées du ciel", () => {
+  const move = MOVES.yu_eagle_down;
+  assert.equal(move.id, 'yu_eagle_down', "l'id ne change pas (invariant 33 coups = 33 clips)");
+  assert.equal(move.name, "ŒIL DE L'AIGLE");
+  assert.ok(!move.spawnsProjectile, 'plus de flèche directe : le coup pose une marque');
+  assert.deepEqual(move.placesEagleMark, { delay: 48, shots: 3 });
+  assert.equal(C.YU_EAGLE_MARK_DELAY_FRAMES, 48, 'le délai est une constante du moteur');
+
+  // La marque se pose sous l'adversaire, clampée dans la bande 100..420 px devant Yù
   const engine = newFight();
   equip(engine, 2);
+  engine.p2.x = 760;
   step1(engine, { special: true, down: true });
   assert.equal(moveId(engine), 'yu_eagle_down');
-  run(engine, MOVES.yu_eagle_down.startup + 2);
-  const lob = yuArrows(engine).find((p) => p.kind === 'arrow_arc');
-  assert.ok(lob, 'flèche en cloche');
-  assert.ok(lob.vy < 0, 'elle part vers le haut');
-  assert.ok(lob.gravity > 0, 'puis retombe en arc');
+  run(engine, MOVES.yu_eagle_down.startup + 1);
+
+  const mark = engine.p1.yuEagleMark;
+  assert.ok(mark, 'la marque est posée au sol');
+  assert.equal(mark.y, C.GROUND_Y);
+  assert.equal(mark.x, 720, 'sous la cible (760) clampée à 420 px devant Yù (bande 400..720)');
+  assert.ok(
+    mark.framesLeft >= C.YU_EAGLE_MARK_DELAY_FRAMES - 5 && mark.framesLeft <= C.YU_EAGLE_MARK_DELAY_FRAMES - 1,
+    `compte à rebours de 48 frames en cours (restant: ${mark.framesLeft})`
+  );
+  assert.equal(mark.shots, 3);
+  assert.ok(eventsOf(engine, 'yu_eagle_mark_spawn').length === 1, 'la pose de marque est notifiée');
+  assert.equal(
+    engine.projectiles.filter((p) => p.ownerId === engine.p1.id).length,
+    0,
+    "aucune flèche ne part à la pose : c'est un piège céleste"
+  );
+
+  // Cible trop proche : la marque ne descend jamais sous 100 px devant Yù
+  const engine2 = newFight();
+  equip(engine2, 2);
+  engine2.p2.x = 380;
+  step1(engine2, { special: true, down: true });
+  run(engine2, MOVES.yu_eagle_down.startup + 1);
+  assert.equal(engine2.p1.yuEagleMark.x, 400, 'clampée à 100 px devant Yù');
+  // Cible à mi-bande : la marque tombe pile sous elle
+  const engine3 = newFight();
+  equip(engine3, 2);
+  engine3.p2.x = 620;
+  step1(engine3, { special: true, down: true });
+  run(engine3, MOVES.yu_eagle_down.startup + 1);
+  assert.equal(engine3.p1.yuEagleMark.x, 620, 'pile sous la cible à mi-bande');
+
+  // 48 frames plus tard : la frappe céleste tombe sur la marque
+  let strikeSteps = 0;
+  let strikes = 0;
+  while (strikeSteps < 80 && strikes === 0) {
+    step1(engine);
+    strikeSteps++;
+    strikes += engine.events.filter((e) => e.type === 'yu_eagle_mark_strike').length;
+  }
+  assert.equal(strikes, 1, 'la frappe céleste est notifiée');
+  assert.equal(engine.p1.yuEagleMark, null, 'la marque se consomme à la frappe');
+
+  const sky = engine.projectiles.filter((p) => p.eagleMarkShot);
+  assert.equal(sky.length, 3, '3 flèches blanches fondent du ciel');
+  assert.ok(sky.every((p) => p.kind === 'arrow_guided' && p.yuMask === 'eagle'), 'flèches blanches guidées');
+  assert.deepEqual(
+    sky.map((p) => Math.round(p.originX)).sort((a, b) => a - b),
+    [665, 720, 775],
+    'depuis le ciel à mark.x - 55 / mark.x / mark.x + 55'
+  );
+  assert.ok(sky.every((p) => p.originY === -60), 'elles partent du ciel (y = -60)');
+  assert.ok(sky.every((p) => p.vy > 0), 'chute verticale (vy = 11 au spawn, vx = 0)');
+  assert.ok(
+    sky.every((p) => p.homing && p.homing.x === 0.22 && p.homing.y === 0.14 && p.homing.frames >= 108),
+    'guidage { x: 0.22, y: 0.14, frames: 110 }'
+  );
+  assert.ok(sky.every((p) => p.vanishOnGround), "elles s'éteignent au sol");
+  assert.ok(
+    sky.every((p) => p.move === MOVES.yu_eagle_down),
+    'les dégâts sont portés par MOVES.yu_eagle_down (46)'
+  );
+  assert.equal(sky[0].move.damage, 46);
+
+  // Et elles touchent la cible immobile
+  run(engine, 90);
+  assert.ok(
+    eventsOf(engine, 'hit').some((e) => e.moveId === 'yu_eagle_down'),
+    'la frappe céleste touche la cible'
+  );
+  assert.ok(engine.p2.health < engine.p2.maxHealth, 'dégâts réels infligés');
 });
 
 test('Yu Aigle Haut: tir sauté en piqué avec 2 flèches guidées vers le bas', () => {
@@ -554,48 +729,128 @@ test('Yu Aigle Haut: tir sauté en piqué avec 2 flèches guidées vers le bas',
   assert.equal(dive.length, 2, 'deux flèches guidées tirées vers le bas');
 });
 
+test('Yu Aigle Haut: vraie fuite aérienne haute et lointaine en reculant', () => {
+  const move = MOVES.yu_eagle_up;
+  // Frame data de la fuite : gros recul + grande hauteur
+  assert.equal(move.selfVelX, -11.5, 'recul arrière net');
+  assert.equal(move.selfVelY, -19.5, 'grande hauteur de saut');
+
+  const engine = newFight();
+  equip(engine, 2);
+  const x0 = engine.p1.x;
+  const y0 = engine.p1.y;
+  step1(engine, { special: true, up: true });
+  assert.equal(moveId(engine), 'yu_eagle_up');
+  run(engine, move.startup + 2);
+  assert.ok(engine.p1.y < y0 - 40, 'Yu décolle haut (selfVelY -19.5)');
+  assert.ok(engine.p1.x < x0 - 15, 'Yu part franchement en recul (selfVelX -11.5)');
+
+  // Fuite LOINTAINE : à l'atterrissage, Yù a reculé de plusieurs dizaines de px
+  let landed = false;
+  for (let i = 0; i < 90 && !landed; i++) {
+    step1(engine);
+    landed = engine.p1.grounded && engine.p1.state !== STATE.ATTACK;
+  }
+  assert.ok(landed, 'Yù retombe au sol');
+  const retreat = x0 - engine.p1.x;
+  assert.ok(retreat >= 60, `fuite aérienne lointaine (recul: ${retreat.toFixed(0)} px)`);
+
+  // Et les 2 flèches guidées partent bien vers le bas pendant la fuite
+  const engine2 = newFight();
+  equip(engine2, 2);
+  step1(engine2, { special: true, up: true });
+  run(engine2, MOVES.yu_eagle_up.startup + 2);
+  const dive = yuArrows(engine2).filter((p) => p.kind === 'arrow_guided' && p.vy > 0);
+  assert.equal(dive.length, 2, '2 flèches guidées vers le bas pendant la fuite');
+});
+
 // ===========================================================================
 // MASQUE RENARD (orange) — vitesse, illusions, mix-up, stun
 // ===========================================================================
 
-test('Yu Renard Neutre: tir mirage = 1 vraie flèche + 2 illusions à deux hauteurs', () => {
+test('Yu Renard Neutre: éventail en arc de cercle de 17 flèches, 1 seule vraie', () => {
+  // Frame data de l'éventail
+  const cfg = MOVES.yu_fox_neutral.spawnsProjectile;
+  assert.deepEqual(cfg.mirageFan, { count: 17, fromDeg: -52, toDeg: 52 });
+  assert.deepEqual(cfg.mirageRealRange, [5, 11], 'la vraie flèche reste dans les indices centraux');
+  assert.equal(cfg.speed, 17);
+  assert.equal(cfg.offsetX, 44);
+  assert.equal(cfg.offsetY, -92);
+  assert.equal(cfg.lifetime, 95);
+  assert.equal(cfg.vanishOnGround, true);
+
   const engine = newFight();
   equip(engine, 3);
   step1(engine, { special: true });
   assert.equal(moveId(engine), 'yu_fox_neutral');
-  run(engine, MOVES.yu_fox_neutral.startup + 2);
+  run(engine, MOVES.yu_fox_neutral.startup + 1);
 
   const mirage = yuArrows(engine).filter((p) => p.kind === 'arrow_mirage');
+  assert.equal(mirage.length, 17, '17 flèches en éventail');
   const real = mirage.filter((p) => !p.isIllusion);
   const illusions = mirage.filter((p) => p.isIllusion);
   assert.equal(real.length, 1, 'une seule vraie flèche');
-  assert.equal(illusions.length, 2, 'deux fausses flèches');
-  const ys = new Set(mirage.map((p) => Math.round(p.originY)));
-  assert.ok(ys.size >= 3, 'les 3 flèches arrivent à trois hauteurs différentes');
+  assert.equal(illusions.length, 16, '16 flèches illusions');
+
+  // Arc de cercle : angles régulièrement répartis de -52° à +52° devant Yù
+  const angles = mirage
+    .map((p) => Math.atan2(p.vy, Math.abs(p.vx)) * (180 / Math.PI))
+    .sort((a, b) => a - b);
+  assert.ok(Math.abs(angles[0] + 52) < 0.6, `bord bas de l'arc ≈ -52° (got ${angles[0].toFixed(2)}°)`);
+  assert.ok(Math.abs(angles[16] - 52) < 0.6, `bord haut de l'arc ≈ +52° (got ${angles[16].toFixed(2)}°)`);
+  const steps = angles.map((a, i) => (i < 16 ? angles[i + 1] - a : 0)).filter((d) => d > 0);
+  assert.ok(steps.every((d) => Math.abs(d - 6.5) < 0.3), 'répartition régulière (~6,5° par flèche)');
+
+  // Même vitesse (17 px/frame) et même taille pour toutes : illusions indiscernables
+  assert.ok(
+    mirage.every((p) => Math.abs(Math.hypot(p.vx, p.vy) - 17) < 0.35),
+    'toutes les flèches avancent à 17 px/frame'
+  );
+  assert.ok(
+    mirage.every((p) => p.width === cfg.width && p.height === cfg.height),
+    'les illusions gardent exactement la même taille que la vraie flèche'
+  );
+  assert.ok(mirage.every((p) => p.vanishOnGround), 'toutes s\'éteignent au sol');
 });
 
-test('Yu Renard Neutre: la vraie flèche du mirage change de hauteur (mix-up déterministe)', () => {
-  // La VRAIE flèche tourne entre haut (-142), milieu (-92) et bas (-48) selon
-  // la frame de tir : vrai mix-up lisible, déterministe (rollback-safe)
-  const heights = new Set();
-  for (let k = 0; k < 6; k++) {
+test('Yu Renard Neutre: la vraie flèche de l\'éventail est déterministe dans [5..11]', () => {
+  const seen = new Set();
+  for (let k = 0; k < 8; k++) {
     const engine = newFight();
     equip(engine, 3);
-    run(engine, k); // décale la frame de tir
+    run(engine, k); // décale la frame de tir (aucun Math.random, rollback-safe)
     step1(engine, { special: true });
     run(engine, MOVES.yu_fox_neutral.startup + 1);
-    for (const p of yuArrows(engine)) {
-      if (p.kind === 'arrow_mirage' && !p.isIllusion) heights.add(Math.round(p.originY));
-    }
-  }
-  assert.ok(heights.size >= 2, `la vraie flèche doit varier de hauteur (vu: ${[...heights].join(', ')})`);
-  for (const y of heights) {
-    const rel = y - C.GROUND_Y; // hauteur relative au sol : -142 / -92 / -48
+    const real = yuArrows(engine).filter((p) => p.kind === 'arrow_mirage' && !p.isIllusion);
+    assert.equal(real.length, 1, 'exactement une vraie flèche par tir');
+    // angle → index de l'éventail : angle_i = -52 + 104*i/16
+    const ang = (Math.atan2(real[0].vy, Math.abs(real[0].vx)) * 180) / Math.PI;
+    const idx = ((ang + 52) * 16) / 104;
     assert.ok(
-      Math.abs(rel + 142) <= 1 || Math.abs(rel + 92) <= 1 || Math.abs(rel + 48) <= 1,
-      `hauteur ${rel} hors des 3 hauteurs de la spec`
+      idx >= 5 - 0.01 && idx <= 11 + 0.01,
+      `la vraie flèche doit rester dans les indices centraux [5..11] (index: ${idx.toFixed(2)})`
     );
+    seen.add(Math.round(idx));
   }
+  assert.ok(seen.size >= 2, `la vraie flèche varie de façon déterministe (index vus: ${[...seen].join(', ')})`);
+});
+
+test('Yu Renard Neutre: seule la vraie flèche de l\'éventail inflige les dégâts', () => {
+  const engine = newFight();
+  equip(engine, 3);
+  engine.p2.x = 460; // dans la trajectoire centrale de l'éventail
+  step1(engine, { special: true });
+  run(engine, 50);
+
+  const hits = eventsOf(engine, 'hit').filter(
+    (e) => e.attackerId === engine.p1.id && e.moveId === 'yu_fox_neutral'
+  );
+  assert.equal(hits.length, 1, 'les 16 illusions ne touchent jamais, la vraie touche');
+  assert.equal(
+    engine.p2.maxHealth - engine.p2.health,
+    MOVES.yu_fox_neutral.damage,
+    `exactement les dégâts du Tir Mirage (${MOVES.yu_fox_neutral.damage})`
+  );
 });
 
 test('Yu Renard Côté: feinte dans le dos (traversée + clone)', () => {
@@ -616,7 +871,7 @@ test('Yu Renard Côté: feinte dans le dos (traversée + clone)', () => {
   assert.equal(engine.p1.yuClone, null, 'le clone se dissipe');
 });
 
-test('Yu Renard Bas: clone leurre immobile ~3 s qui riposte s’il est frappé', () => {
+test('Yu Renard Bas: clone leurre immobile ~3 s qui riposte s’il est frappé (38 dégâts)', () => {
   const engine = newFight();
   equip(engine, 3);
   step1(engine, { special: true, down: true });
@@ -624,6 +879,7 @@ test('Yu Renard Bas: clone leurre immobile ~3 s qui riposte s’il est frappé',
   run(engine, MOVES.yu_fox_down.startup + 2);
 
   assert.ok(engine.p1.yuDecoy, 'un leurre est posé devant Yu');
+  assert.equal(engine.p1.yuDecoy.facing, 1, 'le leurre mémorise son orientation');
   assert.ok(engine.p1.yuDecoy.framesLeft >= C.YU_FOX_DECOY_FRAMES - 5, 'le leurre tient ~3 s');
   assert.equal(
     engine.projectiles.filter((p) => p.ownerId === engine.p1.id).length,
@@ -631,7 +887,7 @@ test('Yu Renard Bas: clone leurre immobile ~3 s qui riposte s’il est frappé',
     'poser le leurre ne tire AUCUNE flèche immédiate'
   );
 
-  // L'adversaire vient frapper le leurre : il disparaît en tirant à bout portant
+  // L'adversaire vient frapper le leurre : il disparaît en ripostant à bout portant
   engine.p1.yuDecoy.x = engine.p2.x - 40;
   engine.p2.facing = -1;
   for (let i = 0; i < 40 && engine.p1.yuDecoy; i++) {
@@ -640,13 +896,94 @@ test('Yu Renard Bas: clone leurre immobile ~3 s qui riposte s’il est frappé',
   }
   assert.equal(engine.p1.yuDecoy, null, 'le leurre disparaît quand il est frappé');
   assert.ok(eventsOf(engine, 'yu_decoy_burst').length > 0, 'le leurre riposte');
-  // À bout portant, la flèche de riposte touche l'agresseur dans la même frame :
-  // la trace durable est l'événement de tir du clone + les dégâts sur l'agresseur
+  // Riposte = flèche orange rapide à bout portant, 38 dégâts normaux via le
+  // move dédié YU_FOX_DECOY_SHOT_MOVE (hors MOVES : le set reste à 33 coups)
+  const riposte = yuArrows(engine).find((p) => p.decoyShot);
   assert.ok(
-    eventsOf(engine, 'arrow_shot').some((e) => e.fromClone),
-    'le leurre a bien tiré sa flèche de riposte'
+    riposte || eventsOf(engine, 'arrow_shot').some((e) => e.fromDecoy),
+    'la flèche de riposte du leurre part bien'
   );
-  assert.ok(engine.p2.health < engine.p2.maxHealth, 'la riposte touche à bout portant');
+  if (riposte) {
+    assert.equal(riposte.move.id, 'yu_fox_decoy_shot', 'move dédié de la riposte');
+    assert.equal(riposte.move.damage, 38, '38 dégâts normaux');
+    assert.equal(riposte.width, 48);
+  }
+  assert.equal(
+    engine.p2.maxHealth - engine.p2.health,
+    38,
+    `la riposte inflige exactement 38 dégâts (dégâts: ${engine.p2.maxHealth - engine.p2.health})`
+  );
+});
+
+test('Yu Renard Bas: le leurre riposte quand la hurtbox adverse le touche ou le traverse', () => {
+  const engine = newFight();
+  equip(engine, 3);
+  engine.p2.x = 500;
+  step1(engine, { special: true, down: true });
+  run(engine, MOVES.yu_fox_down.startup + 2);
+  const decoyX = engine.p1.yuDecoy.x; // ~74 px devant Yù
+  assert.ok(decoyX > engine.p1.x, 'le leurre est posé devant Yù');
+
+  // L'adversaire marche (aucune attaque) : sa hurtbox traverse le clone → riposte
+  for (let i = 0; i < 60 && engine.p1.yuDecoy; i++) {
+    engine.step(emptyInput(), { left: true });
+    engine.__log.push(...engine.events);
+  }
+  assert.equal(engine.p1.yuDecoy, null, 'le contact de la hurtbox déclenche la riposte');
+  assert.ok(eventsOf(engine, 'yu_decoy_burst').length > 0, 'le leurre éclate au contact');
+  assert.ok(
+    eventsOf(engine, 'arrow_shot').some((e) => e.fromDecoy),
+    'la flèche de riposte part du leurre'
+  );
+  run(engine, 20); // la flèche rejoint la cible
+  assert.equal(
+    engine.p2.maxHealth - engine.p2.health,
+    38,
+    'la riposte à bout portant inflige 38 dégâts'
+  );
+});
+
+test('Yu Renard Bas: à l’expiration, le leurre tire une dernière fois si l’adversaire est à portée', () => {
+  // Adversaire à ≤ 420 px du leurre à l'expiration → riposte finale
+  const engine = newFight();
+  equip(engine, 3);
+  engine.p2.x = 700; // leurre à ~374 : 326 px d'écart, à portée
+  step1(engine, { special: true, down: true });
+  run(engine, MOVES.yu_fox_down.startup + 2);
+  assert.ok(engine.p1.yuDecoy);
+
+  run(engine, C.YU_FOX_DECOY_FRAMES + 2); // personne ne frappe, personne ne touche
+  assert.equal(engine.p1.yuDecoy, null, 'le leurre expire');
+  assert.ok(eventsOf(engine, 'yu_decoy_burst').length > 0, 'il riposte à l’expiration (cible à portée)');
+  // La flèche de riposte finale : move dédié, 38 dégâts, largeur 48, centrée sur le leurre
+  const lastShot = yuArrows(engine).find((p) => p.decoyShot);
+  assert.ok(lastShot, 'flèche de riposte finale en vol');
+  assert.equal(lastShot.move.id, 'yu_fox_decoy_shot', 'move dédié YU_FOX_DECOY_SHOT_MOVE (hors MOVES)');
+  assert.equal(lastShot.move.damage, 38, '38 dégâts normaux');
+  assert.equal(lastShot.width, 48);
+  assert.ok(
+    Math.abs(lastShot.originX - 374) <= 1,
+    'spawn centré sur le leurre, dirigé vers la cible'
+  );
+  assert.ok(lastShot.vx > 0, 'dirigée vers la cible (à droite du leurre)');
+  run(engine, 40); // la flèche parcourt les ~326 px jusqu'à la cible
+  assert.ok(engine.p2.health < engine.p2.maxHealth, 'la riposte finale touche la cible');
+
+  // Adversaire trop loin (> 420 px) : le leurre se dissipe sans riposte
+  const engine2 = newFight();
+  equip(engine2, 3);
+  engine2.p2.x = 1000; // leurre à ~374 : 626 px d'écart, hors de portée
+  step1(engine2, { special: true, down: true });
+  run(engine2, MOVES.yu_fox_down.startup + 2);
+  run(engine2, C.YU_FOX_DECOY_FRAMES + 10);
+  assert.equal(engine2.p1.yuDecoy, null, 'le leurre expire aussi');
+  assert.equal(
+    eventsOf(engine2, 'yu_decoy_burst').length,
+    0,
+    'hors de portée : aucune riposte à l’expiration'
+  );
+  assert.ok(eventsOf(engine2, 'yu_decoy_end').length > 0, 'il se dissipe simplement');
+  assert.equal(engine2.p2.health, engine2.p2.maxHealth, 'aucun dégât hors de portée');
 });
 
 test('Yu Renard Haut: double fantomatique 5 s qui tire en rafale + stun 1,5 s', () => {
@@ -706,6 +1043,66 @@ test('Yu Renard Haut: flèches du double = move dédié ~16 dégâts, stun 1,5 s
   assert.ok(longestRun <= 92, `pas de stunlock infini (plus long stun continu: ${longestRun}f)`);
 });
 
+test('Yu Renard Haut: le double fantomatique reste IMMOBILE à son point de spawn', () => {
+  const engine = newFight();
+  equip(engine, 3);
+  step1(engine, { special: true, up: true });
+  run(engine, MOVES.yu_fox_up.startup + 1);
+
+  const ghost = engine.p1.yuGhost;
+  assert.ok(ghost, 'le double est invoqué comme entité à position fixe');
+  const spawnX = ghost.x;
+  const spawnY = ghost.y;
+  assert.equal(spawnX, 246, 'point de spawn fixe derrière Yù (300 - 54)');
+  assert.equal(spawnY, C.GROUND_Y);
+  assert.equal(ghost.facing, 1, 'le double mémorise son orientation');
+  assert.ok(
+    ghost.framesLeft >= C.YU_FOX_GHOST_FRAMES - 4 && ghost.framesLeft <= C.YU_FOX_GHOST_FRAMES - 2,
+    `il vit ~5 s (framesLeft: ${ghost.framesLeft})`
+  );
+  assert.equal(
+    engine.p1.yuGhostTimer,
+    ghost.framesLeft,
+    'yuGhostTimer reste synchronisé sur yuGhost.framesLeft (compatibilité)'
+  );
+
+  // Yù recule loin : le double NE SUIT PLUS Yù
+  const yu0 = engine.p1.x;
+  for (let i = 0; i < 60; i++) {
+    engine.step({ left: true }, emptyInput());
+    engine.__log.push(...engine.events);
+  }
+  assert.ok(
+    engine.p1.x < yu0 - 40,
+    `Yù a reculé pendant que le double tirait (recul: ${(yu0 - engine.p1.x).toFixed(0)} px)`
+  );
+  assert.ok(engine.p1.yuGhost, 'le double est toujours actif');
+  assert.equal(engine.p1.yuGhost.x, spawnX, 'le double ne bouge pas (IMMOBILE)');
+  assert.equal(engine.p1.yuGhost.y, spawnY);
+  assert.equal(engine.p1.yuGhostTimer, engine.p1.yuGhost.framesLeft, 'sync du timer maintenue');
+
+  // La salve part de la position FIXE du double, pas de la position courante de Yù
+  const shots = engine.projectiles.filter((p) => p.ghostShot);
+  assert.ok(shots.length > 0, 'le double a tiré pendant que Yù reculait');
+  assert.ok(
+    shots.every((p) => p.originX === spawnX && p.originY === spawnY - 96),
+    'tiré depuis (f.yuGhost.x, f.yuGhost.y - 96), jamais depuis Yù'
+  );
+
+  // Le point de spawn est clampé dans l'arène
+  const engine2 = newFight();
+  equip(engine2, 3);
+  engine2.p1.x = C.STAGE_LEFT + 10;
+  step1(engine2, { special: true, up: true });
+  run(engine2, MOVES.yu_fox_up.startup + 1);
+  assert.ok(engine2.p1.yuGhost, 'double invoqué près du bord');
+  assert.equal(
+    engine2.p1.yuGhost.x,
+    C.STAGE_LEFT + 40,
+    'le point de spawn fixe est clampé dans les bornes de l’arène'
+  );
+});
+
 // ===========================================================================
 // SUPER — Pluie des 4 Masques
 // ===========================================================================
@@ -729,15 +1126,20 @@ test('Yu Super: flash + invincibilité, 4 vagues successives, Yu garde le contr�
   assert.ok(engine.p1.yuSuperTimer > 0, 'la pluie des 4 masques est active');
   assert.ok(engine.p1.yuSuperTimer <= C.YU_SUPER_DURATION_FRAMES, '4,5 s maximum');
 
-  // Les 4 vagues tombent dans l'ordre Renard → Loup → Aigle → Ours
-  run(engine, C.YU_SUPER_DURATION_FRAMES + 30);
+  // Les 4 vagues tombent dans l'ordre Renard → Loup → Aigle → Ours.
+  // Les vagues touchent désormais l'adversaire immobile : le hitstop des
+  // impacts fige l'horloge, on avance donc jusqu'au bout de la pluie.
+  for (let i = 0; i < 900 && engine.p1.yuSuperTimer > 0; i++) step1(engine);
   const waves = [];
   for (const ev of eventsOf(engine, 'yu_super_wave')) {
     if (!waves.includes(ev.mask)) waves.push(ev.mask);
   }
   assert.deepEqual(waves, ['fox', 'wolf', 'eagle', 'bear'], `ordre des vagues: ${waves.join(' → ')}`);
   assert.equal(engine.p1.yuSuperTimer, 0, 'la pluie se termine après ~4,5 s');
-  assert.ok(yuArrows(engine).length > 0, 'les vagues ont bien tiré des flèches');
+  assert.ok(
+    yuArrows(engine).length > 0 || sawArrow(engine, 'arrow_super_wave'),
+    'les vagues ont bien tiré des flèches'
+  );
 
   // Yu conserve ses mouvements et attaques normales pendant le super
   const engine2 = newFight();
@@ -747,6 +1149,120 @@ test('Yu Super: flash + invincibilité, 4 vagues successives, Yu garde le contr�
   assert.ok(engine2.p1.yuSuperTimer > 0, 'la pluie est encore active');
   step1(engine2, { attackA: true });
   assert.equal(moveId(engine2), 'yu_neutral_1', 'Yu attaque normalement pendant la pluie');
+});
+
+test('Yu Super: vagues densifiées — 2 flèches par tick pour Renard/Loup/Ours, Aigle raisonnable', () => {
+  // Frame data des vagues : Renard/Loup/Ours denses, Aigle guidé donc raisonnable
+  assert.deepEqual(
+    C.YU_SUPER_WAVES.map((w) => ({ mask: w.mask, every: w.every, shots: w.shots })),
+    [
+      { mask: 'fox', every: 4, shots: 2 },
+      { mask: 'wolf', every: 3, shots: 2 },
+      { mask: 'eagle', every: 8, shots: 1 },
+      { mask: 'bear', every: 5, shots: 2 },
+    ]
+  );
+  assert.equal(C.YU_SUPER_WAVES[0].illusion, true, 'la vague Renard garde 1 illusion par tick');
+
+  // Densité réelle en vol : on épluche la pluie flèche par flèche (ids uniques)
+  const engine = newFight();
+  engine.p1.meter = C.MAX_METER;
+  engine.p2.x = 760;
+  step1(engine, { super: true });
+  const seen = { real: new Set(), ill: new Set() };
+  let sawWave = false;
+  for (let i = 0; i < 900; i++) {
+    step1(engine);
+    for (const p of engine.projectiles) {
+      if (p.kind !== 'arrow_super_wave') continue;
+      sawWave = true;
+      (p.isIllusion ? seen.ill : seen.real).add(p.id);
+    }
+    if (
+      sawWave &&
+      engine.p1.yuSuperTimer === 0 &&
+      engine.projectiles.every((p) => p.kind !== 'arrow_super_wave')
+    ) {
+      break;
+    }
+  }
+  const ofMask = (set, mask) => [...set].filter((id) => id.includes(`_wave_${mask}`)).length;
+  // Renard : 13 ticks × 2 réelles + 1 illusion par tick
+  assert.equal(ofMask(seen.real, 'fox'), 26, '2 flèches réelles par tick Renard');
+  assert.equal(ofMask(seen.ill, 'fox'), 13, '1 illusion par tick Renard');
+  // Loup : 16 ticks × 2 perce-garde
+  assert.equal(ofMask(seen.real, 'wolf'), 32, '2 flèches perce-garde par tick Loup');
+  // Aigle : 6 ticks × 1 guidée (raisonnable : elles suivent déjà la cible)
+  assert.equal(ofMask(seen.real, 'eagle'), 6, '1 flèche guidée par tick Aigle');
+  // Ours : 8 ticks × 2 lourdes
+  assert.equal(ofMask(seen.real, 'bear'), 16, '2 flèches lourdes par tick Ours');
+});
+
+test('Yu Super: un adversaire immobile qui ne bloque pas est franchement touché', () => {
+  const engine = newFight();
+  engine.p1.meter = C.MAX_METER;
+  engine.p2.x = 760; // cible immobile, aucune entrée : elle ne bouge pas, ne bloque pas
+  const hp0 = engine.p2.health;
+  step1(engine, { super: true });
+  let sawWave = false;
+  for (let i = 0; i < 900; i++) {
+    step1(engine, emptyInput());
+    if (engine.projectiles.some((p) => p.kind === 'arrow_super_wave')) sawWave = true;
+    if (sawWave && engine.p1.yuSuperTimer === 0 && engine.projectiles.length === 0) break;
+  }
+  const dmg = hp0 - engine.p2.health;
+  assert.ok(
+    dmg >= 200,
+    `l'adversaire immobile mange franchement les vagues (${dmg} dégâts)`
+  );
+  const hits = eventsOf(engine, 'hit').filter((e) => e.attackerId === engine.p1.id);
+  assert.ok(hits.length >= 8, `plusieurs hits réels (${hits.length})`);
+  // Les flèches Loup du Super restent perce-garde et touchent
+  assert.ok(
+    hits.some((e) => e.moveId === 'yu_super_wave_wolf'),
+    'les vagues Loup touchent (unblockable)'
+  );
+});
+
+test('Yu Super: les vagues visent une bande déterministe autour de la cible (sans Math.random)', () => {
+  // Source du moteur : aucun Math.random dans le code de la simulation
+  // (les commentaires sont ignorés, le bannisse porte sur le code exécutable)
+  const engineSrc = require('node:fs').readFileSync(
+    require('node:path').join(__dirname, '..', 'src', 'engine.js'),
+    'utf8'
+  );
+  const codeOnly = engineSrc
+    .replace(/\/\*[\s\S]*?\*\//g, '') // commentaires de bloc
+    .replace(/\/\/[^\n]*/g, ''); // commentaires de ligne
+  assert.ok(!/Math\.random/.test(codeOnly), 'engine.js ne contient aucun Math.random');
+
+  // La 1re flèche visée de chaque vague tombe pile sur la cible (offset 0 du
+  // motif déterministe) : on compare chaque flèche à la position de la cible
+  // au moment où on l'observe — à son spawn, l'offset 0 vise exactement la cible.
+  const engine = newFight();
+  engine.p1.meter = C.MAX_METER;
+  engine.p2.x = 760;
+  step1(engine, { super: true });
+  const aimed = [];
+  let sawWave = false;
+  for (let i = 0; i < 900; i++) {
+    step1(engine, emptyInput());
+    for (const p of engine.projectiles) {
+      if (
+        p.kind === 'arrow_super_wave' &&
+        !p.isIllusion &&
+        Math.abs(p.originX - engine.p2.x) <= 1
+      ) {
+        aimed.push(p.yuMask);
+      }
+      if (p.kind === 'arrow_super_wave') sawWave = true;
+    }
+    if (sawWave && engine.p1.yuSuperTimer === 0) break;
+  }
+  assert.ok(
+    aimed.includes('fox') && aimed.includes('wolf') && aimed.includes('bear'),
+    `les vagues Renard/Loup/Ours tombent sur la cible dès leur 1er tick (vus: ${[...new Set(aimed)].join(', ')})`
+  );
 });
 
 test('Yu Super: les Spéciaux restent disponibles pendant la Pluie des 4 Masques (4,5 s)', () => {
@@ -790,7 +1306,11 @@ test('Yu: saveState/loadState préserve masques, recharge, entités et super', (
   engine.p1.yuGhostTimer = 44;
   engine.p1.yuGhostShot = 7;
   engine.p1.yuGhostStunUsed = true;
-  engine.p1.yuDecoy = { x: 420, y: C.GROUND_Y, framesLeft: 100 };
+  // Double fantomatique IMMOBILE : l'entité (position fixe incluse) est snapshottée
+  engine.p1.yuGhost = { x: 246, y: C.GROUND_Y, facing: 1, framesLeft: 44, shotIn: 7 };
+  // Marque de l'Œil de l'Aigle : snapshottée pour le rollback
+  engine.p1.yuEagleMark = { x: 555, y: C.GROUND_Y, framesLeft: 47, shots: 3 };
+  engine.p1.yuDecoy = { x: 420, y: C.GROUND_Y, framesLeft: 100, facing: -1 };
   engine.p1.yuClone = { x: 380, y: C.GROUND_Y, framesLeft: 12, shotIn: 4 };
   engine.p1.yuPassThrough = 9;
   engine.p1.yuWheelHover = 3;
@@ -805,6 +1325,8 @@ test('Yu: saveState/loadState préserve masques, recharge, entités et super', (
   engine.p1.yuGhostTimer = 0;
   engine.p1.yuGhostShot = 0;
   engine.p1.yuGhostStunUsed = false;
+  engine.p1.yuGhost = null;
+  engine.p1.yuEagleMark = null;
   engine.p1.yuDecoy = null;
   engine.p1.yuClone = null;
   engine.p1.yuPassThrough = 0;
@@ -820,10 +1342,57 @@ test('Yu: saveState/loadState préserve masques, recharge, entités et super', (
   assert.equal(engine.p1.yuGhostTimer, 44);
   assert.equal(engine.p1.yuGhostShot, 7);
   assert.equal(engine.p1.yuGhostStunUsed, true, 'le flag de stun unique survit au rollback');
-  assert.deepEqual(engine.p1.yuDecoy, { x: 420, y: C.GROUND_Y, framesLeft: 100 });
+  assert.deepEqual(
+    engine.p1.yuGhost,
+    { x: 246, y: C.GROUND_Y, facing: 1, framesLeft: 44, shotIn: 7 },
+    'le double fantomatique IMMOBILE survit au rollback (position fixe incluse)'
+  );
+  assert.deepEqual(
+    engine.p1.yuEagleMark,
+    { x: 555, y: C.GROUND_Y, framesLeft: 47, shots: 3 },
+    'la marque de l’Œil de l’Aigle survit au rollback'
+  );
+  assert.deepEqual(
+    engine.p1.yuDecoy,
+    { x: 420, y: C.GROUND_Y, framesLeft: 100, facing: -1 },
+    'le leurre survit au rollback avec son orientation'
+  );
   assert.deepEqual(engine.p1.yuClone, { x: 380, y: C.GROUND_Y, framesLeft: 12, shotIn: 4 });
   assert.equal(engine.p1.yuPassThrough, 9);
   assert.equal(engine.p1.yuWheelHover, 3);
+});
+
+test('Yu: rollback d’une partie en cours — la marque Aigle et le double restent cohérents', () => {
+  // Œil de l'Aigle en vol : snapshot → 10 frames → restore → la marque reprend
+  // exactement son compte à rebours et frappe au même endroit
+  const engine = newFight();
+  equip(engine, 2);
+  engine.p2.x = 620;
+  step1(engine, { special: true, down: true });
+  run(engine, MOVES.yu_eagle_down.startup + 1);
+  assert.ok(engine.p1.yuEagleMark);
+
+  const snap = engine.saveState();
+  const markLeft = engine.p1.yuEagleMark.framesLeft;
+  run(engine, 10);
+  assert.ok(engine.p1.yuEagleMark.framesLeft <= markLeft - 10, 'le compte à rebours a avancé');
+  engine.loadState(snap);
+  assert.equal(engine.p1.yuEagleMark.framesLeft, markLeft, 'restauré au compte exact');
+  assert.equal(engine.p1.yuEagleMark.x, 620, 'au même endroit');
+
+  // Double fantomatique : snapshot → Yù recule → restore → le double est
+  // toujours à sa position fixe d’origine
+  const engine2 = newFight();
+  equip(engine2, 3);
+  step1(engine2, { special: true, up: true });
+  run(engine2, MOVES.yu_fox_up.startup + 1);
+  const ghostSnap = engine2.saveState();
+  run(engine2, 30, { left: true });
+  assert.ok(engine2.p1.x < 300, 'Yù a reculé');
+  engine2.loadState(ghostSnap);
+  assert.equal(engine2.p1.yuGhost.x, 246, 'le double restauré reste au point de spawn fixe');
+  assert.equal(engine2.p1.x, 300, 'Yù est restauré à sa position');
+  assert.equal(engine2.p1.yuGhostTimer, engine2.p1.yuGhost.framesLeft, 'timer synchronisé après restore');
 });
 
 test('Yu: la simulation reste déterministe (aucun Math.random dans les vagues du super)', () => {

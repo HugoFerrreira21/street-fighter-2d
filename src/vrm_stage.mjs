@@ -18,7 +18,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import { SonyaFX3DManager } from './sonya_fx3d.mjs';
 import { CharlotteFX3DManager } from './charlotte_fx3d.mjs';
-import { YuFX3DManager } from './yu_fx3d.mjs?v=4';
+import { YuFX3DManager } from './yu_fx3d.mjs?v=5';
 // Jeux d'animations exclusifs a chaque personnage (un clip dedie par coup).
 import { createSonyaClips, MOVE_CLIP_MAP as SONYA_MOVE_MAP } from './clips_sonya.mjs';
 import { createCharlotteClips, MOVE_CLIP_MAP as CHARLOTTE_MOVE_MAP } from './clips_charlotte.mjs';
@@ -46,9 +46,19 @@ const MODEL_FALLBACK_PATHS = {
 const ANIM_LIB_PATH = 'assets/animations/ual_combat.glb';
 const ANIM_LIB_FALLBACK_PATH = 'assets/animations/ual_standard.gltf';
 
-// FX 3D (arc + fleches sculptes dans Blender, un jeu de meshes par masque animal)
+// FX 3D (arc + fleches + masques animaux sculptes dans Blender, un jeu de meshes par masque)
 const YU_BOW_PATH = 'assets/models/yu_bow.glb';
 const YU_ARROW_PATH = 'assets/models/yu_arrow.glb';
+const YU_MASKS_PATH = 'assets/models/yu_masks.glb';
+
+// Placement du masque animal sur le visage de Yu, en METRES le long des axes
+// LOCAUX de l'os head (cales sur le vrai modele YUV1.opt.vrm : l'os head siege
+// a l'arriere de la boite cranienne, le nez est a ~0,174 m devant lui et les
+// yeux a ~0,17 m ; la cavite de la coque du masque fait ~0,028 m) :
+// - avant : le nez du modele affleure l'interieur du masque (ni enfonce, ni flottant),
+// - haut : le museau du masque tombe au niveau bouche/menton, ses yeux sur les yeux.
+const YU_MASK_FACE_FWD_M = 0.148;
+const YU_MASK_FACE_UP_M = 0.066;
 
 async function yieldToMain() {
   if (typeof scheduler !== 'undefined' && typeof scheduler.yield === 'function') {
@@ -573,21 +583,17 @@ class VRMFighterActor {
     this._tmpBowVec = new THREE.Vector3();
     this._attachProps();
 
-    // Masque animal solidaire de la tete : reperes temporaires + pose de repos de
-    // l'os tete, memorisee ici pour que le masque suive ses rotations reelles.
-    this._headRestQuat = new THREE.Quaternion();
-    this._headRestQuatInv = new THREE.Quaternion();
+    // Masque animal solidaire de la tete : reperes temporaires. Le masque est
+    // aligne DIRECTEMENT sur le repere reel de l'os head (getWorldQuaternion
+    // ramene dans le repere du pivot), sans passer par une pose de repos.
     this._tmpHeadQuat = new THREE.Quaternion();
     this._tmpPivotQuat = new THREE.Quaternion();
-    this._maskDeltaQuat = new THREE.Quaternion();
-    this._maskBaseQuat = new THREE.Quaternion();
-    this._maskEuler = new THREE.Euler();
     this._tmpMaskPos = new THREE.Vector3();
     this._tmpMaskFwd = new THREE.Vector3();
+    this._tmpMaskUp = new THREE.Vector3();
     this._tmpNockA = new THREE.Vector3();
     this._tmpNockB = new THREE.Vector3();
     this._nockAxis = new THREE.Vector3(1, 0, 0);
-    this._captureHeadRestQuat();
 
     // Cible LookAt dynamique
     this.lookTarget = new THREE.Object3D();
@@ -787,22 +793,6 @@ class VRMFighterActor {
   }
 
   /**
-   * Memorise la chaine de rotation pivot -> os tete en pose de repos (aucun clip
-   * joue) : c'est la reference qui permet au masque de suivre les rotations
-   * reelles de la tete sans jamais partir de travers.
-   */
-  _captureHeadRestQuat() {
-    if (this.charId !== 'yu') return;
-    const headBone = this.vrm.humanoid.getRawBoneNode('head');
-    if (!headBone) return;
-    this.root.updateMatrixWorld(true);
-    this.pivot.getWorldQuaternion(this._tmpPivotQuat).invert();
-    headBone.getWorldQuaternion(this._headRestQuat);
-    this._headRestQuat.premultiply(this._tmpPivotQuat);
-    this._headRestQuatInv.copy(this._headRestQuat).invert();
-  }
-
-  /**
    * Replace l'arc sur la main gauche VRM, echange son masque (Ours/Loup/Aigle/Renard,
    * ou le style neutre « normal » quand Yu ne porte aucun masque) et incline l'arc
    * pendant l'armement pour accompagner la frame data du coup.
@@ -924,9 +914,16 @@ class VRMFighterActor {
   }
 
   /**
-   * Pose le masque equipe sur le visage de Yu : position ET orientation reelles de
-   * l'os tete (converties dans le repere du pivot), leger decalage vers l'avant du
-   * regard. Le masque reste ainsi solidaire du visage, meme tete inclinee.
+   * Pose le masque equipe sur le visage de Yu, ENTIEREMENT dans le repere reel
+   * de l'os head (aucune annulation du yaw du pivot : le masque suit la direction
+   * REELLE du visage, pas la camera — c'est ce qui le posait sur la joue avant).
+   * - Orientation : headBone.getWorldQuaternion ramene dans le repere du pivot ;
+   *   le masque est aligne sur les axes locaux de la tete (+Z VRM 1.0 = avant du
+   *   visage, +Y = sommet du crane).
+   * - Position : headBone.getWorldPosition ramene dans le pivot, puis translate
+   *   le long des axes LOCAUX de l'os head vers le vrai centre du visage ( niveau
+   *   nez/yeux, pas le cou) — offsets cales sur le modele reel YUV1.opt.vrm.
+   * Le masque reste ainsi colle au visage, meme tete inclinee ou tir en cloche.
    * Aucun masque porte = prop cache.
    */
   _updateYuMaskProp(f, C) {
@@ -955,36 +952,33 @@ class VRMFighterActor {
 
     const headBone =
       this.vrm.humanoid.getRawBoneNode('head') || this.vrm.humanoid.getNormalizedBoneNode('head');
-    const facing = f.facing >= 0 ? 1 : -1;
-
-    // Orientation de base : le masque regarde la camera (on annule le yaw du pivot,
-    // avec un leger 3/4). Elle sert de reference a laquelle s'ajoute la rotation
-    // propre de la tete.
-    this._maskEuler.set(0.04 * facing, -this.currentYaw + facing * 0.18, 0);
-    this._maskBaseQuat.setFromEuler(this._maskEuler);
 
     if (headBone) {
       // Position : vraie position de l'os tete ramenee dans le repere du pivot
       headBone.getWorldPosition(this._tmpMaskPos);
       this.pivot.worldToLocal(this._tmpMaskPos);
 
-      // Orientation : rotation reelle de l'os tete (getWorldQuaternion -> repere du
-      // pivot), corrigee de sa pose de repos. Le masque reste ainsi colle au visage
-      // meme quand Yu penche la tete, s'accroupit ou tire vers le ciel.
+      // Orientation : rotation reelle de l'os tete, convertie dans le repere du
+      // pivot — SANS annuler this.currentYaw. Le masque regarde exactement la ou
+      // regarde le visage (il suivait la camera avant, d'ou le masque sur la joue).
       headBone.getWorldQuaternion(this._tmpHeadQuat);
       this.pivot.getWorldQuaternion(this._tmpPivotQuat).invert();
-      this._maskDeltaQuat.copy(this._tmpPivotQuat).multiply(this._tmpHeadQuat);
-      this._maskDeltaQuat.multiply(this._headRestQuatInv);
-      this.yuMaskProp.quaternion.copy(this._maskDeltaQuat).multiply(this._maskBaseQuat);
+      this._tmpHeadQuat.premultiply(this._tmpPivotQuat);
+      this.yuMaskProp.quaternion.copy(this._tmpHeadQuat);
+
+      // Decalage vers le vrai centre du visage, le long des axes LOCAUX de l'os
+      // head : +Z = avant du visage (VRM 1.0), +Y = vers le nez/les yeux.
+      this._tmpMaskFwd.set(0, 0, 1).applyQuaternion(this._tmpHeadQuat);
+      this._tmpMaskUp.set(0, 1, 0).applyQuaternion(this._tmpHeadQuat);
+      this._tmpMaskPos
+        .addScaledVector(this._tmpMaskFwd, YU_MASK_FACE_FWD_M)
+        .addScaledVector(this._tmpMaskUp, YU_MASK_FACE_UP_M);
     } else {
+      // Repli sans os tete : position nominative d'un visage de combattante
       this._tmpMaskPos.set(0, 1.62, 0);
-      this.yuMaskProp.quaternion.copy(this._maskBaseQuat);
+      this.yuMaskProp.quaternion.identity();
     }
 
-    // Decalage vers l'avant du visage, aligne sur le regard du masque (il suit la tete)
-    this._tmpMaskFwd.set(0, 0, 1).applyQuaternion(this.yuMaskProp.quaternion);
-    this._tmpMaskPos.addScaledVector(this._tmpMaskFwd, 0.06);
-    this._tmpMaskPos.y += 0.03;
     this.yuMaskProp.position.copy(this._tmpMaskPos);
     this.yuMaskProp.visible = true;
 
@@ -1709,7 +1703,7 @@ export class MultiVRMStage {
         this._emitProgress(Math.min(76, base), 'Chargement animations & FX 3D...', false, false);
       };
 
-      const [sonyaBuf, ualGltf, sonyaFxGltf, charlotteFxGltf, yuBowGltf, yuArrowGltf] = await Promise.all([
+      const [sonyaBuf, ualGltf, sonyaFxGltf, charlotteFxGltf, yuBowGltf, yuArrowGltf, yuMasksGltf] = await Promise.all([
         this._getVrmArrayBuffer(
           MODEL_PATHS.sonya,
           {
@@ -1770,6 +1764,17 @@ export class MultiVRMStage {
             onAuxStep();
             return null;
           }),
+        loader
+          .loadAsync(YU_MASKS_PATH)
+          .then((res) => {
+            onAuxStep();
+            return res;
+          })
+          .catch((err) => {
+            console.warn('yu_masks.glb indisponible, masques proceduraux 3D actifs:', err);
+            onAuxStep();
+            return null;
+          }),
       ]);
 
       this._ualGltf = ualGltf;
@@ -1786,8 +1791,9 @@ export class MultiVRMStage {
       this.charlotteFx3d = new CharlotteFX3DManager(this.scene, charlotteFxGltf);
       this.charlotteFxReady = true;
 
-      // YuFX3DManager gere de meme son repli procedural (arc + fleches) si les GLB manquent
-      this.yuFx3d = new YuFX3DManager(this.scene, yuBowGltf, yuArrowGltf);
+      // YuFX3DManager gere de meme son repli procedural (arc + fleches + masques)
+      // si les GLB manquent — yu_masks.glb est optionnel (repli coque galbee concave)
+      this.yuFx3d = new YuFX3DManager(this.scene, yuBowGltf, yuArrowGltf, yuMasksGltf);
       this.yuFxReady = true;
 
       this.fxReady = Boolean(this.sonyaFxReady || this.charlotteFxReady || this.yuFxReady);

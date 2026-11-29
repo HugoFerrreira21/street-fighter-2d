@@ -2,13 +2,16 @@
  * Moteur FX 3D temps reel dedie a Yu (Artemis · The Huntress).
  *
  * Concu exactement comme SonyaFX3DManager et CharlotteFX3DManager :
- * - Arc et fleches sculptes dans Blender (assets/models/yu_bow.glb / yu_arrow.glb),
- *   avec un jeu de meshes complet par masque animal (Ours / Loup / Aigle / Renard).
+ * - Arc, fleches ET masques animaux sculptes dans Blender (assets/models/yu_bow.glb /
+ *   yu_arrow.glb / yu_masks.glb), avec un jeu de meshes complet par masque animal
+ *   (Ours / Loup / Aigle / Renard).
  * - Repli procedural integral si les GLB sont absents (memes noms, meme interface,
- *   zero crash : la 3D degradee reste lisible).
+ *   zero crash : la 3D degradee reste lisible). Le repli du masque reste une
+ *   coque galbee concave qui epouse le visage (jamais une boule pleine).
  * - Aucun FX 2D pour Yu quand ce gestionnaire est actif : arc tenu en main, fleches
  *   en vol avec traînee additive, impacts, aura de changement de masque, piege de
- *   corde au sol et onde du Super Danse des 4 Masques sont tous des meshes 3D.
+ *   corde au sol, sceau runique d'Oeil de l'Aigle et onde du Super Danse des 4
+ *   Masques sont tous des meshes 3D.
  */
 
 import * as THREE from 'three';
@@ -32,6 +35,9 @@ const MASK_COLORS = {
 
 const BOW_MASK_RE = /^Bow_(bear|wolf|eagle|fox)_/;
 const ARROW_MASK_RE = /^Arr_(bear|wolf|eagle|fox)_/;
+// Masques animaux galbes sculptes dans Blender (assets/models/yu_masks.glb) :
+// un jeu de meshes Mask_<animal>_ par masque (coque, oreilles, museau, yeux).
+const MASK_MESH_RE = /^Mask_(bear|wolf|eagle|fox)_/;
 // Les plumes du GLB ont ete exportees avec leur pivot a l'origine (elles se retrouvent
 // projetees hors de la hampe) : on garde hampe/pointe/encoche et on redessine les plumes.
 const ARROW_FLETCH_SKIP_RE = /^Arr_(bear|wolf|eagle|fox)_f\d+$/;
@@ -119,13 +125,20 @@ export class YuFX3DManager {
    * @param {THREE.Scene} scene Scene Three.js de l'arene 2.5D
    * @param {object|null} bowGltf GLTF de l'arc (assets/models/yu_bow.glb)
    * @param {object|null} arrowGltf GLTF de la fleche (assets/models/yu_arrow.glb)
+   * @param {object|null} masksGltf GLTF des masques animaux (assets/models/yu_masks.glb)
    */
-  constructor(scene, bowGltf = null, arrowGltf = null) {
+  constructor(scene, bowGltf = null, arrowGltf = null, masksGltf = null) {
     this.scene = scene;
     this.bowTemplates = this._extractMaskGroups(bowGltf, BOW_MASK_RE);
     this.arrowTemplates = this._extractMaskGroups(arrowGltf, ARROW_MASK_RE, ARROW_FLETCH_SKIP_RE);
+    this.maskTemplates = this._extractMaskGroups(masksGltf, MASK_MESH_RE);
     this.bowReady = MASK_KEYS.some((k) => Boolean(this.bowTemplates[k]));
     this.arrowReady = MASK_KEYS.some((k) => Boolean(this.arrowTemplates[k]));
+    this.maskReady = MASK_KEYS.some((k) => Boolean(this.maskTemplates[k]));
+    // La roue des masques est desormais la roue RADIALE 2D grise du HUD (4 quartiers) :
+    // la vieille roue 3D flottante reste synchronisee mais reste masquee pour eviter
+    // tout doublon. Passer ce flag a false la reactivite (utile pour le repli/debug).
+    this.use2DMaskWheel = true;
 
     // Fleches en vol : une entree par projectile du moteur (pool par masque)
     this._arrows = new Map();
@@ -141,6 +154,8 @@ export class YuFX3DManager {
     // Silhouettes 3D des 3 entites du masque Renard (clone / leurre / double) :
     // tout est pre-alloue ici pour 2 joueurs, aucun objet cree en combat.
     this._initFoxEntities();
+    // Sceaux runiques d'Oeil de l'Aigle au sol (un par joueur, pre-alloue)
+    this._initEagleMarks();
 
     this._tmpVec = new THREE.Vector3();
     this._tmpQuat = new THREE.Quaternion();
@@ -295,7 +310,8 @@ export class YuFX3DManager {
   /**
    * Masque animal modelise (Ours / Loup / Aigle / Renard). Oriente face camera (+Z),
    * taille d'un visage (~0,17 m de large), pose sur la tete de Yu ou en medaillon
-   * dans la roue crantee. Geometrie entierement procedurale : zero asset a charger.
+   * dans la roue. Vraie geometrie Blender (yu_masks.glb) si disponible, repli
+   * procedural galbe sinon : coque concave, jamais une boule pleine.
    */
   createMaskProp(mask = 'bear') {
     const holder = new THREE.Group();
@@ -315,6 +331,20 @@ export class YuFX3DManager {
 
   _fillMaskHolder(holder, mask) {
     while (holder.children.length) holder.remove(holder.children[0]);
+    const key = MASK_KEYS.indexOf(mask) >= 0 ? mask : 'bear';
+
+    // Masque sculpte dans Blender (assets/models/yu_masks.glb) : coque fine galbee
+    // concave a l'arriere (elle epouse un visage), features propres a l'animal.
+    const template = this.maskTemplates ? this.maskTemplates[key] : null;
+    if (template) {
+      holder.add(template.clone(true));
+      holder.userData.yuMask = mask;
+      return holder;
+    }
+
+    // Repli procedural : COQUE GALBEE CONCAVE (pas une boule pleine). Calotte
+    // d'ellipsoide fine, convexe devant, concave a l'arriere, DoubleSide pour
+    // lire l'interieur : la meme silhouette que le masque Blender.
     const color = MASK_COLORS[mask] || 0xb45309;
     const plateMat = new THREE.MeshStandardMaterial({
       color,
@@ -322,6 +352,7 @@ export class YuFX3DManager {
       metalness: 0.08,
       emissive: color,
       emissiveIntensity: 0.16,
+      side: THREE.DoubleSide,
     });
     const darkMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.75 });
     const lightMat = new THREE.MeshStandardMaterial({
@@ -336,119 +367,128 @@ export class YuFX3DManager {
       color: snoutColor,
       roughness: 0.6,
       metalness: 0.04,
+      side: THREE.DoubleSide,
     });
 
-    // Plateau du masque : ellipsoide aplati (le visage)
-    const base = new THREE.Mesh(new THREE.SphereGeometry(0.5, 20, 14), plateMat);
-    base.scale.set(0.17, 0.2, 0.075);
+    // Coque du masque : calotte d'ellipsoide (hemisphere avant seulement), rim
+    // ouvert a l'arriere, dome de ~0,032 m seulement — face vers +Z.
+    const shellGeo = new THREE.SphereGeometry(1, 22, 12, 0, Math.PI * 2, 0, Math.PI / 2);
+    shellGeo.rotateX(Math.PI / 2);
+    const base = new THREE.Mesh(shellGeo, plateMat);
+    base.scale.set(0.085, 0.095, 0.032);
     holder.add(base);
 
-    // Orbites : deux creux sombres + pupilles claires
+    // Orbites : deux creux sombres + pupilles claires, poses sur le dome
     for (const side of [-1, 1]) {
       const socket = new THREE.Mesh(new THREE.SphereGeometry(0.5, 12, 10), darkMat);
-      socket.scale.set(0.052, 0.036, 0.026);
-      socket.position.set(side * 0.055, 0.026, 0.058);
+      socket.scale.set(0.05, 0.034, 0.024);
+      socket.position.set(side * 0.048, 0.03, 0.022);
       holder.add(socket);
 
       const eye = new THREE.Mesh(new THREE.SphereGeometry(0.5, 10, 8), lightMat);
       eye.scale.set(0.019, 0.014, 0.012);
-      eye.position.set(side * 0.055, 0.026, 0.075);
+      eye.position.set(side * 0.048, 0.03, 0.03);
       holder.add(eye);
     }
 
     if (mask === 'bear') {
-      // Oreilles rondes + museau large
+      // Oreilles rondes + museau plat + sourcils marques
       for (const side of [-1, 1]) {
         const ear = new THREE.Mesh(new THREE.SphereGeometry(0.5, 14, 12), plateMat);
-        ear.scale.set(0.045, 0.045, 0.026);
-        ear.position.set(side * 0.072, 0.1, 0.004);
+        ear.scale.set(0.036, 0.036, 0.018);
+        ear.position.set(side * 0.06, 0.088, 0.006);
         holder.add(ear);
+        const brow = new THREE.Mesh(new THREE.SphereGeometry(0.5, 12, 10), darkMat);
+        brow.scale.set(0.026, 0.009, 0.009);
+        brow.position.set(side * 0.036, 0.056, 0.024);
+        brow.rotation.z = side * 0.3;
+        holder.add(brow);
       }
       const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.5, 14, 12), snoutMat);
-      muzzle.scale.set(0.062, 0.05, 0.04);
-      muzzle.position.set(0, -0.036, 0.05);
+      muzzle.scale.set(0.055, 0.042, 0.022);
+      muzzle.position.set(0, -0.03, 0.024);
       holder.add(muzzle);
       const nose = new THREE.Mesh(new THREE.SphereGeometry(0.5, 10, 8), darkMat);
-      nose.scale.set(0.024, 0.018, 0.016);
-      nose.position.set(0, -0.024, 0.086);
+      nose.scale.set(0.024, 0.018, 0.014);
+      nose.position.set(0, -0.014, 0.046);
       holder.add(nose);
       // Crocs
       for (const side of [-1, 1]) {
         const fang = new THREE.Mesh(new THREE.ConeGeometry(0.009, 0.026, 6), lightMat);
-        fang.position.set(side * 0.028, -0.062, 0.072);
+        fang.position.set(side * 0.024, -0.058, 0.028);
         fang.rotation.x = Math.PI;
         holder.add(fang);
       }
     } else if (mask === 'wolf') {
-      // Oreilles pointues + long museau + crocs
+      // Oreilles pointues dressees + museau profilé vers l'avant + crocs
       for (const side of [-1, 1]) {
-        const ear = new THREE.Mesh(new THREE.ConeGeometry(0.038, 0.09, 5), plateMat);
-        ear.position.set(side * 0.068, 0.115, 0.002);
-        ear.rotation.z = side * 0.24;
+        const ear = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.09, 5), plateMat);
+        ear.position.set(side * 0.055, 0.118, 0.006);
+        ear.rotation.z = side * 0.18;
         holder.add(ear);
       }
-      const snout = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.11, 8), snoutMat);
-      snout.position.set(0, -0.05, 0.055);
+      const snout = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.095, 8), snoutMat);
+      snout.position.set(0, -0.038, 0.028);
       snout.rotation.x = Math.PI / 2;
       holder.add(snout);
       const nose = new THREE.Mesh(new THREE.SphereGeometry(0.5, 10, 8), darkMat);
       nose.scale.set(0.018, 0.014, 0.014);
-      nose.position.set(0, -0.048, 0.112);
+      nose.position.set(0, -0.036, 0.075);
       holder.add(nose);
       for (const side of [-1, 1]) {
         const fang = new THREE.Mesh(new THREE.ConeGeometry(0.008, 0.03, 6), lightMat);
-        fang.position.set(side * 0.026, -0.084, 0.072);
+        fang.position.set(side * 0.02, -0.072, 0.034);
         fang.rotation.x = Math.PI;
         holder.add(fang);
       }
     } else if (mask === 'eagle') {
-      // Bec crochu + aigrette de plumes
-      const beak = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.09, 7), lightMat);
-      beak.position.set(0, -0.03, 0.075);
+      // Bec crochu fin + couronne de plumes au front
+      const beak = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.075, 7), lightMat);
+      beak.position.set(0, -0.026, 0.03);
       beak.rotation.x = Math.PI / 2.15;
       holder.add(beak);
-      const hook = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.035, 6), lightMat);
-      hook.position.set(0, -0.062, 0.098);
+      const hook = new THREE.Mesh(new THREE.ConeGeometry(0.013, 0.03, 6), lightMat);
+      hook.position.set(0, -0.052, 0.062);
       hook.rotation.x = Math.PI;
       holder.add(hook);
       for (let i = -1; i <= 1; i++) {
-        const feather = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.075, 5), plateMat);
-        feather.position.set(i * 0.036, 0.128 - Math.abs(i) * 0.014, -0.004);
+        const feather = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.06, 5), plateMat);
+        feather.position.set(i * 0.03, 0.096 - Math.abs(i) * 0.012, 0.004);
         feather.rotation.z = i * 0.34;
         holder.add(feather);
       }
       // Plaques sombres autour des yeux (regard d'aigle)
       for (const side of [-1, 1]) {
         const patch = new THREE.Mesh(new THREE.SphereGeometry(0.5, 10, 8), darkMat);
-        patch.scale.set(0.05, 0.02, 0.012);
-        patch.position.set(side * 0.062, 0.05, 0.052);
+        patch.scale.set(0.045, 0.018, 0.012);
+        patch.position.set(side * 0.05, 0.052, 0.02);
         patch.rotation.z = side * 0.35;
         holder.add(patch);
       }
     } else {
-      // Renard : oreilles hautes, museau fin, favoris
+      // Renard : oreilles hautes, museau fin
       for (const side of [-1, 1]) {
-        const ear = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.1, 5), plateMat);
-        ear.position.set(side * 0.07, 0.12, 0.002);
+        const ear = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.095, 5), plateMat);
+        ear.position.set(side * 0.056, 0.116, 0.006);
         ear.rotation.z = side * 0.18;
         holder.add(ear);
-        const inner = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.06, 5), snoutMat);
-        inner.position.set(side * 0.07, 0.118, 0.014);
+        const inner = new THREE.Mesh(new THREE.ConeGeometry(0.015, 0.06, 5), snoutMat);
+        inner.position.set(side * 0.056, 0.118, 0.014);
         inner.rotation.z = side * 0.18;
         holder.add(inner);
-        // Favoris (joues)
-        const cheek = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.06, 5), plateMat);
-        cheek.position.set(side * 0.088, -0.03, 0.02);
+        // Favoris (joues blanches plates le long du rim)
+        const cheek = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.055, 5), lightMat);
+        cheek.position.set(side * 0.062, -0.028, 0.016);
         cheek.rotation.set(0, 0, side * 1.15);
         holder.add(cheek);
       }
-      const snout = new THREE.Mesh(new THREE.ConeGeometry(0.034, 0.1, 8), lightMat);
-      snout.position.set(0, -0.048, 0.058);
+      const snout = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.085, 8), lightMat);
+      snout.position.set(0, -0.04, 0.026);
       snout.rotation.x = Math.PI / 2;
       holder.add(snout);
       const nose = new THREE.Mesh(new THREE.SphereGeometry(0.5, 10, 8), darkMat);
       nose.scale.set(0.016, 0.013, 0.013);
-      nose.position.set(0, -0.046, 0.106);
+      nose.position.set(0, -0.042, 0.07);
       holder.add(nose);
     }
 
@@ -660,6 +700,37 @@ export class YuFX3DManager {
           this._spawnSparks(ev.x, ev.y, C, 'bear', 12);
           break;
         }
+        case 'yu_eagle_mark_spawn': {
+          // Pose de la marque au sol : gerbe blanche discrete + eclats runiques
+          this._spawnBurst(ev.x, ev.y, C, 'eagle', {
+            scale: 0.85,
+            life: 0.5,
+            expand: 1.6,
+            flat: true,
+            spin: 0.9,
+            intensity: 0.6,
+          });
+          this._spawnSparks(ev.x, ev.y, C, 'eagle', 5);
+          break;
+        }
+        case 'yu_eagle_mark_strike': {
+          // Chute des 3 fleches blanches : flash blanc au sol + pilier lumineux
+          this._spawnBurst(ev.x, ev.y, C, 'eagle', {
+            scale: 1.7,
+            life: 0.5,
+            expand: 3.4,
+            flat: true,
+            spin: 1.4,
+          });
+          this._spawnBurst(ev.x, ev.y - 70, C, 'eagle', {
+            scale: 1.3,
+            life: 0.6,
+            expand: 2.8,
+            column: true,
+          });
+          this._spawnSparks(ev.x, ev.y, C, 'eagle', 12);
+          break;
+        }
         case 'yu_clone_spawn':
         case 'yu_decoy_spawn': {
           this._spawnBurst(ev.x, ev.y, C, 'fox', {
@@ -758,6 +829,7 @@ export class YuFX3DManager {
     this._fxClock += step;
     this._syncArrows(engine, C);
     this._syncFoxEntities(engine, C);
+    this._syncEagleMarks(engine, C);
     this._updateMaskWheel(engine, actors, dt, C);
     this._updateBursts(dt);
   }
@@ -1054,7 +1126,10 @@ export class YuFX3DManager {
       const wheel = this._maskWheels[slot];
       const f = fighters[slot];
       const show = Boolean(f && f.state === wheelState);
-      wheel.group.visible = show;
+      // La roue RADIALE 2D du HUD (grise, 4 quartiers) est la roue officielle :
+      // la vieille roue 3D flottante reste synchronisee (positions, masques brises)
+      // mais n'est JAMAIS affichee en meme temps qu'elle — aucun doublon.
+      wheel.group.visible = show && !this.use2DMaskWheel;
       if (!show) {
         wheel.sel.visible = false;
         continue;
@@ -1298,6 +1373,98 @@ export class YuFX3DManager {
     }
   }
 
+  // =========================================================================
+  // Oeil de l'Aigle : sceau runique blanc lumineux au sol
+  // =========================================================================
+  /**
+   * Pre-alloue 2 sceaux runiques (un par joueur) : anneau exterieur + sceau
+   * interieur contre-rotatif + 8 eclats runiques en cercle. La marque se
+   * contracte et brille de plus en plus fort pendant les 48 frames qui
+   * precedent la chute des 3 fleches blanches guidees.
+   */
+  _initEagleMarks() {
+    this._eagleMarks = [];
+    for (let i = 0; i < 2; i++) {
+      const group = new THREE.Group();
+      group.name = 'YuEagleMark';
+      group.visible = false;
+
+      const mkMat = () =>
+        new THREE.MeshBasicMaterial({
+          color: 0xf8fafc,
+          transparent: true,
+          opacity: 0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+      const ringMat = mkMat();
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.26, 0.3, 40), ringMat);
+      ring.rotation.x = -Math.PI / 2;
+
+      const innerMat = mkMat();
+      const inner = new THREE.Mesh(new THREE.RingGeometry(0.1, 0.135, 32), innerMat);
+      inner.rotation.x = -Math.PI / 2;
+      inner.position.y = 0.004;
+
+      const shardMat = mkMat();
+      const shards = [];
+      for (let s = 0; s < 8; s++) {
+        const shard = new THREE.Mesh(this._sparkGeo, shardMat);
+        const a = (s / 8) * Math.PI * 2;
+        shard.position.set(Math.cos(a) * 0.21, 0.02, Math.sin(a) * 0.21);
+        shard.rotation.set(0, -a, 0.6);
+        shards.push(shard);
+        group.add(shard);
+      }
+
+      group.add(ring, inner);
+      this.scene.add(group);
+      this._eagleMarks.push({ group, ring, ringMat, inner, innerMat, shards, shardMat });
+    }
+  }
+
+  /** Synchronise le sceau de chaque Yu sur la marque moteur (contraction + glow). */
+  _syncEagleMarks(engine, C) {
+    if (!this._eagleMarks || !engine) return;
+    const defaultDelay = (C && C.YU_EAGLE_MARK_DELAY_FRAMES) || 48;
+    const clock = this._fxClock || 0;
+
+    for (let i = 0; i < this._eagleMarks.length; i++) {
+      const f = i === 0 ? engine.p1 : engine.p2;
+      const slot = this._eagleMarks[i];
+      const mark = f && f.charId === 'yu' ? f.yuEagleMark : null;
+      slot.group.visible = Boolean(mark);
+      if (!mark) continue;
+
+      // Position au sol, au point exact pose de la marque moteur
+      slot.group.position.set(
+        (mark.x - C.STAGE_WIDTH / 2) / PIXELS_PER_METER,
+        0.015,
+        0
+      );
+
+      // Progression 0 -> 1 pendant le compte a rebours avant la chute des fleches
+      const delay = Math.max(1, mark.delay || defaultDelay);
+      const p = Math.max(0, Math.min(1, 1 - (mark.framesLeft || 0) / delay));
+      // Contraction : le sceau se resserre sur la cible
+      const contract = 1.2 - 0.6 * p;
+      slot.ring.scale.setScalar(contract);
+      slot.inner.scale.setScalar(contract * (0.85 + 0.3 * (1 - p)));
+      // Brille de plus en plus fort, avec un scintillement qui accelere
+      const flicker = 0.88 + 0.12 * Math.sin(clock * (9 + 26 * p));
+      slot.ringMat.opacity = Math.min(1, (0.28 + 0.72 * p) * flicker);
+      slot.innerMat.opacity = Math.min(1, (0.2 + 0.8 * p) * (2 - flicker));
+      slot.shardMat.opacity = Math.min(1, 0.35 + 0.65 * p);
+      for (const shard of slot.shards) {
+        shard.scale.setScalar(0.8 + 0.5 * p);
+      }
+      // Rotation lente du grand anneau, contre-rotation du sceau interieur
+      slot.ring.rotation.z = clock * 1.6;
+      slot.inner.rotation.z = -clock * 2.4;
+    }
+  }
+
   _spawnBurst(xPx, yPx, C, mask, opts = {}) {
     let slot = null;
     for (const burst of this.bursts) {
@@ -1466,6 +1633,11 @@ export class YuFX3DManager {
       for (const entity of this._foxEntities) {
         entity.group.visible = false;
         entity.aura.visible = false;
+      }
+    }
+    if (this._eagleMarks) {
+      for (const slot of this._eagleMarks) {
+        slot.group.visible = false;
       }
     }
   }

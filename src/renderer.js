@@ -469,6 +469,12 @@
 
       this.vfx.updateAndDrawVFX(ctx, paused);
 
+      // Roue radiale 2D des masques de Yu (espace monde, centrée sur son buste) :
+      // uniquement quand un combattant yu est en état MASK_WHEEL
+      if (engine.p1.charId === 'yu' || engine.p2.charId === 'yu') {
+        HUD.drawYuMaskWheel(ctx, engine);
+      }
+
       if (this.showDebug) {
         HUD.drawDebugOverlay(ctx, engine);
       }

@@ -501,6 +501,308 @@
     ctx.restore();
   }
 
+  /**
+   * Icône vectorielle lisible du masque animal (tête stylisée de l'animal),
+   * dessinée dressée au point (x, y), rayon ~s.
+   */
+  function drawYuMaskIcon(ctx, mask, x, y, s, color) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+    ctx.lineWidth = 1.2;
+
+    if (mask === 'bear') {
+      // Tête d'Ours : petites oreilles rondes, crâne large, museau plat
+      ctx.fillStyle = color;
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.arc(side * s * 0.62, -s * 0.74, s * 0.34, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.arc(0, 0, s * 0.78, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#e7c9a0';
+      ctx.beginPath();
+      ctx.arc(0, s * 0.34, s * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#1f2937';
+      ctx.beginPath();
+      ctx.arc(0, s * 0.26, s * 0.15, 0, Math.PI * 2);
+      ctx.fill();
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.arc(side * s * 0.32, -s * 0.14, s * 0.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (mask === 'wolf') {
+      // Tête de Loup : oreilles pointues dressées, face anguleuse, museau bas
+      ctx.fillStyle = color;
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(side * s * 0.82, -s * 0.4);
+        ctx.lineTo(side * s * 0.58, -s * 1.1);
+        ctx.lineTo(side * s * 0.24, -s * 0.52);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.78, -s * 0.12);
+      ctx.lineTo(-s * 0.36, -s * 0.56);
+      ctx.lineTo(s * 0.36, -s * 0.56);
+      ctx.lineTo(s * 0.78, -s * 0.12);
+      ctx.lineTo(s * 0.46, s * 0.44);
+      ctx.lineTo(0, s * 0.86);
+      ctx.lineTo(-s * 0.46, s * 0.44);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.moveTo(0, s * 0.3);
+      ctx.lineTo(s * 0.2, s * 0.62);
+      ctx.lineTo(0, s * 1.0);
+      ctx.lineTo(-s * 0.2, s * 0.62);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#111827';
+      ctx.beginPath();
+      ctx.arc(0, s * 0.8, s * 0.12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fde68a';
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.arc(side * s * 0.34, -s * 0.16, s * 0.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (mask === 'eagle') {
+      // Tête d'Aigle : crâne blanc, sourcils accusés, bec crochu doré
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(0, -s * 0.05, s * 0.74, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.2, s * 0.3);
+      ctx.quadraticCurveTo(0, s * 0.52, s * 0.2, s * 0.3);
+      ctx.quadraticCurveTo(s * 0.16, s * 0.78, 0, s * 0.98);
+      ctx.quadraticCurveTo(-s * 0.18, s * 0.82, -s * 0.08, s * 0.56);
+      ctx.quadraticCurveTo(-s * 0.22, s * 0.5, -s * 0.2, s * 0.3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.6;
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(side * s * 0.12, -s * 0.32);
+        ctx.lineTo(side * s * 0.62, -s * 0.18);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#0f172a';
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.arc(side * s * 0.3, -s * 0.2, s * 0.09, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      // Tête de Renard Kitsune : grandes oreilles hautes, joues blanches
+      ctx.fillStyle = color;
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(side * s * 0.76, -s * 0.42);
+        ctx.lineTo(side * s * 0.5, -s * 1.12);
+        ctx.lineTo(side * s * 0.18, -s * 0.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.arc(0, -s * 0.05, s * 0.72, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fff7ed';
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.arc(side * s * 0.42, s * 0.2, s * 0.38, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.moveTo(0, s * 0.1);
+      ctx.lineTo(s * 0.16, s * 0.7);
+      ctx.lineTo(0, s * 1.02);
+      ctx.lineTo(-s * 0.16, s * 0.7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#1f2937';
+      ctx.beginPath();
+      ctx.arc(0, s * 0.82, s * 0.12, 0, Math.PI * 2);
+      ctx.fill();
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.ellipse(side * s * 0.32, -s * 0.16, s * 0.13, s * 0.08, side * 0.35, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Roue radiale 2D des masques de Yu (remplace la roue 3D flottante) :
+   * disque gris translucide divisé en 4 quartiers égaux par 2 diagonales
+   * nettes à 45° et 135° — HAUT = Ours (0), DROITE = Loup (1), BAS = Aigle (2),
+   * GAUCHE = Renard (3), comme YU_MASK_WHEEL_SLOTS côté moteur.
+   * Chaque quartier porte une icône vectorielle de l'animal + un repère de
+   * direction ; le quartier survolé prend la teinte du masque et une bordure
+   * blanche lumineuse, le masque porté est cerclé, un masque brisé est très
+   * assombri et barré d'une croix rouge.
+   * Dessinée en ESPACE MONDE (centrée sur le buste de Yu), appelée par FightRenderer.
+   */
+  function drawYuMaskWheel(ctx, engine) {
+    if (!engine) return;
+    const masks = C.YU_MASKS || ['bear', 'wolf', 'eagle', 'fox'];
+    const names = C.YU_MASK_NAMES || {};
+    const colors = C.YU_MASK_COLORS || {};
+    const maskWheelState = (C.STATE && C.STATE.MASK_WHEEL) || 'MASK_WHEEL';
+    const R = 62;
+
+    for (const f of [engine.p1, engine.p2]) {
+      if (!f || f.charId !== 'yu' || f.state !== maskWheelState) continue;
+
+      const cx = f.x;
+      const cy = f.y - 115;
+      const hover = typeof f.yuWheelHover === 'number' ? f.yuWheelHover : -1;
+      const worn = typeof f.yuMask === 'number' ? f.yuMask : -1;
+      const broken = f.yuMaskBroken || [];
+
+      ctx.save();
+
+      // 1. Disque gris translucide + anneau extérieur net
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(55, 65, 81, 0.9)';
+      ctx.fill();
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy, R - 5, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.25)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // 2. Les 2 diagonales nettes à 45° et 135° (4 quartiers égaux)
+      for (const a of [-Math.PI / 4, Math.PI / 4]) {
+        const dx = Math.cos(a) * (R - 4);
+        const dy = Math.sin(a) * (R - 4);
+        ctx.beginPath();
+        ctx.moveTo(cx - dx, cy - dy);
+        ctx.lineTo(cx + dx, cy + dy);
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.5)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+
+      // 3. Un quartier par masque, dans l'ordre moteur (0 haut, 1 droite, 2 bas, 3 gauche)
+      for (let m = 0; m < masks.length; m++) {
+        const mid = -Math.PI / 2 + (m * Math.PI) / 2;
+        const key = masks[m];
+        const isHover = hover === m;
+        const isBroken = Boolean(broken[m]);
+
+        // Quartier survolé : rempli de la teinte du masque + bordure blanche lumineuse
+        if (isHover && !isBroken) {
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.arc(cx, cy, R - 2, mid - Math.PI / 4, mid + Math.PI / 4);
+          ctx.closePath();
+          ctx.fillStyle = colors[key] || '#94a3b8';
+          ctx.globalAlpha = 0.4;
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 3;
+          ctx.stroke();
+        }
+
+        // Icône vectorielle de l'animal, dressée sur l'axe du quartier
+        const iconR = R * 0.62;
+        const ix = cx + Math.cos(mid) * iconR;
+        const iy = cy + Math.sin(mid) * iconR;
+        ctx.save();
+        ctx.globalAlpha = isBroken ? 0.22 : isHover ? 1 : 0.92;
+        drawYuMaskIcon(ctx, key, ix, iy, 11, colors[key] || '#94a3b8');
+        ctx.restore();
+
+        // Masque déjà porté : anneau discret autour de l'icône
+        if (worn === m && !isBroken) {
+          ctx.beginPath();
+          ctx.arc(ix, iy, 15, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+        }
+
+        if (isBroken) {
+          // Masque brisé : quartier très assombri + croix rouge
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.arc(cx, cy, R - 2, mid - Math.PI / 4, mid + Math.PI / 4);
+          ctx.closePath();
+          ctx.fillStyle = 'rgba(2, 6, 12, 0.55)';
+          ctx.fill();
+          ctx.strokeStyle = '#ef4444';
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(ix - 10, iy - 10);
+          ctx.lineTo(ix + 10, iy + 10);
+          ctx.moveTo(ix + 10, iy - 10);
+          ctx.lineTo(ix - 10, iy + 10);
+          ctx.stroke();
+        } else {
+          // Petit repère de direction : chevron au bord du quartier
+          const px = cx + Math.cos(mid) * (R - 13);
+          const py = cy + Math.sin(mid) * (R - 13);
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.rotate(mid);
+          ctx.beginPath();
+          ctx.moveTo(-4, 5);
+          ctx.lineTo(0, -1);
+          ctx.lineTo(4, 5);
+          ctx.strokeStyle = isHover ? '#ffffff' : 'rgba(226, 232, 240, 0.65)';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Centre : point blanc + nom du masque visé
+      ctx.beginPath();
+      ctx.arc(cx, cy, 2.6, 0, Math.PI * 2);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fill();
+      const label =
+        hover >= 0 ? (names[masks[hover]] || masks[hover]).toUpperCase() : 'CHOISIS UN MASQUE';
+      ctx.font = 'bold 9px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 3;
+      ctx.strokeText(label, cx, cy + R + 14);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(label, cx, cy + R + 14);
+
+      ctx.restore();
+    }
+  }
+
   function drawDebugOverlay(ctx, engine) {
     for (const f of [engine.p1, engine.p2]) {
       const pb = engine.getPushbox(f);
@@ -887,6 +1189,7 @@
     drawSuperFlashBackdrop,
     drawSuperFlashBanner,
     drawDebugOverlay,
+    drawYuMaskWheel,
     drawTrainingOverlay,
     drawNetStatsOverlay,
   };

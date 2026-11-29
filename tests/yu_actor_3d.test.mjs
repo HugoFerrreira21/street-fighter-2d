@@ -299,7 +299,7 @@ test('Fleche encochee visible sur l\'arc pendant l\'armement (startup) des coups
   );
 });
 
-test('Masque solidaire de la tete : suit position ET orientation de l\'os head', async () => {
+test('Masque solidaire de la tete : aligne sur le repere de l\'os head, il suit sa position ET son orientation', async () => {
   const actor = await makeActor(new YuFX3DManager(new THREE.Scene()));
   const engine = startFight();
   engine.p1.yuMask = 0; // Ours equipe
@@ -310,6 +310,30 @@ test('Masque solidaire de la tete : suit position ET orientation de l\'os head',
   actor.root.updateMatrixWorld(true);
   const restPos = actor.yuMaskProp.getWorldPosition(new THREE.Vector3());
   const restQuat = actor.yuMaskProp.getWorldQuaternion(new THREE.Quaternion());
+
+  // Alignement DIRECT dans le repere de l'os head : l'axe +Z du masque (sa face)
+  // pointe comme le +Z de la tete, sans annulation du yaw du pivot
+  const headQuat = headBone.getWorldQuaternion(new THREE.Quaternion());
+  const maskFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(restQuat);
+  const headFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(headQuat);
+  assert.ok(
+    maskFwd.dot(headFwd) > 0.98,
+    `la face du masque suit le +Z de l'os head (${maskFwd.dot(headFwd).toFixed(4)})`
+  );
+
+  // Pose sur le centre du visage (pas le cou) : avance le long du +Z local de
+  // la tete (~0,15 m) et monte le long du +Y local (~0,066 m)
+  const headPos = headBone.getWorldPosition(new THREE.Vector3());
+  const toMask = restPos.clone().sub(headPos);
+  const upLocal = new THREE.Vector3(0, 1, 0).applyQuaternion(headQuat);
+  assert.ok(
+    toMask.dot(maskFwd) > 0.05,
+    `le masque est devant la tete (${toMask.dot(maskFwd).toFixed(3)} m vers l'avant)`
+  );
+  assert.ok(
+    toMask.dot(upLocal) > 0.03,
+    `le masque est au niveau du nez/yeux, pas du cou (${toMask.dot(upLocal).toFixed(3)} m vers le haut)`
+  );
 
   // Yu penche la tete et tire vers le ciel : le masque doit suivre le visage
   headBone.rotateX(0.5);
@@ -323,6 +347,15 @@ test('Masque solidaire de la tete : suit position ET orientation de l\'os head',
   assert.ok(
     Math.abs(restQuat.dot(tiltedQuat)) < 0.999,
     `le masque suit l'orientation de la tete (${Math.abs(restQuat.dot(tiltedQuat)).toFixed(4)})`
+  );
+  // Et il reste aligne sur le nouveau repere de la tete apres rotation
+  const tiltedHeadFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(
+    headBone.getWorldQuaternion(new THREE.Quaternion())
+  );
+  const tiltedMaskFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(tiltedQuat);
+  assert.ok(
+    tiltedMaskFwd.dot(tiltedHeadFwd) > 0.98,
+    `aligne sur l'os head apres rotation (${tiltedMaskFwd.dot(tiltedHeadFwd).toFixed(4)})`
   );
 
   // Aucun masque porte : prop cache, aucun calcul d'orientation

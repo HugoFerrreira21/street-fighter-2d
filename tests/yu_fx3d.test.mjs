@@ -208,6 +208,122 @@ test('Fleches orientees dans le bon sens vertical (+Y Three.js = haut, vy moteur
   assert.ok(tipSky.y > 0, `la pointe du tir celeste monte (${tipSky.y.toFixed(3)})`);
 });
 
+test('GLB Masques Blender : 4 masques animaux galbes, fins, concaves a l arriere', async () => {
+  const masks = await loadGlb('assets/models/yu_masks.glb');
+  const mgr = new YuFX3DManager(new THREE.Scene(), null, null, masks);
+
+  assert.equal(mgr.maskReady, true, 'masques Blender charges');
+  for (const mask of MASK_KEYS) {
+    const tpl = mgr.maskTemplates[mask];
+    assert.ok(tpl, `masque ${mask} present`);
+    assert.ok(tpl.children.length >= 12, `masque ${mask} : coque + features (${tpl.children.length} meshes)`);
+
+    // Le vrai mesh Blender est utilise par le prop (pas le repli procedural)
+    const prop = mgr.createMaskProp(mask);
+    assert.ok(prop.getObjectByName(`Mask_${mask}_shell`), `coque Blender du masque ${mask}`);
+
+    const size = sizeOf(tpl);
+    assert.ok(size.x > 0.14 && size.x < 0.23, `largeur de masque pour ${mask} (${size.x.toFixed(3)} m)`);
+    assert.ok(size.y > 0.18 && size.y < 0.31, `hauteur de masque pour ${mask} (${size.y.toFixed(3)} m)`);
+
+    // Epaisseur FINE et arriere CONCAVE : la coque seule fait 2,5-4 cm et ne
+    // depasse jamais son rim vers l'arriere (une boule serait symetrique)
+    const shell = tpl.getObjectByName(`Mask_${mask}_shell`);
+    const shellBox = new THREE.Box3().setFromObject(shell);
+    const shellSize = shellBox.getSize(new THREE.Vector3());
+    assert.ok(
+      shellSize.z > 0.025 && shellSize.z < 0.04,
+      `epaisseur fine de la coque ${mask} (${shellSize.z.toFixed(3)} m)`
+    );
+    assert.ok(shellBox.min.z > -0.002, `l arriere de la coque ${mask} reste au plan du rim (concave)`);
+    assert.ok(shellBox.max.z > 0.02, `face orientee +Z pour ${mask}`);
+  }
+
+  // Aucun mesh de masque partage entre deux animaux, prefixes imposes
+  const names = [];
+  for (const mask of MASK_KEYS) {
+    mgr.maskTemplates[mask].traverse((o) => {
+      if (o.isMesh) names.push(o.name);
+    });
+  }
+  assert.equal(new Set(names).size, names.length, 'aucun mesh partage entre deux masques');
+  assert.ok(
+    names.every((n) => /^Mask_(bear|wolf|eagle|fox)_/.test(n)),
+    'tous les meshes sont prefixes Mask_<animal>_'
+  );
+});
+
+test('Repli procedural des masques : coque galbee concave, jamais une boule', () => {
+  const mgr = new YuFX3DManager(new THREE.Scene(), null, null);
+  assert.equal(mgr.maskReady, false, 'aucun GLB : repli actif');
+
+  for (const mask of MASK_KEYS) {
+    const prop = mgr.createMaskProp(mask);
+    assert.ok(!prop.getObjectByName(`Mask_${mask}_shell`), 'pas de mesh Blender en repli');
+    const size = sizeOf(prop);
+    assert.ok(size.x > 0.12 && size.x < 0.3, `largeur de visage pour ${mask} (${size.x.toFixed(2)} m)`);
+    assert.ok(size.y > 0.14 && size.y < 0.36, `hauteur de masque pour ${mask} (${size.y.toFixed(2)} m)`);
+    assert.ok(size.z > 0.04 && size.z < 0.2, `museau/bec en relief pour ${mask}`);
+  }
+});
+
+test('Oeil de l Aigle : sceau runique blanc au sol, contraction puis strike', () => {
+  const mgr = new YuFX3DManager(new THREE.Scene(), null, null);
+  const chars = { p1: 'yu', p2: 'ryu' };
+
+  // Pose de la marque : burst blanc discret au sol
+  mgr.ingestEvents(
+    [{ type: 'yu_eagle_mark_spawn', ownerId: 'p1', x: 600, y: C.GROUND_Y, delay: 48, shots: 3 }],
+    C,
+    chars
+  );
+  assert.ok(mgr.bursts.some((b) => b.active), 'la pose de marque declenche un burst blanc');
+
+  const engine = {
+    projectiles: [],
+    p1: {
+      id: 'p1',
+      charId: 'yu',
+      x: 480,
+      y: C.GROUND_Y,
+      yuEagleMark: { x: 600, y: C.GROUND_Y, framesLeft: 48, shots: 3 },
+    },
+    p2: { id: 'p2', charId: 'ryu', x: 700, y: C.GROUND_Y },
+  };
+  mgr.update(engine, {}, 1 / 60, C);
+  const slot = mgr._eagleMarks[0];
+  assert.equal(slot.group.visible, true, 'sceau visible au sol sous la marque');
+  assert.ok(
+    Math.abs(slot.group.position.x - (600 - C.STAGE_WIDTH / 2) / 114) < 1e-6,
+    'pose exactement a mark.x'
+  );
+  assert.equal(slot.ringMat.color.getHex(), 0xf8fafc, 'anneau blanc lumineux');
+  const firstScale = slot.ring.scale.x;
+  const firstGlow = slot.ringMat.opacity;
+
+  // Il se contracte et brille de plus en plus fort pendant les 48 frames
+  engine.p1.yuEagleMark.framesLeft = 8;
+  mgr.update(engine, {}, 1 / 60, C);
+  assert.ok(slot.ring.scale.x < firstScale, 'le sceau se contracte a l approche de la chute');
+  assert.ok(slot.ringMat.opacity > firstGlow, 'il brille de plus en plus fort');
+
+  // La marque expire (chute des fleches) : le sceau disparait
+  engine.p1.yuEagleMark = null;
+  mgr.update(engine, {}, 1 / 60, C);
+  assert.equal(slot.group.visible, false, 'sceau efface apres la frappe celeste');
+
+  // Chute des 3 fleches blanches : flash au sol + pilier + gerbe d eclats
+  mgr.reset();
+  mgr.ingestEvents(
+    [{ type: 'yu_eagle_mark_strike', ownerId: 'p1', x: 600, y: C.GROUND_Y, shots: 3 }],
+    C,
+    chars
+  );
+  assert.ok(mgr.bursts.some((b) => b.active), 'le strike declenche un burst');
+  assert.ok(mgr.bursts.some((b) => b.active && b.columnOn), 'avec un pilier lumineux');
+  assert.ok(mgr.sparks.some((s) => s.active), 'et une gerbe d eclats');
+});
+
 test('Roue 3D : Ours en haut, Loup a droite, Aigle en bas, Renard a gauche', async () => {
   const { createRequire } = await import('node:module');
   const require = createRequire(import.meta.url);
@@ -401,7 +517,7 @@ test('Double onde d\'impact : chaque burst a un second anneau retarde qui s\'ete
   assert.equal(burst.ring2.visible, false);
 });
 
-test('Roue crantee 3D : 4 medaillons orbitent autour de Yu pendant MASK_WHEEL', () => {
+test('Roue crantee 3D : medaillons synchronises, masquee par la roue 2D du HUD', () => {
   const mgr = new YuFX3DManager(new THREE.Scene(), null, null);
   const engine = {
     projectiles: [],
@@ -409,9 +525,17 @@ test('Roue crantee 3D : 4 medaillons orbitent autour de Yu pendant MASK_WHEEL', 
     p2: { id: 'p2', charId: 'ryu', x: 700, y: C.GROUND_Y, state: 'IDLE' },
   };
 
+  // La roue 2D grise du HUD est la roue officielle : la roue 3D flottante
+  // reste synchronisee mais n'est JAMAIS affichee en meme temps qu'elle.
   mgr.update(engine, {}, 1 / 60, C);
   const wheel = mgr._maskWheels[0];
-  assert.equal(wheel.group.visible, true, 'la roue 3D apparaît');
+  assert.equal(mgr.use2DMaskWheel, true, 'roue 2D activee par defaut');
+  assert.equal(wheel.group.visible, false, 'la roue 3D reste masquee pendant MASK_WHEEL');
+
+  // Reactivable pour le repli/debug : meme medaillon, meme synchro moteur
+  mgr.use2DMaskWheel = false;
+  mgr.update(engine, {}, 1 / 60, C);
+  assert.equal(wheel.group.visible, true, 'la roue 3D reapparait si la 2D est desactivee');
   assert.equal(wheel.rings.length, 4, 'un medaillon par masque');
   assert.equal(wheel.sel.visible, true, 'le masque visé est cerclé de blanc');
 
@@ -558,12 +682,13 @@ test('Integration moteur reel : la roue 3D et les impacts suivent une vraie sess
   }
   assert.equal(engine.phase, REAL_C.PHASE.FIGHT);
 
-  // Roue crantee reelle : les 4 medaillons doivent apparaitre puis disparaitre
+  // Roue reelle : la roue 2D grise du HUD prend le relais, la 3D reste masquee
   engine.step({ down: true, attackA: true }, emptyInput());
   mgr.ingestEvents(engine.events, REAL_C, chars);
   mgr.update(engine, actors, 1 / 60, REAL_C);
   assert.equal(engine.p1.state, REAL_C.STATE.MASK_WHEEL);
-  assert.equal(mgr._maskWheels[0].group.visible, true, 'roue 3D visible pendant MASK_WHEEL');
+  assert.equal(mgr.use2DMaskWheel, true, 'roue 2D du HUD activee par defaut');
+  assert.equal(mgr._maskWheels[0].group.visible, false, 'roue 3D masquee pendant MASK_WHEEL (roue 2D)');
 
   for (let i = 0; i < 6; i++) tick();
   mgr.ingestEvents(engine.events, REAL_C, chars);

@@ -245,21 +245,32 @@ test('FX 3D de Yu : sens vertical, roue cardinale, mirage indiscernable, entites
   assert.match(fxSrc, /key === NORMAL_MASK \? null : this\.arrowTemplates/, 'fleche neutre procedurale');
 });
 
-test('vrm_stage : style normal sans masque, masque solidaire de la tete, fleche encochee sur la corde', () => {
+test('vrm_stage : style normal sans masque, masque aligne sur le repere de l os head, fleche encochee sur la corde', () => {
   // 5. Sans masque (yuMask < 0) : style neutre, mais init constructeur toujours 'bear'
   assert.match(vrmStageSrc, /const mask = wornMask \? masks\[maskIndex\] : 'normal'/, 'style normal sans masque');
   assert.match(vrmStageSrc, /applyBowMask\(this\.bowProp, mask\)/, "l'arc suit le masque resolu");
   assert.match(vrmStageSrc, /createBowProp\('bear'\)/, "initialisation constructeur en 'bear'");
 
-  // Masque solidaire de la tete : position ET orientation reelles de l'os head
+  // Masque aligne DIRECTEMENT dans le repere reel de l'os head : plus d'annulation
+  // du yaw du pivot (l'ancien bug posait le masque sur la joue, face camera)
+  assert.ok(
+    !vrmStageSrc.includes('-this.currentYaw + facing'),
+    "l'annulation du yaw du pivot (-this.currentYaw) est supprimee"
+  );
   assert.match(vrmStageSrc, /headBone\.getWorldQuaternion\(this\._tmpHeadQuat\)/, 'orientation reelle de la tete');
   assert.match(
     vrmStageSrc,
     /this\.pivot\.getWorldQuaternion\(this\._tmpPivotQuat\)\.invert\(\)/,
     'orientation convertie dans le repere du pivot'
   );
-  assert.match(vrmStageSrc, /_captureHeadRestQuat\(\)/, 'pose de repos de la tete memorisee');
+  assert.match(
+    vrmStageSrc,
+    /this\._tmpHeadQuat\.premultiply\(this\._tmpPivotQuat\)/,
+    'le quaternion du masque EST le repere de l os head dans le pivot'
+  );
   assert.match(vrmStageSrc, /headBone\.getWorldPosition\(this\._tmpMaskPos\)/, 'position reelle de la tete');
+  assert.match(vrmStageSrc, /YU_MASK_FACE_FWD_M/, 'decalage avant vers le visage (axe +Z local de la tete)');
+  assert.match(vrmStageSrc, /YU_MASK_FACE_UP_M/, 'decalage haut vers le nez/les yeux (axe +Y local de la tete)');
 
   // 6. Fleche encochee pendant l'armement, entre les mains, teintee selon le masque
   assert.match(vrmStageSrc, /this\.nockedArrowProp = this\._yuFx3d/, 'prop de fleche encochee cree');
@@ -273,9 +284,76 @@ test('vrm_stage : style normal sans masque, masque solidaire de la tete, fleche 
   );
 });
 
-test('Cache-busting 3D a jour : yu_fx3d.mjs?v=4 dans vrm_stage, vrm_stage.mjs?v=10 dans index.html', () => {
-  assert.match(vrmStageSrc, /from '\.\/yu_fx3d\.mjs\?v=4'/, 'version de yu_fx3d.mjs incrementee');
-  assert.ok(!vrmStageSrc.includes("yu_fx3d.mjs?v=3"), 'ancienne version de yu_fx3d.mjs supprimee');
+test('Cache-busting 3D a jour : yu_fx3d.mjs?v=5 dans vrm_stage, vrm_stage.mjs?v=13 dans index.html', () => {
+  assert.match(vrmStageSrc, /from '\.\/yu_fx3d\.mjs\?v=5'/, 'version de yu_fx3d.mjs incrementee');
+  assert.ok(!vrmStageSrc.includes("yu_fx3d.mjs?v=4"), 'ancienne version de yu_fx3d.mjs supprimee');
   const vrmVersion = Number((indexHtml.match(/src\/vrm_stage\.mjs\?v=(\d+)/) || [])[1]);
-  assert.ok(vrmVersion >= 10, `version de vrm_stage.mjs a incrementer (actuelle: ${vrmVersion})`);
+  assert.ok(vrmVersion >= 13, `version de vrm_stage.mjs a incrementer (actuelle: ${vrmVersion})`);
+});
+
+test('Lot B : yu_masks.glb charge au boot et passe au moteur FX de Yu', () => {
+  assert.match(vrmStageSrc, /YU_MASKS_PATH = 'assets\/models\/yu_masks\.glb'/, 'chemin des masques declare');
+  assert.match(vrmStageSrc, /loadAsync\(YU_MASKS_PATH\)/, 'GLB des masques telecharge au boot');
+  assert.match(vrmStageSrc, /yu_masks\.glb indisponible, masques proceduraux/, 'repli propre si le GLB manque');
+  assert.match(
+    vrmStageSrc,
+    /new YuFX3DManager\(this\.scene, yuBowGltf, yuArrowGltf, yuMasksGltf\)/,
+    'le GLB des masques est le 4e argument du constructeur'
+  );
+
+  const fxSrc = fs.readFileSync(path.join(ROOT, 'src', 'yu_fx3d.mjs'), 'utf8');
+  assert.match(fxSrc, /const MASK_MESH_RE = \/\^Mask_\(bear\|wolf\|eagle\|fox\)_\//, 'regex des meshes de masques');
+  assert.match(
+    fxSrc,
+    /this\.maskTemplates = this\._extractMaskGroups\(masksGltf, MASK_MESH_RE\)/,
+    'extraction des groupes de masques Blender'
+  );
+  assert.match(fxSrc, /holder\.add\(template\.clone\(true\)\)/, 'le vrai mesh Blender dans _fillMaskHolder');
+  assert.match(fxSrc, /maskReady/, 'drapeau de disponibilite des masques');
+  // Le repli procedural reste une coque galbee concave, pas une boule pleine
+  assert.match(fxSrc, /SphereGeometry\(1, 22, 12, 0, Math\.PI \* 2, 0, Math\.PI \/ 2\)/, 'repli = calotte hemisphere avant');
+  assert.match(fxSrc, /shellGeo\.rotateX\(Math\.PI \/ 2\)/, 'coque orientee face +Z');
+});
+
+test('Lot B : roue radiale 2D grise en 4 quartiers dans le HUD, roue 3D masquee', () => {
+  const hudSrc = fs.readFileSync(path.join(ROOT, 'src', 'hud.js'), 'utf8');
+  assert.match(hudSrc, /function drawYuMaskWheel\(ctx, engine\)/, 'fonction dediee dans le HUD');
+  assert.match(hudSrc, /'rgba\(55, 65, 81, 0\.9\)'/, 'disque gris translucide');
+  assert.match(hudSrc, /drawYuMaskWheel/, 'exportee par SF.HUD');
+  assert.match(hudSrc, /f\.y - 115/, 'centree sur le buste de Yu');
+  assert.match(hudSrc, /const R = 62/, 'rayon ~62 px');
+  assert.match(hudSrc, /-Math\.PI \/ 4, Math\.PI \/ 4/, 'diagonales nettes a 45 degres et 135 degres');
+  assert.match(hudSrc, /#ef4444/, 'croix rouge sur un masque brise');
+  assert.match(hudSrc, /'rgba\(2, 6, 12, 0\.55\)'/, 'quartier brise tres assombri');
+  assert.match(hudSrc, /'rgba\(255, 255, 255, 0\.7\)'/, 'anneau discret sur le masque porte');
+
+  // Appel en espace monde juste avant drawDebugOverlay, uniquement pour Yu
+  assert.match(
+    rendererSrc,
+    /HUD\.drawYuMaskWheel\(ctx, engine\);/,
+    'renderer appelle la roue 2D des masques'
+  );
+  const wheelCall = rendererSrc.indexOf('HUD.drawYuMaskWheel(ctx, engine);');
+  const debugCall = rendererSrc.indexOf('HUD.drawDebugOverlay(ctx, engine);');
+  assert.ok(wheelCall > 0 && debugCall > wheelCall, 'la roue est dessinee avant l overlay de debug');
+
+  // La vieille roue 3D flottante est masquee quand la roue 2D est utilisee
+  const fxSrc = fs.readFileSync(path.join(ROOT, 'src', 'yu_fx3d.mjs'), 'utf8');
+  assert.match(fxSrc, /this\.use2DMaskWheel = true/, 'roue 2D activee par defaut');
+  assert.match(
+    fxSrc,
+    /wheel\.group\.visible = show && !this\.use2DMaskWheel/,
+    'roue 3D jamais affichee en meme temps que la roue 2D'
+  );
+});
+
+test('Lot B : marque au sol d Oeil de l Aigle (sceau runique blanc contractant)', () => {
+  const fxSrc = fs.readFileSync(path.join(ROOT, 'src', 'yu_fx3d.mjs'), 'utf8');
+  assert.match(fxSrc, /_initEagleMarks\(\) \{/, 'pool de sceaux pre-alloue');
+  assert.match(fxSrc, /this\._syncEagleMarks\(engine, C\);/, 'appelee depuis update()');
+  assert.match(fxSrc, /C && C\.YU_EAGLE_MARK_DELAY_FRAMES\) \|\| 48/, 'compte a rebours des 48 frames');
+  assert.match(fxSrc, /1\.2 - 0\.6 \* p/, 'le sceau se contracte pendant le compte a rebours');
+  assert.match(fxSrc, /0\.28 \+ 0\.72 \* p/, 'il brille de plus en plus fort');
+  assert.match(fxSrc, /case 'yu_eagle_mark_spawn':/, 'burst blanc a la pose de la marque');
+  assert.match(fxSrc, /case 'yu_eagle_mark_strike':/, 'burst blanc a la chute des fleches');
 });

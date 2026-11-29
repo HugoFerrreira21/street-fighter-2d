@@ -74,14 +74,14 @@
     YU_MASKS: ['bear', 'wolf', 'eagle', 'fox'],
     YU_MASK_NAMES: { bear: 'Ours', wolf: 'Loup', eagle: 'Aigle', fox: 'Renard' },
     // Couleurs officielles du set : Ours marron, Loup noir/gris, Aigle blanc, Renard orange
-    YU_MASK_COLORS: { bear: '#b45309', wolf: '#4b5563', eagle: '#f8fafc', fox: '#f97316' },
+    // normal = flèches tirées sans masque porté (bois neutre)
+    YU_MASK_COLORS: { normal: '#e2e8f0', bear: '#b45309', wolf: '#4b5563', eagle: '#f8fafc', fox: '#f97316' },
     YU_MASK_DURATION_FRAMES: 300, // 5 s portés avant que le masque ne se brise
     YU_MASK_WHEEL_FRAMES: 150, // Durée d'ouverture de la roue crantée (Normal Bas) : 2,5 s pour viser
     YU_MASK_WHEEL_HOLD_FRAME: 12, // Une direction MAINTENUE 0,2 s valide le masque (le Bas sert à ouvrir)
     YU_MASK_WHEEL_LOCK_FRAMES: 8, // Après validation, on avale les entrées pour ne pas sauter/marcher
     YU_MASK_WHEEL_SLOTS: { up: 0, right: 1, down: 2, left: 3 }, // direction -> index de masque
     YU_HEAVY_ARROW_RECHARGE_FRAMES: 540, // 9 s (flèche lourde de l'Ours, visible dans le dos)
-    YU_WOLF_SLOW_FRAMES: 90, // 1.5 s de ralentissement appliqué par le masque Loup
     YU_FOX_DECOY_FRAMES: 180, // 3 s : clone leurre immobile
     YU_FOX_CLONE_FRAMES: 42, // Durée du clone laissé par la feinte dans le dos
     YU_FOX_GHOST_FRAMES: 300, // 5 s : double fantomatique qui tire en rafale

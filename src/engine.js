@@ -16,6 +16,33 @@
 
   const { STATE, PHASE } = C;
 
+  /**
+   * Coup dédié aux flèches du Double Fantomatique (Renard Haut) : vrais dégâts
+   * et hitstun normal. Vit volontairement hors du registre MOVES : ce coup
+   * n'est jamais déclenché par une entrée joueur, il n'a donc ni clip 3D ni
+   * entrée dans MOVE_CLIP_MAP (les tests wiring comptent 33 coups jouables).
+   * Le stun de 1,5 s du double est appliqué UNE fois par invocation par le
+   * moteur (flag yuGhostStunUsed), jamais par cette frame data.
+   */
+  const YU_FOX_GHOST_SHOT_MOVE = {
+    id: 'yu_fox_ghost_shot',
+    name: 'Flèche Fantôme',
+    category: 'special',
+    hitLevel: 'mid',
+    damage: 16,
+    chipDamage: 2,
+    hitstun: 14,
+    blockstun: 8,
+    hitstop: 4,
+    knockdown: false,
+    pushbackHit: 3,
+    pushbackBlock: 3,
+    meterGainHit: 0,
+    meterGainBlock: 0,
+    meterGainWhiff: 0,
+    cancelable: false,
+  };
+
   function emptyInput() {
     return {
       left: false,
@@ -116,12 +143,12 @@
       yuSuperTimer: f.yuSuperTimer,
       yuGhostTimer: f.yuGhostTimer,
       yuGhostShot: f.yuGhostShot,
+      yuGhostStunUsed: Boolean(f.yuGhostStunUsed),
       yuDecoy: f.yuDecoy ? { x: f.yuDecoy.x, y: f.yuDecoy.y, framesLeft: f.yuDecoy.framesLeft } : null,
       yuClone: f.yuClone
         ? { x: f.yuClone.x, y: f.yuClone.y, framesLeft: f.yuClone.framesLeft, shotIn: f.yuClone.shotIn }
         : null,
       yuPassThrough: f.yuPassThrough,
-      yuSlowFrames: f.yuSlowFrames,
       currentMoveId: f.currentMove ? f.currentMove.id : null,
       gatlingChain: f.gatlingChain,
       moveHasHit: f.moveHasHit,
@@ -232,12 +259,12 @@
     target.yuSuperTimer = snap.yuSuperTimer || 0;
     target.yuGhostTimer = snap.yuGhostTimer || 0;
     target.yuGhostShot = snap.yuGhostShot || 0;
+    target.yuGhostStunUsed = Boolean(snap.yuGhostStunUsed);
     target.yuDecoy = snap.yuDecoy ? { x: snap.yuDecoy.x, y: snap.yuDecoy.y, framesLeft: snap.yuDecoy.framesLeft } : null;
     target.yuClone = snap.yuClone
       ? { x: snap.yuClone.x, y: snap.yuClone.y, framesLeft: snap.yuClone.framesLeft, shotIn: snap.yuClone.shotIn }
       : null;
     target.yuPassThrough = snap.yuPassThrough || 0;
-    target.yuSlowFrames = snap.yuSlowFrames || 0;
     target.currentMove = snap.currentMoveId ? (MOVES[snap.currentMoveId] || null) : null;
     target.gatlingChain = snap.gatlingChain;
     target.moveHasHit = snap.moveHasHit;
@@ -376,10 +403,10 @@
       yuSuperTimer: 0, // Pluie des 4 Masques en cours
       yuGhostTimer: 0, // double fantomatique (Renard haut)
       yuGhostShot: 0,
+      yuGhostStunUsed: false, // stun 1,5 s du double : appliqué une seule fois par invocation
       yuDecoy: null, // clone leurre immobile (Renard bas)
       yuClone: null, // clone de la feinte dans le dos (Renard cote)
       yuPassThrough: 0, // frames de traversee de l'adversaire (cross-up)
-      yuSlowFrames: 0, // Ralentissement applique par le masque Loup
 
       currentMove: null,
       gatlingChain: 0,
@@ -796,8 +823,10 @@
         const kind = move.spawnsProjectile.kind;
         if (kind === 'blade_boomerang' || kind === 'blade_homing') {
           if (this.hasActiveProjectileKind(f.id, kind)) return false;
-        } else if (kind === 'arrow_thin' || kind === 'arrow_mirage' || kind === 'arrow_rain') {
-          // Volées multiples : on autorise plusieurs projectiles simultanés de Yu
+        } else if (typeof kind === 'string' && kind.startsWith('arrow')) {
+          // Toutes les flèches de Yu peuvent coexister : gatling libre
+          // (yu_neutral_1 -> 2 -> 3), tirs en rafale et spéciaux/Super en même
+          // temps que la Pluie des 4 Masques tourne (4,5 s).
         } else if (this.hasActiveProjectile(f.id)) {
           return false;
         }
@@ -936,7 +965,18 @@
       const cfg = m.spawnsProjectile || {};
       const masks = C.YU_MASKS || ['bear', 'wolf', 'eagle', 'fox'];
       const maskColors = C.YU_MASK_COLORS || {};
-      const mask = f.yuMask >= 0 ? masks[f.yuMask] : cfg.mask || 'bear';
+      // Sans masque porté : flèche neutre "normal" (bois), sauf masque forcé par le coup
+      const mask =
+        f.yuMask >= 0
+          ? masks[f.yuMask]
+          : m.maskIndex !== undefined && m.maskIndex >= 0
+            ? masks[m.maskIndex]
+            : 'normal';
+      // Tir Mirage (Renard) : la position de la VRAIE flèche tourne de façon
+      // déterministe entre les hauteurs (rollback-safe, aucun Math.random)
+      // pour créer un vrai mix-up haut/milieu/bas lisible par l'adversaire.
+      const mirageCount = cfg.miragePick || 0;
+      const mirageReal = mirageCount > 0 ? (this.frame + f.stateFrame) % mirageCount : -1;
       const shots = Array.isArray(cfg.shots) && cfg.shots.length ? cfg.shots : [{}];
       let fired = 0;
 
@@ -950,6 +990,8 @@
         const spawnX = f.x + f.facing * offsetX;
         const spawnY = f.y + offsetY;
         const homing = shot.homing || cfg.homing || null;
+        // Mirage : seul le slot désigné par mirageReal est réel, les autres sont des illusions
+        const isIllusion = mirageCount > 0 ? s !== mirageReal : Boolean(shot.illusion);
 
         const projectile = {
           id: `${f.id}_${this.frame}_yu${s}`,
@@ -981,7 +1023,7 @@
           spinAngle: 0,
           returnedHitDone: false,
           duoBoosted: false,
-          isIllusion: Boolean(shot.illusion),
+          isIllusion,
           heavy: shot.heavy || cfg.heavy || 1,
           gravity: shot.gravity !== undefined ? shot.gravity : cfg.gravity || 0,
           gravityDelay: cfg.gravityDelay || 0,
@@ -1084,7 +1126,9 @@
       const maskColors = C.YU_MASK_COLORS || {};
       const dir = target && target.x < owner.x ? -1 : 1;
       const ghostX = owner.x - owner.facing * 54;
-      const move = MOVES['yu_fox_up'] || MOVES['yu_fox_neutral'];
+      // Coup dédié : vrais dégâts (~16) et hitstun normal — le stun de 1,5 s
+      // n'est appliqué qu'une fois par invocation via yuGhostStunUsed
+      const move = YU_FOX_GHOST_SHOT_MOVE;
       const dx = target ? target.x - ghostX : dir * 200;
       const dy = target ? target.y - 96 - (owner.y - 150) : 0;
       const len = Math.hypot(dx, dy) || 1;
@@ -1101,6 +1145,7 @@
         height: 8,
         facing: dx >= 0 ? 1 : -1,
         move,
+        ghostShot: true,
         hitsRemaining: 1,
         hitCooldown: 0,
         lifetime: 90,
@@ -1611,7 +1656,6 @@
       if (f.yuSuperTimer > 0) f.yuSuperTimer--;
       if (f.yuGhostTimer > 0) f.yuGhostTimer--;
       if (f.yuPassThrough > 0) f.yuPassThrough--;
-      if (f.yuSlowFrames > 0) f.yuSlowFrames--;
       if (f.spotlightAnchor) {
         f.spotlightAnchor.life--;
         if (f.spotlightAnchor.life <= 0) f.spotlightAnchor = null;
@@ -1859,7 +1903,12 @@
             y: anchorY,
           });
         } else if (m.takeoffFrame && f.stateFrame === m.takeoffFrame) {
-          f.vx = f.facing * m.selfVelX;
+          // Bond directionnel (Bond du Loup) : si le joueur maintient la
+          // direction arrière, le bond part en arrière ; la flèche est quand
+          // même tirée vers l'adversaire (spawn sur f.facing, inchangé).
+          const backHeld = f.facing === 1 ? input.left : input.right;
+          const takeoffDir = m.backTakeoff && backHeld ? -1 : 1;
+          f.vx = f.facing * takeoffDir * m.selfVelX;
           f.vy = m.selfVelY;
           f.grounded = false;
         }
@@ -2178,10 +2227,11 @@
               facing: f.facing,
             });
           }
-          // Double fantomatique : rafales pendant 5 s + stun de 1,5 s
+          // Double fantomatique : rafales pendant 5 s + stun de 1,5 s (une seule fois)
           if (m.spawnsGhost) {
             f.yuGhostTimer = m.spawnsGhost.frames || C.YU_FOX_GHOST_FRAMES || 300;
             f.yuGhostShot = m.spawnsGhost.interval || C.YU_FOX_GHOST_INTERVAL || 20;
+            f.yuGhostStunUsed = false; // le stun ne s'appliquera qu'à la 1re flèche qui touche
             this.events.push({
               type: 'yu_ghost_spawn',
               ownerId: f.id,
@@ -2314,8 +2364,6 @@
 
         // Course fluide avec acceleration, inertie et derapage (skid) + buff vitesse Charles (+20%)
         let speedMult = f.charId === 'charlotte' && f.doubleTimer > 0 ? (C.CHARLOTTE_BUFF_SPEED_MULT || 1.2) : 1.0;
-        // Ralentissement Masque Loup de Yu (-50% vitesse)
-        if (f.yuSlowFrames > 0) speedMult *= 0.5;
         const forward = f.facing === 1 ? input.right : input.left;
         const back = f.facing === 1 ? input.left : input.right;
         if (forward && !back) {
@@ -2405,6 +2453,18 @@
       }
 
       if (justPressed.special) {
+        // Yu : un Spécial tenté sans masque porté échoue avec un feedback
+        // explicite (yu_mask_needed) au lieu d'un échec silencieux
+        if (
+          f.charId === 'yu' &&
+          !(f.yuMask >= 0) &&
+          !spUp &&
+          !spDown &&
+          !spSide &&
+          !spNeutral
+        ) {
+          this.events.push({ type: 'yu_mask_needed', ownerId: f.id, x: f.x, y: f.y - 112 });
+        }
         const back = f.facing === 1 ? input.left : input.right;
         const holdingSide = input.left || input.right;
         if (input.up && spUp) {
@@ -2919,6 +2979,23 @@
           if (p.antiair && !defender.grounded) {
             hitMove = Object.assign({}, hitMove, { knockdown: true, slamDown: true, launchVy: -5 });
           }
+          // Double Fantomatique (Renard) : le stun de 1,5 s ne s'applique qu'à
+          // la PREMIÈRE flèche fantôme qui touche, jamais en boucle infinie
+          if (
+            p.ghostShot &&
+            !attacker.yuGhostStunUsed &&
+            !this._canBlock(defender, defInput, hitMove.hitLevel || 'mid')
+          ) {
+            hitMove = Object.assign({}, hitMove, { hitstun: C.YU_FOX_STUN_FRAMES || 90 });
+            attacker.yuGhostStunUsed = true;
+            this.events.push({
+              type: 'yu_ghost_stun',
+              ownerId: attacker.id,
+              defenderId: defender.id,
+              x: p.x,
+              y: p.y,
+            });
+          }
 
           if (hitsCharlotteAnchor) {
             this._returnControlToCharlotte(defender, true);
@@ -2932,17 +3009,6 @@
             this._applyHit(attacker, defender, hitMove, emptyInput(), p.x, p.y, true);
           } else {
             this._applyHit(attacker, defender, hitMove, defInput, p.x, p.y, true);
-          }
-
-          // Masque Loup de Yu : applique un ralentissement à la cible (même si bloqué = chip damage)
-          if (p.yuMask === 'wolf') {
-            defender.yuSlowFrames = C.YU_WOLF_SLOW_FRAMES || 90;
-            this.events.push({
-              type: 'yu_slow',
-              x: defender.x,
-              y: defender.y - 100,
-              defenderId: defender.id,
-            });
           }
 
           p.hitsRemaining--;

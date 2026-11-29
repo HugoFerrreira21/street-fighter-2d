@@ -317,6 +317,28 @@ test('Yu masque: sans masque porté, les 4 Spéciaux sont indisponibles', () => 
   }
 });
 
+test('Yu masque: sans masque, les flèches sont neutres et un Spécial tenté émet yu_mask_needed', () => {
+  // Flèches sans masque : yuMask "normal", couleur bois neutre (pas "bear")
+  const engine = newFight();
+  step1(engine, { attackA: true });
+  run(engine, MOVES.yu_neutral_1.startup + 1);
+  const arrow = yuArrows(engine)[0];
+  assert.ok(arrow, 'la flèche neutre part sans masque');
+  assert.equal(arrow.yuMask, 'normal', 'masque neutre, pas "bear"');
+  assert.equal(arrow.color, '#e2e8f0', 'couleur bois/neutre de la flèche sans masque');
+
+  // Spécial tenté sans masque : feedback explicite au lieu d'un échec silencieux
+  const engine2 = newFight();
+  engine2.events.length = 0;
+  step1(engine2, { special: true });
+  assert.ok(
+    eventsOf(engine2, 'yu_mask_needed').length > 0,
+    'la tentative de Spécial sans masque émet yu_mask_needed'
+  );
+  assert.notEqual(engine2.p1.state, STATE.ATTACK, 'aucun spécial ne part');
+  assert.equal(engine2.p1.yuMask, -1, 'aucun masque n\'est équipé à la place');
+});
+
 // ===========================================================================
 // MASQUE OURS (marron) — lourd, courte portée, gros recul
 // ===========================================================================
@@ -424,6 +446,40 @@ test('Yu Loup Côté: bond vif + tir en mouvement', () => {
   assert.ok(sawArrow(engine, 'arrow_thin'), 'une flèche part pendant le bond');
 });
 
+test('Yu Loup Côté: direction arrière maintenue → bond arrière, flèche vers l’adversaire', () => {
+  const engine = newFight();
+  equip(engine, 1);
+  step1(engine, { special: true, left: true }); // facing = 1, arrière = gauche
+  assert.equal(moveId(engine), 'yu_wolf_side');
+  run(engine, (MOVES.yu_wolf_side.takeoffFrame || 1) + 1, { left: true }); // arrière maintenu au takeoff
+  assert.ok(engine.p1.vx < 0, `le bond part en arrière (vx: ${engine.p1.vx})`);
+  assert.equal(engine.p1.grounded, false, 'le bond décolle Yu du sol');
+  run(engine, MOVES.yu_wolf_side.startup + 2, { left: true });
+  const arrow = yuArrows(engine).find((p) => p.kind === 'arrow_thin');
+  assert.ok(arrow, 'la flèche part quand même');
+  assert.ok(arrow.vx > 0, 'la flèche est tirée vers l’adversaire (facing inchangé)');
+});
+
+test('Yu Loup: plus de ralentissement yuSlowFrames (hors spec, le Loup reste vif)', () => {
+  const engine = newFight();
+  equip(engine, 1);
+  engine.p2.x = 330; // à portée du perce-bouclier
+  step1(engine, { special: true, down: true });
+  run(engine, MOVES.yu_wolf_down.startup + 40);
+  assert.ok(engine.p2.health < engine.p2.maxHealth, 'la flèche perce-bouclier touche');
+  assert.equal(engine.p2.yuSlowFrames, undefined, 'aucun ralentissement posé sur la cible');
+  assert.equal(eventsOf(engine, 'yu_slow').length, 0, 'plus d’événement yu_slow');
+
+  // La mécanique est retirée du moteur : plus aucune trace de yuSlowFrames
+  // (assertion textuelle, pattern des tests du projet sur les sources)
+  const engineSrc = require('node:fs').readFileSync(
+    require('node:path').join(__dirname, '..', 'src', 'engine.js'),
+    'utf8'
+  );
+  assert.ok(!/\byuSlowFrames\b/.test(engineSrc), 'engine.js ne référence plus yuSlowFrames');
+  assert.ok(!/YU_WOLF_SLOW_FRAMES/.test(engineSrc), 'engine.js ne référence plus YU_WOLF_SLOW_FRAMES');
+});
+
 test('Yu Loup Bas: flèche perce-bouclier (anti-garde)', () => {
   const engine = newFight();
   equip(engine, 1);
@@ -518,6 +574,30 @@ test('Yu Renard Neutre: tir mirage = 1 vraie flèche + 2 illusions à deux haute
   assert.ok(ys.size >= 3, 'les 3 flèches arrivent à trois hauteurs différentes');
 });
 
+test('Yu Renard Neutre: la vraie flèche du mirage change de hauteur (mix-up déterministe)', () => {
+  // La VRAIE flèche tourne entre haut (-142), milieu (-92) et bas (-48) selon
+  // la frame de tir : vrai mix-up lisible, déterministe (rollback-safe)
+  const heights = new Set();
+  for (let k = 0; k < 6; k++) {
+    const engine = newFight();
+    equip(engine, 3);
+    run(engine, k); // décale la frame de tir
+    step1(engine, { special: true });
+    run(engine, MOVES.yu_fox_neutral.startup + 1);
+    for (const p of yuArrows(engine)) {
+      if (p.kind === 'arrow_mirage' && !p.isIllusion) heights.add(Math.round(p.originY));
+    }
+  }
+  assert.ok(heights.size >= 2, `la vraie flèche doit varier de hauteur (vu: ${[...heights].join(', ')})`);
+  for (const y of heights) {
+    const rel = y - C.GROUND_Y; // hauteur relative au sol : -142 / -92 / -48
+    assert.ok(
+      Math.abs(rel + 142) <= 1 || Math.abs(rel + 92) <= 1 || Math.abs(rel + 48) <= 1,
+      `hauteur ${rel} hors des 3 hauteurs de la spec`
+    );
+  }
+});
+
 test('Yu Renard Côté: feinte dans le dos (traversée + clone)', () => {
   const engine = newFight();
   equip(engine, 3);
@@ -545,6 +625,11 @@ test('Yu Renard Bas: clone leurre immobile ~3 s qui riposte s’il est frappé',
 
   assert.ok(engine.p1.yuDecoy, 'un leurre est posé devant Yu');
   assert.ok(engine.p1.yuDecoy.framesLeft >= C.YU_FOX_DECOY_FRAMES - 5, 'le leurre tient ~3 s');
+  assert.equal(
+    engine.projectiles.filter((p) => p.ownerId === engine.p1.id).length,
+    0,
+    'poser le leurre ne tire AUCUNE flèche immédiate'
+  );
 
   // L'adversaire vient frapper le leurre : il disparaît en tirant à bout portant
   engine.p1.yuDecoy.x = engine.p2.x - 40;
@@ -555,7 +640,13 @@ test('Yu Renard Bas: clone leurre immobile ~3 s qui riposte s’il est frappé',
   }
   assert.equal(engine.p1.yuDecoy, null, 'le leurre disparaît quand il est frappé');
   assert.ok(eventsOf(engine, 'yu_decoy_burst').length > 0, 'le leurre riposte');
-  assert.ok(yuArrows(engine).length > 0, 'la riposte est une flèche');
+  // À bout portant, la flèche de riposte touche l'agresseur dans la même frame :
+  // la trace durable est l'événement de tir du clone + les dégâts sur l'agresseur
+  assert.ok(
+    eventsOf(engine, 'arrow_shot').some((e) => e.fromClone),
+    'le leurre a bien tiré sa flèche de riposte'
+  );
+  assert.ok(engine.p2.health < engine.p2.maxHealth, 'la riposte touche à bout portant');
 });
 
 test('Yu Renard Haut: double fantomatique 5 s qui tire en rafale + stun 1,5 s', () => {
@@ -575,6 +666,44 @@ test('Yu Renard Haut: double fantomatique 5 s qui tire en rafale + stun 1,5 s', 
   run(engine, 60);
   assert.ok(yuArrows(engine).length > before, 'le double tire en rafale');
   assert.equal(MOVES.yu_fox_up.hitstun, C.YU_FOX_STUN_FRAMES, 'le coup applique 1,5 s de stun');
+});
+
+test('Yu Renard Haut: flèches du double = move dédié ~16 dégâts, stun 1,5 s UNE seule fois', () => {
+  assert.equal(MOVES.yu_fox_up.hitbox, null, 'plus de hitbox géante invisible sur yu_fox_up');
+
+  // Les flèches fantômes portent le move dédié yu_fox_ghost_shot (registre
+  // interne du moteur : hors MOVES, donc sans clip 3D ni entrée joueur)
+  const engine = newFight();
+  equip(engine, 3);
+  engine.p2.x = 420; // à portée du double
+  step1(engine, { special: true, up: true });
+  run(engine, MOVES.yu_fox_up.startup + 1);
+  let ghost = null;
+  for (let i = 0; i < 60 && !ghost; i++) {
+    step1(engine);
+    ghost = yuArrows(engine).find((p) => p.ghostShot);
+  }
+  assert.ok(ghost, 'une flèche fantôme est en vol');
+  assert.equal(ghost.move.id, 'yu_fox_ghost_shot', 'move dédié du double fantomatique');
+  assert.ok(ghost.move.damage >= 14 && ghost.move.damage <= 18, 'vrais dégâts (~16)');
+  assert.ok(ghost.move.hitstun <= 20, 'hitstun normal, pas de stun 1,5 s par flèche');
+
+  // Le stun de 1,5 s ne s'applique qu'à la PREMIÈRE touche : jamais de stunlock infini
+  let stunEvents = 0;
+  let longestRun = 0;
+  let currentRun = 0;
+  for (let i = 0; i < 340; i++) {
+    step1(engine);
+    stunEvents += engine.events.filter((e) => e.type === 'yu_ghost_stun').length;
+    if (engine.p2.state === STATE.HITSTUN) {
+      currentRun++;
+      if (currentRun > longestRun) longestRun = currentRun;
+    } else {
+      currentRun = 0;
+    }
+  }
+  assert.equal(stunEvents, 1, 'le stun de 1,5 s est posé exactement une fois');
+  assert.ok(longestRun <= 92, `pas de stunlock infini (plus long stun continu: ${longestRun}f)`);
 });
 
 // ===========================================================================
@@ -620,6 +749,33 @@ test('Yu Super: flash + invincibilité, 4 vagues successives, Yu garde le contr�
   assert.equal(moveId(engine2), 'yu_neutral_1', 'Yu attaque normalement pendant la pluie');
 });
 
+test('Yu Super: les Spéciaux restent disponibles pendant la Pluie des 4 Masques (4,5 s)', () => {
+  const engine = newFight();
+  equip(engine, 2); // Aigle
+  engine.p1.meter = C.MAX_METER;
+  step1(engine, { super: true });
+  run(engine, 60); // la pluie tourne : des arrow_super_wave sont en vol
+  assert.ok(engine.p1.yuSuperTimer > 0, 'la pluie est active');
+  assert.ok(engine.projectiles.length > 0, 'des vagues sont en vol');
+
+  step1(engine, { special: true }); // flèche guidée pendant le Super
+  assert.equal(moveId(engine), 'yu_eagle_neutral', 'le Spécial part même avec des flèches en vol');
+
+  // Et le gatling neutre 1 -> 2 -> 3 s'enchaîne librement, flèches cumulées
+  const engine2 = newFight();
+  const chain = [];
+  for (let i = 0; i < 90; i++) {
+    step1(engine2, i % 2 === 0 ? { attackA: true } : {});
+    const id = moveId(engine2);
+    if (id && chain[chain.length - 1] !== id) chain.push(id);
+  }
+  assert.deepEqual(
+    chain.slice(0, 3),
+    ['yu_neutral_1', 'yu_neutral_2', 'yu_neutral_3'],
+    `chaîne jouée: ${chain.join(' → ')}`
+  );
+});
+
 // ===========================================================================
 // Rollback / réseau
 // ===========================================================================
@@ -633,6 +789,7 @@ test('Yu: saveState/loadState préserve masques, recharge, entités et super', (
   engine.p1.yuSuperTimer = 88;
   engine.p1.yuGhostTimer = 44;
   engine.p1.yuGhostShot = 7;
+  engine.p1.yuGhostStunUsed = true;
   engine.p1.yuDecoy = { x: 420, y: C.GROUND_Y, framesLeft: 100 };
   engine.p1.yuClone = { x: 380, y: C.GROUND_Y, framesLeft: 12, shotIn: 4 };
   engine.p1.yuPassThrough = 9;
@@ -647,6 +804,7 @@ test('Yu: saveState/loadState préserve masques, recharge, entités et super', (
   engine.p1.yuSuperTimer = 0;
   engine.p1.yuGhostTimer = 0;
   engine.p1.yuGhostShot = 0;
+  engine.p1.yuGhostStunUsed = false;
   engine.p1.yuDecoy = null;
   engine.p1.yuClone = null;
   engine.p1.yuPassThrough = 0;
@@ -661,6 +819,7 @@ test('Yu: saveState/loadState préserve masques, recharge, entités et super', (
   assert.equal(engine.p1.yuSuperTimer, 88);
   assert.equal(engine.p1.yuGhostTimer, 44);
   assert.equal(engine.p1.yuGhostShot, 7);
+  assert.equal(engine.p1.yuGhostStunUsed, true, 'le flag de stun unique survit au rollback');
   assert.deepEqual(engine.p1.yuDecoy, { x: 420, y: C.GROUND_Y, framesLeft: 100 });
   assert.deepEqual(engine.p1.yuClone, { x: 380, y: C.GROUND_Y, framesLeft: 12, shotIn: 4 });
   assert.equal(engine.p1.yuPassThrough, 9);

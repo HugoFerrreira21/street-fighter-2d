@@ -585,6 +585,7 @@
       takeoffFrame: 1,
       selfVelX: 15,
       selfVelY: -8.5,
+      backTakeoff: true, // direction arrière maintenue -> bond arrière, flèche vers l'adversaire
       bowVisual: { drawLength: 34, arrowCharge: 0.25, rapid: true },
       spawnsProjectile: yuShot({
         kind: 'arrow_thin',
@@ -796,10 +797,11 @@
         offsetX: 46,
         offsetY: -92,
         lifetime: 110,
+        miragePick: 3, // le moteur désigne la VRAIE flèche de façon déterministe
         shots: [
-          { offsetY: -92, speed: 18 },
-          { offsetY: -142, speed: 18, illusion: true, width: 34 },
-          { offsetY: -48, speed: 18, illusion: true, width: 34 },
+          { offsetY: -142, speed: 18 }, // haute
+          { offsetY: -92, speed: 18 }, // milieu
+          { offsetY: -48, speed: 18 }, // basse
         ],
       }),
     }),
@@ -835,17 +837,10 @@
       hitstop: 6,
       pushbackHit: 5,
       hitLevel: 'high',
+      // Le leurre ne tire PAS à la pose : immobile ~3 s, il riposte uniquement
+      // s'il est frappé (le moteur gère la riposte à bout portant).
       placesDecoy: { frames: 180, offsetX: 74 },
       bowVisual: { drawLength: 40, arrowCharge: 0.3, mirage: true, decoy: true },
-      spawnsProjectile: yuShot({
-        kind: 'arrow_mirage',
-        speed: 15,
-        width: 34,
-        height: 8,
-        offsetX: 70,
-        offsetY: -92,
-        lifetime: 60,
-      }),
     }),
     yu_fox_up: yuMove({
       id: 'yu_fox_up',
@@ -863,7 +858,8 @@
       knockdown: false,
       spawnsGhost: { frames: 300, interval: 20 },
       bowVisual: { drawLength: 68, arrowCharge: 0.8, mirage: true, ghost: true },
-      hitbox: { offsetX: -30, offsetY: -150, width: 260, height: 150 },
+      // Aucune hitbox : le coup est une pure invocation du double fantomatique,
+      // les flèches du double portent leurs propres dégâts (yu_fox_ghost_shot).
     }),
 
     // =======================================================================

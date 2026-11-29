@@ -16,8 +16,14 @@ import * as THREE from 'three';
 const PIXELS_PER_METER = 114;
 
 const MASK_KEYS = ['bear', 'wolf', 'eagle', 'fox'];
-// Couleurs officielles du set : Ours marron, Loup noir/gris, Aigle blanc, Renard orange
+// Style neutre « sans masque » : aucune arme animale, hampe de bois naturel et
+// pointe acier (jamais le marron de l'Ours).
+const NORMAL_MASK = 'normal';
+const STYLE_KEYS = MASK_KEYS.concat(NORMAL_MASK);
+// Couleurs officielles du set : Ours marron, Loup noir/gris, Aigle blanc, Renard orange.
+// « normal » = acier clair des fleches tirees a mains nues.
 const MASK_COLORS = {
+  normal: 0xe2e8f0,
   bear: 0xb45309,
   wolf: 0x4b5563,
   eagle: 0xf8fafc,
@@ -40,6 +46,7 @@ const ARROW_LENGTH_M = 0.60;
  * lumineux. Le Loup est fin et nerveux, l'Ours massif, l'Aigle ailee, le Renard vif.
  */
 const ARROW_STYLE = {
+  normal: { scale: 1.0, trailWidth: 0.03 },
   bear: { scale: 1.22, trailWidth: 0.1 },
   wolf: { scale: 0.8, trailWidth: 0.028 },
   eagle: { scale: 0.93, trailWidth: 0.058 },
@@ -101,7 +108,7 @@ function defaultMaskForKind(kind) {
 }
 
 function maskOfProjectile(p) {
-  if (p && typeof p.yuMask === 'string' && MASK_KEYS.indexOf(p.yuMask) >= 0) {
+  if (p && typeof p.yuMask === 'string' && STYLE_KEYS.indexOf(p.yuMask) >= 0) {
     return p.yuMask;
   }
   return defaultMaskForKind(p && p.kind);
@@ -131,11 +138,15 @@ export class YuFX3DManager {
     this._sparkGeo = new THREE.TetrahedronGeometry(0.045);
     this._initBurstPool(28);
     this._initMaskWheelFx();
+    // Silhouettes 3D des 3 entites du masque Renard (clone / leurre / double) :
+    // tout est pre-alloue ici pour 2 joueurs, aucun objet cree en combat.
+    this._initFoxEntities();
 
     this._tmpVec = new THREE.Vector3();
     this._tmpQuat = new THREE.Quaternion();
     this._lastMaskByOwner = Object.create(null);
     this._wheelSpin = 0;
+    this._fxClock = 0;
   }
 
   // =========================================================================
@@ -191,16 +202,19 @@ export class YuFX3DManager {
    * poignee ramenee a l'origine du groupe (le comediens le place a la main).
    */
   createBowProp(mask = 'bear') {
+    const key = STYLE_KEYS.indexOf(mask) >= 0 ? mask : 'bear';
     const holder = new THREE.Group();
-    holder.name = `YuBowProp_${mask}`;
-    holder.userData.yuMask = mask;
-    this._fillBowHolder(holder, mask);
+    holder.name = `YuBowProp_${key}`;
+    holder.userData.yuMask = key;
+    this._fillBowHolder(holder, key);
     return holder;
   }
 
   _fillBowHolder(holder, mask) {
     while (holder.children.length) holder.remove(holder.children[0]);
-    const tpl = this.bowTemplates[mask] || this.bowTemplates.bear;
+    // « sans masque » : arc de bois neutre procedural, jamais la version Ours
+    const useTemplate = mask !== NORMAL_MASK;
+    const tpl = useTemplate ? this.bowTemplates[mask] || this.bowTemplates.bear : null;
     const arc = tpl ? tpl.clone(true) : this._buildProceduralBow(mask);
 
     // Repere Blender exporte en Y-up : l'axe long de l'arc est +Z et la courbure +X.
@@ -218,21 +232,23 @@ export class YuFX3DManager {
     holder.userData.arc = oriented;
   }
 
-  /** Echange le masque de l'arc (Ours -> Loup -> Aigle -> Renard) sans recreer le groupe. */
+  /** Echange le masque de l'arc (Ours -> Loup -> Aigle -> Renard, ou normal). */
   applyBowMask(holder, mask) {
     if (!holder) return;
-    const next = MASK_KEYS.indexOf(mask) >= 0 ? mask : 'bear';
+    const next = STYLE_KEYS.indexOf(mask) >= 0 ? mask : 'bear';
     if (holder.userData.yuMask === next && holder.userData.arc) return;
     this._fillBowHolder(holder, next);
   }
 
   createArrowProp(mask = 'bear') {
-    const tpl = this.arrowTemplates[mask] || this.arrowTemplates.bear;
+    const key = STYLE_KEYS.indexOf(mask) >= 0 ? mask : 'bear';
+    // « sans masque » : hampe de bois naturel + pointe acier, aucun mesh animal
+    const tpl = key === NORMAL_MASK ? null : this.arrowTemplates[key] || this.arrowTemplates.bear;
     const root = new THREE.Group();
-    root.name = `YuArrow_${mask}`;
+    root.name = `YuArrow_${key}`;
     const body = new THREE.Group();
-    body.add(tpl ? tpl.clone(true) : this._buildProceduralArrow(mask));
-    this._addArrowFletchings(body, mask);
+    body.add(tpl ? tpl.clone(true) : this._buildProceduralArrow(key));
+    this._addArrowFletchings(body, key);
     // Le GLB pointe vers -Z (pointe) : Ry(-90) l'aligne sur +X, direction de vol.
     body.rotation.y = -Math.PI / 2;
     root.add(body);
@@ -546,6 +562,18 @@ export class YuFX3DManager {
           });
           break;
         }
+        case 'yu_mask_needed': {
+          // Special tente sans masque : petit flash de rappel sur Yu (aucun FX lourd)
+          this._spawnBurst(ev.x, ev.y, C, NORMAL_MASK, {
+            scale: 0.5,
+            life: 0.22,
+            expand: 1.6,
+            intensity: 0.5,
+            double: false,
+          });
+          this._spawnSparks(ev.x, ev.y, C, NORMAL_MASK, 3);
+          break;
+        }
         case 'yu_super_masks': {
           for (const mask of MASK_KEYS) {
             this._spawnBurst(ev.x, ev.y, C, mask, {
@@ -676,6 +704,18 @@ export class YuFX3DManager {
           this._spawnSparks(ev.x, ev.y, C, 'fox', 12);
           break;
         }
+        case 'yu_ghost_stun': {
+          // 1re fleche du Double Fantomatique qui touche : onde spectrale + pilier
+          this._spawnBurst(ev.x, ev.y, C, 'fox', {
+            scale: 1.35,
+            life: 0.5,
+            expand: 3.2,
+            spin: 2.4,
+            column: true,
+          });
+          this._spawnSparks(ev.x, ev.y, C, 'fox', 12);
+          break;
+        }
         case 'hit':
         case 'block':
         case 'guard_break':
@@ -703,7 +743,7 @@ export class YuFX3DManager {
   }
 
   _maskForEvent(ev, attackerChar, ownerChar) {
-    if (ev && MASK_KEYS.indexOf(ev.yuMask) >= 0) return ev.yuMask;
+    if (ev && STYLE_KEYS.indexOf(ev.yuMask) >= 0) return ev.yuMask;
     const ownerId = ev && (ev.attackerId || ev.ownerId);
     if (ownerId && this._lastMaskByOwner[ownerId]) return this._lastMaskByOwner[ownerId];
     if (attackerChar === 'yu' || ownerChar === 'yu') return 'bear';
@@ -714,7 +754,10 @@ export class YuFX3DManager {
   // Suivi des fleches en vol (synchronise sur les projectiles du moteur)
   // =========================================================================
   update(engine, actors, dt, C) {
+    const step = Math.min(0.05, Math.max(0.001, dt || 0.016));
+    this._fxClock += step;
     this._syncArrows(engine, C);
+    this._syncFoxEntities(engine, C);
     this._updateMaskWheel(engine, actors, dt, C);
     this._updateBursts(dt);
   }
@@ -738,7 +781,10 @@ export class YuFX3DManager {
       const worldX = (p.x - C.STAGE_WIDTH / 2) / PIXELS_PER_METER;
       const worldY = (C.GROUND_Y - p.y) / PIXELS_PER_METER;
       entry.root.position.set(worldX, worldY, 0);
-      entry.root.rotation.z = Math.atan2(p.vy || 0, p.vx || 1);
+      // Three.js : +Y monte, alors que la vitesse verticale du moteur pointe vers le
+      // bas quand elle est positive. On inverse donc vy pour que la pluie de fleches
+      // pique vers le sol et que les tirs vers le ciel pointent bien vers le haut.
+      entry.root.rotation.z = Math.atan2(-(p.vy || 0), p.vx || 1);
 
       const illusion = Boolean(p.isIllusion);
       const speed = Math.hypot(p.vx || 0, p.vy || 0);
@@ -755,12 +801,18 @@ export class YuFX3DManager {
       const life = p.lifetime === undefined ? 60 : p.lifetime;
       const fade = Math.max(0.15, Math.min(1, life / 12));
 
-      const scale = baseScale * (illusion ? 0.8 : 1);
-      entry.root.scale.setScalar(scale);
+      // Mix-up du Tir Mirage : une fausse fleche est INDISCERNABLE au premier coup
+      // d'oeil (meme echelle, opacite quasi pleine). Seul un scintillement de
+      // quelques pourcents sur la traînee trahit l'illusion a l'examen.
+      const shimmer = Math.sin(this._fxClock * 11 + entry.phase);
+
+      entry.root.scale.setScalar(baseScale);
       entry.root.visible = true;
 
       if (entry.material) {
-        entry.material.opacity = (illusion ? 0.38 : 1) * (0.4 + 0.6 * fade);
+        entry.material.opacity = illusion
+          ? Math.max(0.92, Math.min(1, 0.95 + 0.03 * shimmer))
+          : (0.4 + 0.6 * fade);
         entry.material.transparent = illusion || fade < 0.97;
       }
 
@@ -772,9 +824,9 @@ export class YuFX3DManager {
         entry.trail.visible = true;
         entry.trail.position.x = -ARROW_LENGTH_M * 0.46;
         entry.trail.scale.set(length, width, 1);
-        entry.trailMat.color.setHex(MASK_COLORS[mask] || 0xd4a24e);
+        entry.trailMat.color.setHex(MASK_COLORS[mask] || 0xe2e8f0);
         entry.trailMat.opacity =
-          Math.min(0.5, 0.12 + speed * 0.014) * fade * (illusion ? 0.5 : 1);
+          Math.min(0.5, 0.12 + speed * 0.014) * fade * (illusion ? 0.94 + 0.05 * shimmer : 1);
       }
 
 
@@ -839,7 +891,9 @@ export class YuFX3DManager {
 
     root.visible = false;
     this.scene.add(root);
-    return { root, mask, material, trail, trailMat };
+    this._arrowSerial = (this._arrowSerial || 0) + 1;
+    // Phase propre a l'entree : scintillement decale d'une illusion a l'autre
+    return { root, mask, material, trail, trailMat, phase: this._arrowSerial * 1.37 };
   }
 
   // =========================================================================
@@ -1016,9 +1070,10 @@ export class YuFX3DManager {
       const worn = f.yuMask;
       for (let m = 0; m < wheel.rings.length; m++) {
         const { ring, mat, prop } = wheel.rings[m];
-        // Positions cardinales fixes (lisibles) : Haut (Ours), Droite (Loup),
-        // Bas (Aigle), Gauche (Renard). Elles ne tournent pas : on vise, on ne devine pas.
-        const angle = (m / wheel.rings.length) * Math.PI * 2 - Math.PI / 2;
+        // Positions cardinales fixes, alignees sur YU_MASK_WHEEL_SLOTS cote moteur.
+        // Three.js : +Y pointe vers le haut, donc m = 0 (Ours) est en HAUT,
+        // 1 (Loup) a DROITE, 2 (Aigle) en BAS et 3 (Renard) a GAUCHE.
+        const angle = Math.PI / 2 - (m / wheel.rings.length) * Math.PI * 2;
         const x = Math.cos(angle) * 0.36;
         const y = Math.sin(angle) * 0.29;
         ring.position.set(x, y, 0);
@@ -1049,6 +1104,196 @@ export class YuFX3DManager {
         wheel.selMat.color.setHex(0xffffff);
       } else {
         wheel.sel.visible = false;
+      }
+    }
+  }
+
+  // =========================================================================
+  // Entites du masque Renard : clone de la feinte, clone leurre, double fantome
+  // =========================================================================
+  _foxHologramMaterial(color, opacity) {
+    return new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+  }
+
+  /**
+   * Pre-alloue 2 joueurs x 3 entites = 6 silhouettes d'archère holographique
+   * (buste, tete, membres, masque Renard en tete, arc fantome, anneau d'aura).
+   * Les geometries sont partagees : aucune allocation GPU pendant le combat.
+   */
+  _initFoxEntities() {
+    this._foxEntities = [];
+    const geoTorso = new THREE.CapsuleGeometry(0.115, 0.3, 4, 10);
+    const geoHead = new THREE.SphereGeometry(0.105, 12, 10);
+    const geoLeg = new THREE.CapsuleGeometry(0.045, 0.38, 3, 7);
+    const geoArm = new THREE.CapsuleGeometry(0.036, 0.28, 3, 7);
+    const geoBow = new THREE.TorusGeometry(0.42, 0.012, 5, 20, Math.PI * 1.15);
+    const geoString = new THREE.CylinderGeometry(0.0035, 0.0035, 0.78, 4);
+
+    for (let i = 0; i < 6; i++) {
+      const group = new THREE.Group();
+      group.name = 'YuFoxEntity3D';
+      group.visible = false;
+
+      // Hologramme d'archère orange lumineux
+      const bodyMat = this._foxHologramMaterial(0xf97316, 0.46);
+      const glowMat = this._foxHologramMaterial(0xfb923c, 0.7);
+      const auraMat = this._foxHologramMaterial(0xf97316, 0.55);
+
+      const torso = new THREE.Mesh(geoTorso, bodyMat);
+      torso.position.set(0, 1.0, 0);
+      const head = new THREE.Mesh(geoHead, glowMat);
+      head.position.set(0, 1.38, 0.01);
+
+      const legL = new THREE.Mesh(geoLeg, bodyMat);
+      legL.position.set(-0.085, 0.42, 0);
+      legL.rotation.z = 0.06;
+      const legR = new THREE.Mesh(geoLeg, bodyMat);
+      legR.position.set(0.085, 0.42, 0);
+      legR.rotation.z = -0.06;
+
+      const armBow = new THREE.Mesh(geoArm, bodyMat);
+      armBow.position.set(0.17, 1.14, 0.05);
+      armBow.rotation.z = -1.05;
+      const armString = new THREE.Mesh(geoArm, bodyMat);
+      armString.position.set(-0.16, 1.16, 0.02);
+      armString.rotation.z = 0.8;
+
+      // Masque Renard en tete : la vraie geometrie du masque, materialisee en hologramme
+      const mask = this.createMaskProp('fox');
+      mask.scale.setScalar(0.74);
+      mask.position.set(0, 1.44, 0.02);
+      mask.traverse((obj) => {
+        if (obj.isMesh) obj.material = glowMat;
+      });
+
+      // Arc fantome (demi-lune ouverte vers l'avant) + corde
+      const bow = new THREE.Mesh(geoBow, glowMat);
+      bow.position.set(0.24, 1.13, 0.12);
+      bow.rotation.z = -Math.PI * 0.18;
+      const string = new THREE.Mesh(geoString, auraMat);
+      string.position.set(0.3, 1.13, 0.04);
+      string.rotation.z = -0.12;
+
+      // Anneau d'aura au sol (leurre : pulsation au sol)
+      const aura = new THREE.Mesh(this._ringGeo, auraMat);
+      aura.rotation.x = -Math.PI / 2;
+      aura.position.y = 0.015;
+
+      group.add(torso, head, legL, legR, armBow, armString, mask, bow, string, aura);
+      this.scene.add(group);
+      this._foxEntities.push({
+        group,
+        bodyMat,
+        glowMat,
+        auraMat,
+        aura,
+        baseBody: 0.46,
+        baseGlow: 0.7,
+        baseAura: 0.55,
+      });
+    }
+  }
+
+  /** Pose une silhouette dans le monde (pixels moteur -> metres Three.js +Y = haut). */
+  _placeFoxEntity(entity, xPx, yPx, opacity, auraStrength, auraScale, facing, C) {
+    const stageW = C && C.STAGE_WIDTH ? C.STAGE_WIDTH : 960;
+    const groundY = C && C.GROUND_Y !== undefined ? C.GROUND_Y : 460;
+    const visible = opacity > 0.02;
+    entity.group.visible = visible;
+    if (!visible) return;
+    entity.group.position.set(
+      (xPx - stageW / 2) / PIXELS_PER_METER,
+      (groundY - yPx) / PIXELS_PER_METER,
+      0.05
+    );
+    entity.group.rotation.y = facing >= 0 ? 0.32 : -0.32;
+    entity.bodyMat.opacity = entity.baseBody * opacity;
+    entity.glowMat.opacity = entity.baseGlow * opacity;
+    entity.aura.visible = auraStrength > 0.02;
+    entity.auraMat.opacity = entity.baseAura * opacity * auraStrength;
+    entity.aura.scale.setScalar(auraScale);
+  }
+
+  /** Silhouettes 3D des entites Renard encore actives pour chacun des 2 joueurs. */
+  _syncFoxEntities(engine, C) {
+    if (!this._foxEntities || !this._foxEntities.length || !engine) return;
+    const clock = this._fxClock || 0;
+    const cloneTotal = (C && C.YU_FOX_CLONE_FRAMES) || 42;
+    const decoyTotal = (C && C.YU_FOX_DECOY_FRAMES) || 180;
+
+    for (let i = 0; i < 2; i++) {
+      const f = i === 0 ? engine.p1 : engine.p2;
+      const base = i * 3;
+      const eClone = this._foxEntities[base];
+      const eDecoy = this._foxEntities[base + 1];
+      const eGhost = this._foxEntities[base + 2];
+      if (!eClone || !eDecoy || !eGhost) continue;
+
+      const isYu = Boolean(f && f.charId === 'yu');
+      const facing = f && f.facing >= 0 ? 1 : -1;
+
+      // 1. Feinte dans le dos : le clone s'efface sur les frames restantes
+      const clone = isYu ? f.yuClone : null;
+      if (clone) {
+        const left = Math.max(0, Math.min(1, (clone.framesLeft || 0) / cloneTotal));
+        this._placeFoxEntity(
+          eClone,
+          clone.x,
+          clone.y,
+          0.35 + 0.6 * left,
+          0.25 * left,
+          0.8 + 0.1 * Math.sin(clock * 10),
+          facing,
+          C
+        );
+      } else {
+        eClone.group.visible = false;
+      }
+
+      // 2. Clone leurre immobile : silhouette + anneau pulsant au sol
+      const decoy = isYu ? f.yuDecoy : null;
+      if (decoy) {
+        const left = Math.max(0, Math.min(1, (decoy.framesLeft || 0) / Math.min(24, decoyTotal)));
+        const pulse = 0.78 + 0.22 * Math.sin(clock * 6.5);
+        this._placeFoxEntity(
+          eDecoy,
+          decoy.x,
+          decoy.y,
+          (0.55 + 0.35 * pulse) * left,
+          0.9 * pulse,
+          1.05 + 0.22 * Math.sin(clock * 6.5),
+          facing,
+          C
+        );
+      } else {
+        eDecoy.group.visible = false;
+      }
+
+      // 3. Double fantomatique : silhouette flottante qui pulse pendant les 5 s
+      const ghostOn = isYu && (f.yuGhostTimer || 0) > 0;
+      if (ghostOn) {
+        const ghostTotal = (C && C.YU_FOX_GHOST_FRAMES) || 300;
+        const lifeLeft = Math.max(0, Math.min(1, f.yuGhostTimer / ghostTotal));
+        const pulse = 0.5 + 0.5 * Math.sin(clock * 4.2);
+        this._placeFoxEntity(
+          eGhost,
+          f.x - facing * 54,
+          f.y - 150,
+          (0.3 + 0.6 * pulse) * (0.45 + 0.55 * lifeLeft),
+          0,
+          1,
+          facing,
+          C
+        );
+      } else {
+        eGhost.group.visible = false;
       }
     }
   }
@@ -1217,6 +1462,12 @@ export class YuFX3DManager {
       spark.active = false;
       spark.mesh.visible = false;
     }
+    if (this._foxEntities) {
+      for (const entity of this._foxEntities) {
+        entity.group.visible = false;
+        entity.aura.visible = false;
+      }
+    }
   }
 
   // =========================================================================
@@ -1225,8 +1476,14 @@ export class YuFX3DManager {
   _buildProceduralBow(mask) {
     const group = new THREE.Group();
     group.name = `YuProceduralBow_${mask}`;
+    const neutral = mask === NORMAL_MASK;
     const color = MASK_COLORS[mask] || 0xd4a24e;
-    const wood = new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.62, metalness: 0.06 });
+    // « sans masque » : bois naturel clair + accents acier (pas le marron Ours)
+    const wood = new THREE.MeshStandardMaterial({
+      color: neutral ? 0xa9793f : 0x3b2314,
+      roughness: 0.62,
+      metalness: 0.06,
+    });
     const accent = new THREE.MeshStandardMaterial({
       color,
       roughness: 0.3,
@@ -1276,8 +1533,17 @@ export class YuFX3DManager {
   _buildProceduralArrow(mask) {
     const group = new THREE.Group();
     group.name = `YuProceduralArrow_${mask}`;
-    const wood = new THREE.MeshStandardMaterial({ color: 0x8c5a28, roughness: 0.5 });
-    const metal = new THREE.MeshStandardMaterial({ color: 0xb3b8be, roughness: 0.18, metalness: 0.95 });
+    const neutral = mask === NORMAL_MASK;
+    const wood = new THREE.MeshStandardMaterial({
+      color: neutral ? 0xb08d57 : 0x8c5a28,
+      roughness: 0.5,
+    });
+    // Pointe acier clair des fleches tirees sans masque
+    const metal = new THREE.MeshStandardMaterial({
+      color: neutral ? 0xe2e8f0 : 0xb3b8be,
+      roughness: 0.18,
+      metalness: 0.95,
+    });
 
     // Meme repere que le GLB : hampe sur Z, pointe vers -Z, encoche vers +Z
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, ARROW_LENGTH_M, 6), wood);
@@ -1298,4 +1564,12 @@ export class YuFX3DManager {
   }
 }
 
-export { MASK_KEYS, MASK_COLORS, maskOfProjectile, defaultMaskForKind, PIXELS_PER_METER };
+export {
+  MASK_KEYS,
+  MASK_COLORS,
+  STYLE_KEYS,
+  NORMAL_MASK,
+  maskOfProjectile,
+  defaultMaskForKind,
+  PIXELS_PER_METER,
+};

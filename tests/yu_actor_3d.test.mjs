@@ -209,10 +209,126 @@ test('Miroir : Yu P1 et Yu P2 partagent le meme modele mais des arcs independant
   a2.setMirrorTint(true);
   assert.notEqual(a1.bowProp, a2.bowProp, 'chaque acteur possede son propre arc');
 
+  // Juste apres creation : arc de l'Ours (avant toute mise a jour)
+  assert.equal(a1.bowProp.userData.yuMask, 'bear');
+
+  a1.update(engine.p1, engine.p2, engine, fx, 0, 1 / 60, C);
+  a2.update(engine.p2, engine.p1, engine, fx, 0, 1 / 60, C);
+  // Aucun masque porte (yuMask = -1) : les deux arcs passent en style neutre « normal »
+  assert.equal(a1.bowProp.userData.yuMask, 'normal', 'P1 sans masque = arc neutre');
+  assert.equal(a2.bowProp.userData.yuMask, 'normal', 'P2 sans masque = arc neutre');
+
+  // Puis chacun suit SES masques, sans contaminer le miroir
+  engine.p1.yuMask = 0; // Ours
+  engine.p2.yuMask = 3; // Renard
   a1.update(engine.p1, engine.p2, engine, fx, 0, 1 / 60, C);
   a2.update(engine.p2, engine.p1, engine, fx, 0, 1 / 60, C);
   assert.equal(a1.bowProp.userData.yuMask, 'bear');
-  assert.equal(a2.bowProp.userData.yuMask, 'bear');
+  assert.equal(a2.bowProp.userData.yuMask, 'fox');
+});
+
+test('Sans masque : arc et fleche encochee en style neutre, puis retour au masque animal', async () => {
+  const actor = await makeActor(new YuFX3DManager(new THREE.Scene()));
+  const engine = startFight();
+  assert.equal(engine.p1.yuMask, -1, 'Yu ne porte aucun masque au depart');
+
+  actor.update(engine.p1, engine.p2, engine, fx, 0, 1 / 60, C);
+  assert.equal(actor.bowProp.userData.yuMask, 'normal', 'arc de bois neutre sans masque');
+
+  engine.p1.yuMask = 1; // Loup
+  actor.update(engine.p1, engine.p2, engine, fx, 0, 1 / 60, C);
+  assert.equal(actor.bowProp.userData.yuMask, 'wolf', 'le masque porte reprend la main');
+
+  engine.p1.yuMask = -1;
+  actor.update(engine.p1, engine.p2, engine, fx, 0, 1 / 60, C);
+  assert.equal(actor.bowProp.userData.yuMask, 'normal', 'masque brise : retour au style neutre');
+
+  // La fleche encochee suit le meme style : elle existe et est teintee en neutre
+  assert.ok(actor.nockedArrowProp, 'fleche encochee attachee a Yu');
+  assert.equal(actor.nockedArrowProp.parent, actor.pivot, 'portee par le pivot de Yu');
+});
+
+test('Fleche encochee visible sur l\'arc pendant l\'armement (startup) des coups a arc', async () => {
+  const actor = await makeActor(new YuFX3DManager(new THREE.Scene()));
+  const engine = startFight();
+  const move = MOVES.yu_neutral_1;
+  const cfg = MOVE_MOCAP_MAP[move.id];
+  assert.ok(cfg && cfg.bowDraw, 'yu_neutral_1 est bien un coup qui arme l\'arc');
+
+  engine.p1.currentMove = move;
+  engine.p1.state = C.STATE.ATTACK;
+  engine.p1.stateFrame = 0;
+  actor.update(engine.p1, engine.p2, engine, fx, 0, 1 / 60, C);
+  assert.equal(actor.nockedArrowProp.visible, true, 'fleche encochee visible pendant le startup');
+
+  // Posee entre les deux mains, alignee sur le vecteur rightHand -> leftHand
+  actor.root.updateMatrixWorld(true);
+  const right = actor.vrm.humanoid.getRawBoneNode('rightHand');
+  const left = actor.vrm.humanoid.getRawBoneNode('leftHand');
+  const rightWorld = right.getWorldPosition(new THREE.Vector3());
+  const leftWorld = left.getWorldPosition(new THREE.Vector3());
+  const midWorld = rightWorld.clone().lerp(leftWorld, 0.5);
+  const nockWorld = actor.nockedArrowProp.getWorldPosition(new THREE.Vector3());
+  assert.ok(
+    nockWorld.distanceTo(midWorld) < 0.02,
+    `fleche encochee au milieu de la corde (${nockWorld.distanceTo(midWorld).toFixed(3)} m)`
+  );
+
+  const axis = new THREE.Vector3(1, 0, 0).applyQuaternion(
+    actor.nockedArrowProp.getWorldQuaternion(new THREE.Quaternion())
+  );
+  const handVec = leftWorld.clone().sub(rightWorld);
+  assert.ok(handVec.length() > 0.01, 'les deux mains sont bien ecartees');
+  handVec.normalize();
+  assert.ok(axis.dot(handVec) > 0.99, `alignee sur main droite -> main gauche (${axis.dot(handVec).toFixed(3)})`);
+
+  // Des le debut des frames actives (stateFrame >= startup), la fleche est partie
+  engine.p1.stateFrame = move.startup;
+  actor.update(engine.p1, engine.p2, engine, fx, 0, 1 / 60, C);
+  assert.equal(actor.nockedArrowProp.visible, false, 'fleche cachee des le relachement');
+
+  // Hors coup a arc, jamais de fleche encochee
+  engine.p1.currentMove = MOVES.yu_neutral_4 || move;
+  engine.p1.stateFrame = 0;
+  actor.update(engine.p1, engine.p2, engine, fx, 0, 1 / 60, C);
+  const otherCfg = MOVE_MOCAP_MAP[engine.p1.currentMove.id];
+  assert.equal(
+    actor.nockedArrowProp.visible,
+    Boolean(otherCfg && otherCfg.bowDraw),
+    'seuls les coups a armement montrent une fleche encochee'
+  );
+});
+
+test('Masque solidaire de la tete : suit position ET orientation de l\'os head', async () => {
+  const actor = await makeActor(new YuFX3DManager(new THREE.Scene()));
+  const engine = startFight();
+  engine.p1.yuMask = 0; // Ours equipe
+  actor.update(engine.p1, engine.p2, engine, fx, 0, 1 / 60, C);
+  assert.equal(actor.yuMaskProp.visible, true, 'masque pose sur le visage');
+
+  const headBone = actor.vrm.humanoid.getRawBoneNode('head');
+  actor.root.updateMatrixWorld(true);
+  const restPos = actor.yuMaskProp.getWorldPosition(new THREE.Vector3());
+  const restQuat = actor.yuMaskProp.getWorldQuaternion(new THREE.Quaternion());
+
+  // Yu penche la tete et tire vers le ciel : le masque doit suivre le visage
+  headBone.rotateX(0.5);
+  headBone.rotateY(0.35);
+  actor._updateYuMaskProp(engine.p1, C);
+  actor.root.updateMatrixWorld(true);
+  const tiltedPos = actor.yuMaskProp.getWorldPosition(new THREE.Vector3());
+  const tiltedQuat = actor.yuMaskProp.getWorldQuaternion(new THREE.Quaternion());
+
+  assert.ok(restPos.distanceTo(tiltedPos) > 0.015, 'le masque suit la position de la tete');
+  assert.ok(
+    Math.abs(restQuat.dot(tiltedQuat)) < 0.999,
+    `le masque suit l'orientation de la tete (${Math.abs(restQuat.dot(tiltedQuat)).toFixed(4)})`
+  );
+
+  // Aucun masque porte : prop cache, aucun calcul d'orientation
+  engine.p1.yuMask = -1;
+  actor._updateYuMaskProp(engine.p1, C);
+  assert.equal(actor.yuMaskProp.visible, false, 'masque cache quand Yu ne porte rien');
 });
 
 test('Le roster de Yu reste coherent avec le moteur', () => {

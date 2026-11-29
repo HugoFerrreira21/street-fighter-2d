@@ -191,3 +191,91 @@ test('index.html charge le moteur FX 3D de Yu et une version de cache a jour', (
   const rendererVersion = Number((indexHtml.match(/src\/renderer\.js\?v=(\d+)/) || [])[1]);
   assert.ok(rendererVersion >= 3, `version de renderer.js a incrementer (actuelle: ${rendererVersion})`);
 });
+
+test('FX 3D de Yu : sens vertical, roue cardinale, mirage indiscernable, entites Renard, style neutre', () => {
+  const fxSrc = fs.readFileSync(path.join(ROOT, 'src', 'yu_fx3d.mjs'), 'utf8');
+
+  // 1. Sens vertical des fleches : vy moteur (vers le bas) inverse pour Three.js (+Y vers le haut)
+  assert.match(
+    fxSrc,
+    /Math\.atan2\(-\(p\.vy \|\| 0\), p\.vx \|\| 1\)/,
+    'la pluie de fleches pique vers le sol et les tirs vers le ciel montent'
+  );
+  assert.ok(!fxSrc.includes('Math.atan2(p.vy || 0, p.vx || 1)'), 'ancienne orientation (vy non inverse) supprimee');
+
+  // 2. Roue des masques alignee sur YU_MASK_WHEEL_SLOTS (0 en haut, puis horaire)
+  assert.match(
+    fxSrc,
+    /const angle = Math\.PI \/ 2 - \(m \/ wheel\.rings\.length\) \* Math\.PI \* 2/,
+    'Ours en haut, Loup a droite, Aigle en bas, Renard a gauche'
+  );
+
+  // 3. Mix-up du Tir Mirage : aucune illusion reperable (echelle identique, opacite >= 0,92)
+  assert.ok(!fxSrc.includes('illusion ? 0.38'), 'plus de fausses fleches translucides');
+  assert.ok(!fxSrc.includes('illusion ? 0.8 : 1'), 'plus de fausses fleches reduites');
+  assert.match(fxSrc, /entry\.root\.scale\.setScalar\(baseScale\)/, 'meme echelle que les vraies fleches');
+  assert.match(
+    fxSrc,
+    /Math\.max\(0\.92, Math\.min\(1, 0\.95 \+ 0\.03 \* shimmer\)\)/,
+    'opacite quasi pleine avec un scintillement infime'
+  );
+
+  // 4. Entites du masque Renard rendues en 3D (pool pre-alloue, aucun GC en combat)
+  assert.match(fxSrc, /_initFoxEntities\(\) \{/, 'silhouettes pre-allouees');
+  assert.match(fxSrc, /this\._syncFoxEntities\(engine, C\)/, 'appelee depuis update()');
+  assert.match(fxSrc, /const mask = this\.createMaskProp\('fox'\)/, 'masque Renard en tete de silhouette');
+  assert.match(fxSrc, /this\._ringGeo/, "anneau d'aura au sol");
+  for (const ev of [
+    'yu_clone_spawn',
+    'yu_decoy_spawn',
+    'yu_decoy_burst',
+    'yu_ghost_spawn',
+    'yu_ghost_stun',
+    'yu_mask_needed',
+  ]) {
+    assert.ok(fxSrc.includes(`case '${ev}'`), `${ev} traite par ingestEvents`);
+  }
+
+  // 5. Style neutre « sans masque » partout ou le masque est resolu
+  assert.match(fxSrc, /const NORMAL_MASK = 'normal'/, 'constante du style neutre');
+  assert.match(fxSrc, /normal: 0xe2e8f0/, 'acier clair #e2e8f0');
+  assert.match(fxSrc, /normal: \{ scale: 1\.0, trailWidth: 0\.03 \}/, 'style de vol neutre');
+  assert.match(fxSrc, /STYLE_KEYS\.indexOf\(p\.yuMask\) >= 0/, 'maskOfProjectile accepte normal');
+  assert.match(fxSrc, /const next = STYLE_KEYS\.indexOf\(mask\) >= 0 \? mask : 'bear'/, 'applyBowMask accepte normal');
+  assert.match(fxSrc, /key === NORMAL_MASK \? null : this\.arrowTemplates/, 'fleche neutre procedurale');
+});
+
+test('vrm_stage : style normal sans masque, masque solidaire de la tete, fleche encochee sur la corde', () => {
+  // 5. Sans masque (yuMask < 0) : style neutre, mais init constructeur toujours 'bear'
+  assert.match(vrmStageSrc, /const mask = wornMask \? masks\[maskIndex\] : 'normal'/, 'style normal sans masque');
+  assert.match(vrmStageSrc, /applyBowMask\(this\.bowProp, mask\)/, "l'arc suit le masque resolu");
+  assert.match(vrmStageSrc, /createBowProp\('bear'\)/, "initialisation constructeur en 'bear'");
+
+  // Masque solidaire de la tete : position ET orientation reelles de l'os head
+  assert.match(vrmStageSrc, /headBone\.getWorldQuaternion\(this\._tmpHeadQuat\)/, 'orientation reelle de la tete');
+  assert.match(
+    vrmStageSrc,
+    /this\.pivot\.getWorldQuaternion\(this\._tmpPivotQuat\)\.invert\(\)/,
+    'orientation convertie dans le repere du pivot'
+  );
+  assert.match(vrmStageSrc, /_captureHeadRestQuat\(\)/, 'pose de repos de la tete memorisee');
+  assert.match(vrmStageSrc, /headBone\.getWorldPosition\(this\._tmpMaskPos\)/, 'position reelle de la tete');
+
+  // 6. Fleche encochee pendant l'armement, entre les mains, teintee selon le masque
+  assert.match(vrmStageSrc, /this\.nockedArrowProp = this\._yuFx3d/, 'prop de fleche encochee cree');
+  assert.match(vrmStageSrc, /createArrowProp\('normal'\)/, 'teinte neutre par defaut');
+  assert.match(vrmStageSrc, /_updateYuNockedArrow\(f, atk, cfg, mask\)/, 'mise a jour chaque frame');
+  assert.match(vrmStageSrc, /cfg\.bowDraw && f\.stateFrame < atk\.startup/, 'visible pendant le startup seulement');
+  assert.match(
+    vrmStageSrc,
+    /setFromUnitVectors\(this\._nockAxis, this\._tmpNockB\)/,
+    'alignee sur le vecteur rightHand -> leftHand'
+  );
+});
+
+test('Cache-busting 3D a jour : yu_fx3d.mjs?v=4 dans vrm_stage, vrm_stage.mjs?v=10 dans index.html', () => {
+  assert.match(vrmStageSrc, /from '\.\/yu_fx3d\.mjs\?v=4'/, 'version de yu_fx3d.mjs incrementee');
+  assert.ok(!vrmStageSrc.includes("yu_fx3d.mjs?v=3"), 'ancienne version de yu_fx3d.mjs supprimee');
+  const vrmVersion = Number((indexHtml.match(/src\/vrm_stage\.mjs\?v=(\d+)/) || [])[1]);
+  assert.ok(vrmVersion >= 10, `version de vrm_stage.mjs a incrementer (actuelle: ${vrmVersion})`);
+});

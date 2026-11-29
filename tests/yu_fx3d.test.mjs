@@ -147,29 +147,221 @@ test('Suivi des fleches en vol : position monde, orientation, recyclage du pool'
   assert.equal(mgr._arrows.get('p2_20'), entry, 'le pool est bien reutilise');
 });
 
-test('Fleches d\'illusion du masque Renard : translucides et traînee fantome', () => {
+test('Tir Mirage : les fausses fleches sont indiscernables (meme echelle, opacite >= 0,92)', () => {
   const mgr = new YuFX3DManager(new THREE.Scene(), null, null);
   const engine = {
     projectiles: [
-      { id: 'fox_1', kind: 'arrow_fox_illusion', ownerId: 'p1', x: 400, y: 400, vx: -8, vy: 0, yuMask: 'fox', isIllusion: true },
-      { id: 'fox_2', kind: 'arrow_fox', ownerId: 'p1', x: 500, y: 400, vx: -8, vy: 0, yuMask: 'fox' },
+      { id: 'fox_1', kind: 'arrow_mirage', ownerId: 'p1', x: 400, y: 400, vx: -8, vy: 0, yuMask: 'fox', isIllusion: true },
+      { id: 'fox_2', kind: 'arrow_mirage', ownerId: 'p1', x: 500, y: 400, vx: -8, vy: 0, yuMask: 'fox' },
     ],
   };
   mgr.update(engine, {}, 1 / 60, C);
 
   const illusion = mgr._arrows.get('fox_1');
   const real = mgr._arrows.get('fox_2');
-  // La fausse fleche reste visible mais nettement plus pale, sans coeur lumineux
-  assert.ok(illusion.material.opacity < 0.5, `illusion translucide (${illusion.material.opacity})`);
-  assert.equal(illusion.material.transparent, true);
+
+  // Meme silhouette que la vraie fleche : la taille ne trahit jamais l'illusion
+  assert.equal(illusion.root.scale.x, real.root.scale.x, 'meme echelle que la vraie fleche');
+  // Opacite quasi pleine : impossible de repere la fausse fleche au premier coup d'oeil
+  assert.ok(illusion.material.opacity >= 0.92, `illusion quasi opaque (${illusion.material.opacity})`);
+  assert.ok(illusion.material.opacity < 1, 'un scintillement infime subsiste');
   assert.equal(real.material.opacity, 1);
-  assert.equal(real.trail.visible, true);
+  assert.equal(illusion.material.transparent, true);
+  // Seule la traînee scintille tres legerement, jamais au point de se demarquer
+  assert.ok(illusion.trail.visible, "la trainee de l'illusion reste visible");
   assert.ok(
-    illusion.trailMat.opacity < real.trailMat.opacity * 0.6,
-    'la traînee de l\'illusion est bien plus faible'
+    illusion.trailMat.opacity > real.trailMat.opacity * 0.8,
+    'la traînee de l\'illusion est du meme ordre que la vraie'
   );
-  assert.ok(illusion.trail.visible, "la trainee de l'illusion reste visible mais faible");
+  assert.ok(illusion.trailMat.opacity <= real.trailMat.opacity, 'jamais plus brillante que la vraie');
 });
+
+test('Fleches orientees dans le bon sens vertical (+Y Three.js = haut, vy moteur = bas)', () => {
+  const mgr = new YuFX3DManager(new THREE.Scene(), null, null);
+  const engine = {
+    projectiles: [
+      // Pluie de fleches : vy moteur positif (vers le bas) -> la pointe pique vers le sol
+      { id: 'rain', kind: 'arrow_rain', ownerId: 'p1', x: 480, y: 200, vx: 6, vy: 9, yuMask: 'eagle' },
+      // Tir vers le ciel : vy moteur negatif (vers le haut) -> la pointe monte
+      { id: 'sky', kind: 'arrow_sky', ownerId: 'p1', x: 480, y: 380, vx: 2, vy: -11, yuMask: 'eagle' },
+      // Tir horizontal : aucune bascule
+      { id: 'flat', kind: 'arrow_simple', ownerId: 'p1', x: 300, y: 380, vx: 12, vy: 0, yuMask: 'normal' },
+    ],
+  };
+  mgr.update(engine, {}, 1 / 60, C);
+
+  const rain = mgr._arrows.get('rain');
+  const sky = mgr._arrows.get('sky');
+  const flat = mgr._arrows.get('flat');
+
+  // rotation.z = atan2(-vy, vx) : vy est inverse pour passer du repere moteur a Three.js
+  assert.ok(Math.abs(rain.root.rotation.z - Math.atan2(-9, 6)) < 1e-9, 'vy positif -> rotation negative');
+  assert.ok(Math.abs(sky.root.rotation.z - Math.atan2(11, 2)) < 1e-9, 'vy negatif -> rotation positive');
+  assert.ok(rain.root.rotation.z < 0, 'une fleche qui tombe pointe vers le bas');
+  assert.ok(sky.root.rotation.z > 0, 'une fleche vers le ciel pointe vers le haut');
+  assert.ok(Math.abs(flat.root.rotation.z) < 1e-9, 'un tir horizontal reste a plat');
+
+  // La pointe locale (+X) part bien vers le sol pour la pluie et vers le haut pour le tir celeste
+  const tipRain = new THREE.Vector3(1, 0, 0).applyEuler(rain.root.rotation);
+  const tipSky = new THREE.Vector3(1, 0, 0).applyEuler(sky.root.rotation);
+  assert.ok(tipRain.y < 0, `la pointe de la pluie descend (${tipRain.y.toFixed(3)})`);
+  assert.ok(tipSky.y > 0, `la pointe du tir celeste monte (${tipSky.y.toFixed(3)})`);
+});
+
+test('Roue 3D : Ours en haut, Loup a droite, Aigle en bas, Renard a gauche', async () => {
+  const { createRequire } = await import('node:module');
+  const require = createRequire(import.meta.url);
+  const REAL_C = require('../src/constants.js');
+  const SLOTS = REAL_C.YU_MASK_WHEEL_SLOTS;
+  assert.deepEqual(SLOTS, { up: 0, right: 1, down: 2, left: 3 }, 'reference moteur des 4 directions');
+
+  const mgr = new YuFX3DManager(new THREE.Scene(), null, null);
+  const engine = {
+    projectiles: [],
+    p1: {
+      id: 'p1',
+      charId: 'yu',
+      x: 480,
+      y: C.GROUND_Y,
+      state: 'MASK_WHEEL',
+      yuMask: -1,
+      yuWheelHover: -1,
+      yuMaskBroken: [false, false, false, false],
+    },
+    p2: { id: 'p2', charId: 'ryu', x: 700, y: C.GROUND_Y, state: 'IDLE' },
+  };
+  mgr.update(engine, {}, 1 / 60, C);
+  const wheel = mgr._maskWheels[0];
+  const at = (m) => wheel.rings[m].ring.position;
+  const near = (a, b) => Math.abs(a - b) < 1e-6;
+
+  // Meme repere que YU_MASK_WHEEL_SLOTS : 0 Ours, 1 Loup, 2 Aigle, 3 Renard
+  assert.ok(near(at(SLOTS.up).x, 0) && near(at(SLOTS.up).y, 0.29), 'Ours (m=0) en HAUT');
+  assert.ok(near(at(SLOTS.right).x, 0.36) && near(at(SLOTS.right).y, 0), 'Loup (m=1) a DROITE');
+  assert.ok(near(at(SLOTS.down).x, 0) && near(at(SLOTS.down).y, -0.29), 'Aigle (m=2) en BAS');
+  assert.ok(near(at(SLOTS.left).x, -0.36) && near(at(SLOTS.left).y, 0), 'Renard (m=3) a GAUCHE');
+  // Le masque modelise est superpose a son emplacement (decalage d'affichage en Z seul)
+  for (let m = 0; m < 4; m++) {
+    assert.ok(near(wheel.rings[m].prop.position.x, wheel.rings[m].ring.position.x), `prop ${m} aligne en X`);
+    assert.ok(near(wheel.rings[m].prop.position.y, wheel.rings[m].ring.position.y), `prop ${m} aligne en Y`);
+  }
+});
+
+test('Masque Renard : les 3 entites (clone, leurre, double) ont une silhouette 3D', () => {
+  const mgr = new YuFX3DManager(new THREE.Scene(), null, null);
+  // Pre-alloue pour 2 joueurs x 3 entites : aucune allocation pendant le combat
+  assert.equal(mgr._foxEntities.length, 6, '6 silhouettes pre-allouees');
+
+  const engine = {
+    projectiles: [],
+    p1: {
+      id: 'p1',
+      charId: 'yu',
+      x: 400,
+      y: C.GROUND_Y,
+      facing: 1,
+      state: 'ATTACK',
+      yuClone: { x: 340, y: C.GROUND_Y, framesLeft: 42, shotIn: 12 },
+      yuDecoy: { x: 470, y: C.GROUND_Y, framesLeft: 180 },
+      yuGhostTimer: 300,
+    },
+    p2: { id: 'p2', charId: 'ryu', x: 800, y: C.GROUND_Y, facing: -1, state: 'IDLE' },
+  };
+  mgr.update(engine, {}, 1 / 60, C);
+
+  const toX = (px) => (px - C.STAGE_WIDTH / 2) / 114;
+  const toY = (py) => (C.GROUND_Y - py) / 114;
+  const [clone, decoy, ghost] = mgr._foxEntities;
+
+  assert.equal(clone.group.visible, true, 'silhouette du clone de la feinte dans le dos');
+  assert.ok(Math.abs(clone.group.position.x - toX(340)) < 1e-6, 'clone a clone.x');
+  assert.ok(Math.abs(clone.group.position.y - toY(C.GROUND_Y)) < 1e-6, 'clone a clone.y');
+
+  assert.equal(decoy.group.visible, true, 'silhouette du clone leurre');
+  assert.ok(Math.abs(decoy.group.position.x - toX(470)) < 1e-6, 'leurre a decoy.x');
+  assert.equal(decoy.aura.visible, true, "anneau d'aura pulsant au sol du leurre");
+  assert.ok(decoy.bodyMat.opacity > 0 && decoy.bodyMat.opacity <= 1, 'hologramme visible');
+
+  assert.equal(ghost.group.visible, true, 'silhouette du double fantomatique');
+  assert.ok(
+    Math.abs(ghost.group.position.x - toX(400 - 54)) < 1e-6,
+    'le double se tient dans le dos (f.x - facing * 54)'
+  );
+  assert.ok(
+    Math.abs(ghost.group.position.y - toY(C.GROUND_Y - 150)) < 1e-6,
+    'le double flotte 150 px au-dessus de Yu'
+  );
+  assert.ok(
+    ghost.group.position.y > toY(C.GROUND_Y) + 1.1,
+    `le double flotte au-dessus du sol (${ghost.group.position.y.toFixed(2)} m)`
+  );
+  // Le double n'a pas d'anneau au sol (silhouette flottante), le leurre si
+  assert.equal(ghost.aura.visible, false);
+
+  // Miroir : le second joueur n'a aucune entite, ses silhouettes restent cachees
+  assert.equal(mgr._foxEntities[3].group.visible, false);
+  assert.equal(mgr._foxEntities[4].group.visible, false);
+  assert.equal(mgr._foxEntities[5].group.visible, false);
+
+  // Entites expirees : tout disparait sans creer de nouvel objet
+  engine.p1.yuClone = null;
+  engine.p1.yuDecoy = null;
+  engine.p1.yuGhostTimer = 0;
+  mgr.update(engine, {}, 1 / 60, C);
+  assert.equal(clone.group.visible, false, 'clone efface apres expiration');
+  assert.equal(decoy.group.visible, false, 'leurre efface apres expiration');
+  assert.equal(ghost.group.visible, false, 'double efface apres les 5 s');
+  assert.equal(mgr._foxEntities.length, 6, 'le pool ne grandit jamais');
+
+  // reset() cache aussi toutes les silhouettes
+  engine.p1.yuGhostTimer = 42;
+  mgr.update(engine, {}, 1 / 60, C);
+  assert.equal(ghost.group.visible, true);
+  mgr.reset();
+  assert.equal(ghost.group.visible, false, 'reset cache les entites Renard');
+});
+
+test('Style neutre sans masque : bois naturel + pointe acier, jamais le marron Ours', () => {
+  const mgr = new YuFX3DManager(new THREE.Scene(), null, null);
+
+  // 1. Le style neutre existe partout ou le masque est resolu
+  assert.equal(maskOfProjectile({ kind: 'arrow_simple', yuMask: 'normal' }), 'normal');
+  assert.equal(maskOfProjectile({ kind: 'arrow_heavy', yuMask: 'normal' }), 'normal');
+  // Sans indication explicite, le masque reste deduit du type de fleche
+  assert.equal(maskOfProjectile({ kind: 'arrow_simple' }), 'bear');
+
+  // 2. Arc neutre : prop dedie, jamais la version animale
+  const bow = mgr.createBowProp('normal');
+  assert.equal(bow.userData.yuMask, 'normal');
+  assert.equal(bow.name, 'YuBowProp_normal');
+  assert.equal(bow.children[0].children[0].children[0].name, 'YuProceduralBow_normal');
+
+  const bearBow = mgr.createBowProp('bear');
+  assert.equal(bearBow.children[0].children[0].children[0].name, 'YuProceduralBow_bear');
+  mgr.applyBowMask(bearBow, 'normal');
+  assert.equal(bearBow.userData.yuMask, 'normal', 'applyBowMask accepte le style neutre');
+  assert.equal(bearBow.children[0].children[0].children[0].name, 'YuProceduralBow_normal');
+
+  // 3. Fleche neutre : hampe de bois naturel et pointe acier #e2e8f0
+  const colors = (object3d) => {
+    const out = [];
+    object3d.traverse((o) => {
+      if (o.isMesh && o.material && o.material.color) out.push(o.material.color.getHex());
+    });
+    return out;
+  };
+  const plain = mgr.createArrowProp('normal');
+  assert.equal(plain.name, 'YuArrow_normal');
+  const plainColors = colors(plain);
+  assert.ok(plainColors.includes(0xe2e8f0), 'pointe acier #e2e8f0');
+  assert.ok(plainColors.includes(0xb08d57), 'hampe de bois naturel');
+  assert.ok(!plainColors.includes(0xb45309), "aucun marron de l'Ours");
+  assert.ok(!plainColors.includes(0x3b2314), 'aucun bois sombre animal');
+
+  const heavy = mgr.createArrowProp('bear');
+  assert.ok(colors(heavy).includes(0xb45309), "l'arc/les plumes de l'Ours gardent leur marron");
+});
+
 
 test('Style par type de fleche : lourde massive, fine discrete, pluie legere', () => {
   const mgr = new YuFX3DManager(new THREE.Scene(), null, null);

@@ -18,7 +18,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import { SonyaFX3DManager } from './sonya_fx3d.mjs';
 import { CharlotteFX3DManager } from './charlotte_fx3d.mjs';
-import { YuFX3DManager } from './yu_fx3d.mjs?v=3';
+import { YuFX3DManager } from './yu_fx3d.mjs?v=4';
 // Jeux d'animations exclusifs a chaque personnage (un clip dedie par coup).
 import { createSonyaClips, MOVE_CLIP_MAP as SONYA_MOVE_MAP } from './clips_sonya.mjs';
 import { createCharlotteClips, MOVE_CLIP_MAP as CHARLOTTE_MOVE_MAP } from './clips_charlotte.mjs';
@@ -390,6 +390,38 @@ function createFallbackHeavyArrowProp() {
 }
 
 /**
+ * Fallback procedural de la fleche encochee (si YuFX3DManager n'est pas disponible).
+ * Meme repere que le prop GLB : hampe sur +X (sens de vol), pointe massive a l'avant.
+ */
+function createFallbackNockedArrowProp() {
+  const root = new THREE.Group();
+  root.name = 'YuNockedArrow3DFallback';
+  const wood = new THREE.MeshStandardMaterial({ color: 0xb08d57, roughness: 0.5 });
+  const steel = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.18,
+    metalness: 0.9,
+  });
+
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.6, 6), wood);
+  shaft.rotation.z = Math.PI / 2;
+  root.add(shaft);
+
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.06, 6), steel);
+  head.rotation.z = -Math.PI / 2;
+  head.position.x = 0.33;
+  root.add(head);
+
+  const nock = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.02, 6), steel);
+  nock.rotation.z = Math.PI / 2;
+  nock.position.x = -0.3;
+  root.add(nock);
+
+  root.visible = false;
+  return root;
+}
+
+/**
  * Fabrique de clips du personnage : chaque personnage ne recoit QUE son propre
  * set d'animations (aucun clip de combat partage avec les autres).
  */
@@ -535,9 +567,27 @@ class VRMFighterActor {
     this.bladeHalfLeft = null;
     this.charlesBlade = null;
     this.bowProp = null;
+    this.heavyArrowProp = null;
+    this.nockedArrowProp = null;
     this._bowMask = '';
     this._tmpBowVec = new THREE.Vector3();
     this._attachProps();
+
+    // Masque animal solidaire de la tete : reperes temporaires + pose de repos de
+    // l'os tete, memorisee ici pour que le masque suive ses rotations reelles.
+    this._headRestQuat = new THREE.Quaternion();
+    this._headRestQuatInv = new THREE.Quaternion();
+    this._tmpHeadQuat = new THREE.Quaternion();
+    this._tmpPivotQuat = new THREE.Quaternion();
+    this._maskDeltaQuat = new THREE.Quaternion();
+    this._maskBaseQuat = new THREE.Quaternion();
+    this._maskEuler = new THREE.Euler();
+    this._tmpMaskPos = new THREE.Vector3();
+    this._tmpMaskFwd = new THREE.Vector3();
+    this._tmpNockA = new THREE.Vector3();
+    this._tmpNockB = new THREE.Vector3();
+    this._nockAxis = new THREE.Vector3(1, 0, 0);
+    this._captureHeadRestQuat();
 
     // Cible LookAt dynamique
     this.lookTarget = new THREE.Object3D();
@@ -650,6 +700,14 @@ class VRMFighterActor {
       this._maskPropIndex = -1;
       this.pivot.add(this.yuMaskProp);
 
+      // Fleche encochee sur la corde : visible pendant le startup des coups a arc
+      this.nockedArrowProp = this._yuFx3d
+        ? this._yuFx3d.createArrowProp('normal')
+        : createFallbackNockedArrowProp();
+      this.nockedArrowProp.visible = false;
+      this._nockedMask = 'normal';
+      this.pivot.add(this.nockedArrowProp);
+
       if (chestBone) chestBone.add(this.heavyArrowProp);
       else this.pivot.add(this.heavyArrowProp);
     }
@@ -718,18 +776,45 @@ class VRMFighterActor {
       this._maskPropIndex = -1;
       (maskParent || this.pivot).add(this.yuMaskProp);
     }
+
+    // Fleche encochee : reconstruite avec le vrai moteur FX (masque actif conserve)
+    if (this.nockedArrowProp) {
+      const nockVisible = this.nockedArrowProp.visible;
+      this._nockedMask = '';
+      this._fillNockedArrow(this._bowMask || 'normal');
+      this.nockedArrowProp.visible = nockVisible;
+    }
   }
 
   /**
-   * Replace l'arc sur la main gauche VRM, echange son masque (Ours/Loup/Aigle/Renard)
-   * et incline l'arc pendant l'armement pour accompagner la frame data du coup.
+   * Memorise la chaine de rotation pivot -> os tete en pose de repos (aucun clip
+   * joue) : c'est la reference qui permet au masque de suivre les rotations
+   * reelles de la tete sans jamais partir de travers.
+   */
+  _captureHeadRestQuat() {
+    if (this.charId !== 'yu') return;
+    const headBone = this.vrm.humanoid.getRawBoneNode('head');
+    if (!headBone) return;
+    this.root.updateMatrixWorld(true);
+    this.pivot.getWorldQuaternion(this._tmpPivotQuat).invert();
+    headBone.getWorldQuaternion(this._headRestQuat);
+    this._headRestQuat.premultiply(this._tmpPivotQuat);
+    this._headRestQuatInv.copy(this._headRestQuat).invert();
+  }
+
+  /**
+   * Replace l'arc sur la main gauche VRM, echange son masque (Ours/Loup/Aigle/Renard,
+   * ou le style neutre « normal » quand Yu ne porte aucun masque) et incline l'arc
+   * pendant l'armement pour accompagner la frame data du coup.
    */
   _updateYuBow(f, engine, C) {
     if (!this.bowProp) return;
 
     const masks = (C && C.YU_MASKS) || ['bear', 'wolf', 'eagle', 'fox'];
-    const maskIdx = Math.max(0, Math.min(masks.length - 1, f.yuMask || 0));
-    const mask = masks[maskIdx] || 'bear';
+    // Aucun masque porte (yuMask < 0) : arc et fleches en style neutre « normal »
+    const maskIndex = typeof f.yuMask === 'number' ? f.yuMask : -1;
+    const wornMask = maskIndex >= 0 && maskIndex < masks.length;
+    const mask = wornMask ? masks[maskIndex] : 'normal';
     if (mask !== this._bowMask) {
       this._bowMask = mask;
       if (this._yuFx3d) this._yuFx3d.applyBowMask(this.bowProp, mask);
@@ -778,12 +863,71 @@ class VRMFighterActor {
         this.heavyArrowProp.scale.setScalar(1 + Math.sin(phase) * 0.05);
       }
     }
+
+    // Fleche encochee sur la corde pendant l'armement (startup des coups a arc)
+    this._updateYuNockedArrow(f, atk, cfg, mask);
   }
 
   /**
-   * Pose le masque equipe sur le visage de Yu : position de l'os tete, leger
-   * decalage vers l'avant du regard, orientation face camera (lisible en 3/4).
-   * Aucun masque (ou masque disponible) = prop cache.
+   * Fleche encochee visible sur l'arc pendant l'armement : posee entre les deux
+   * mains (milieu de la corde), alignee sur le vecteur rightHand -> leftHand et
+   * teintee selon le masque actif (style neutre si aucun masque).
+   */
+  _updateYuNockedArrow(f, atk, cfg, mask) {
+    const prop = this.nockedArrowProp;
+    if (!prop) return;
+
+    // Visible uniquement pendant le startup d'un coup qui arme l'arc
+    const drawing = Boolean(atk && cfg && cfg.bowDraw && f.stateFrame < atk.startup);
+    if (!drawing) {
+      if (prop.visible) prop.visible = false;
+      return;
+    }
+
+    const right = this.vrm.humanoid.getRawBoneNode('rightHand');
+    const left = this.vrm.humanoid.getRawBoneNode('leftHand');
+    if (!right || !left) {
+      prop.visible = false;
+      return;
+    }
+
+    // Teinte du masque actif : la fleche encochee suit l'arc (jamais dans la boucle chaude)
+    if (this._nockedMask !== mask) {
+      this._nockedMask = mask;
+      this._fillNockedArrow(mask);
+    }
+
+    right.getWorldPosition(this._tmpNockA);
+    left.getWorldPosition(this._tmpNockB);
+    this.pivot.worldToLocal(this._tmpNockA);
+    this.pivot.worldToLocal(this._tmpNockB);
+
+    // Milieu de la corde, oriente de la main droite vers la main gauche
+    this._tmpNockA.lerp(this._tmpNockB, 0.5);
+    prop.position.copy(this._tmpNockA);
+    this._tmpNockB.sub(this._tmpNockA);
+    if (this._tmpNockB.lengthSq() > 1e-8) {
+      this._tmpNockB.normalize();
+      prop.quaternion.setFromUnitVectors(this._nockAxis, this._tmpNockB);
+    }
+    prop.visible = true;
+  }
+
+  /** Reconstruit la fleche encochee avec la geometrie du masque demande. */
+  _fillNockedArrow(mask) {
+    const prop = this.nockedArrowProp;
+    if (!prop) return;
+    while (prop.children.length) prop.remove(prop.children[0]);
+    const built = this._yuFx3d ? this._yuFx3d.createArrowProp(mask) : createFallbackNockedArrowProp();
+    while (built.children.length) prop.add(built.children[0]);
+    prop.visible = false;
+  }
+
+  /**
+   * Pose le masque equipe sur le visage de Yu : position ET orientation reelles de
+   * l'os tete (converties dans le repere du pivot), leger decalage vers l'avant du
+   * regard. Le masque reste ainsi solidaire du visage, meme tete inclinee.
+   * Aucun masque porte = prop cache.
    */
   _updateYuMaskProp(f, C) {
     if (!this.yuMaskProp) return;
@@ -811,18 +955,37 @@ class VRMFighterActor {
 
     const headBone =
       this.vrm.humanoid.getRawBoneNode('head') || this.vrm.humanoid.getNormalizedBoneNode('head');
-    if (headBone) headBone.getWorldPosition(this._tmpBowVec);
-    else this._tmpBowVec.set(0, 1.62, 0);
-
     const facing = f.facing >= 0 ? 1 : -1;
-    this._tmpBowVec.x += facing * 0.055;
-    this._tmpBowVec.y += 0.035;
-    this._tmpBowVec.z += 0.075;
-    this.pivot.worldToLocal(this._tmpBowVec);
-    this.yuMaskProp.position.copy(this._tmpBowVec);
 
-    // Le masque regarde la camera : on annule le yaw du pivot, avec un leger 3/4
-    this.yuMaskProp.rotation.set(0.04 * facing, -this.currentYaw + facing * 0.18, 0);
+    // Orientation de base : le masque regarde la camera (on annule le yaw du pivot,
+    // avec un leger 3/4). Elle sert de reference a laquelle s'ajoute la rotation
+    // propre de la tete.
+    this._maskEuler.set(0.04 * facing, -this.currentYaw + facing * 0.18, 0);
+    this._maskBaseQuat.setFromEuler(this._maskEuler);
+
+    if (headBone) {
+      // Position : vraie position de l'os tete ramenee dans le repere du pivot
+      headBone.getWorldPosition(this._tmpMaskPos);
+      this.pivot.worldToLocal(this._tmpMaskPos);
+
+      // Orientation : rotation reelle de l'os tete (getWorldQuaternion -> repere du
+      // pivot), corrigee de sa pose de repos. Le masque reste ainsi colle au visage
+      // meme quand Yu penche la tete, s'accroupit ou tire vers le ciel.
+      headBone.getWorldQuaternion(this._tmpHeadQuat);
+      this.pivot.getWorldQuaternion(this._tmpPivotQuat).invert();
+      this._maskDeltaQuat.copy(this._tmpPivotQuat).multiply(this._tmpHeadQuat);
+      this._maskDeltaQuat.multiply(this._headRestQuatInv);
+      this.yuMaskProp.quaternion.copy(this._maskDeltaQuat).multiply(this._maskBaseQuat);
+    } else {
+      this._tmpMaskPos.set(0, 1.62, 0);
+      this.yuMaskProp.quaternion.copy(this._maskBaseQuat);
+    }
+
+    // Decalage vers l'avant du visage, aligne sur le regard du masque (il suit la tete)
+    this._tmpMaskFwd.set(0, 0, 1).applyQuaternion(this.yuMaskProp.quaternion);
+    this._tmpMaskPos.addScaledVector(this._tmpMaskFwd, 0.06);
+    this._tmpMaskPos.y += 0.03;
+    this.yuMaskProp.position.copy(this._tmpMaskPos);
     this.yuMaskProp.visible = true;
 
     // Un masque proche de la rupture clignote (0,5 s restantes)

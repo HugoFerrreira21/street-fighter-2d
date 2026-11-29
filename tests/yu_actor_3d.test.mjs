@@ -84,22 +84,22 @@ function startFight() {
 
 const fx = { scaleX: 1, scaleY: 1 };
 
-test('Acteur VRM de Yu : les 8 clips d\'arc sont enregistres dans le mixer', async () => {
+test("Acteur VRM de Yu : les 33 clips de son set exclusif sont enregistres dans le mixer", async () => {
   const actor = await makeActor(new YuFX3DManager(new THREE.Scene()));
   const yuClips = Object.keys(actor.actions).filter((name) => name.startsWith('Yu_'));
+  const moves = Object.keys(MOVES).filter((id) => id.startsWith('yu_'));
+  const expected = new Set(moves.map((id) => MOVE_MOCAP_MAP[id].clip));
+
   assert.deepEqual(
     yuClips.sort(),
-    [
-      'Yu_Bow_Point_Blank',
-      'Yu_Bow_Shoot',
-      'Yu_Bow_Shoot_Low',
-      'Yu_Bow_Shoot_Up',
-      'Yu_Bow_Swing',
-      'Yu_Mask_Switch',
-      'Yu_Super_Masks',
-      'Yu_Trap',
-    ].sort()
+    [...expected].sort(),
+    'un clip par coup de Yu, et rien de plus'
   );
+  assert.equal(new Set(expected).size, 33, '33 clips distincts pour 33 coups');
+  // Aucun clip de combat generique partage avec les autres personnages
+  for (const clip of yuClips) {
+    assert.ok(!/^(Punch_Jab|Punch_Cross|Sword_Attack|Spell_Simple_Shoot)$/.test(clip), `${clip} est un clip partage`);
+  }
   assert.ok(actor.bowProp, 'arc attache a l\'acteur');
   assert.equal(actor.bowProp.userData.yuMask, 'bear');
 });

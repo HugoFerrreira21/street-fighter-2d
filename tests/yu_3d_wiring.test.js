@@ -20,57 +20,108 @@ const vrmStageSrc = fs.readFileSync(path.join(ROOT, 'src', 'vrm_stage.mjs'), 'ut
 const rendererSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer.js'), 'utf8');
 const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 
-const YU_CLIPS = [
-  'Yu_Bow_Shoot',
-  'Yu_Bow_Shoot_Up',
-  'Yu_Bow_Shoot_Low',
-  'Yu_Mask_Switch',
-  'Yu_Trap',
-  'Yu_Super_Masks',
-  'Yu_Bow_Swing',
-  'Yu_Bow_Point_Blank',
-];
+// Chaque personnage possede son propre module d'animations : c'est la seule
+// source de verite de ses clips de combat.
+const CLIP_MODULES = {
+  sonya: fs.readFileSync(path.join(ROOT, 'src', 'clips_sonya.mjs'), 'utf8'),
+  charlotte: fs.readFileSync(path.join(ROOT, 'src', 'clips_charlotte.mjs'), 'utf8'),
+  yu: fs.readFileSync(path.join(ROOT, 'src', 'clips_yu.mjs'), 'utf8'),
+};
 
-function extractMoveMocapKeys(source) {
-  const start = source.indexOf('const MOVE_MOCAP_MAP = {');
-  assert.ok(start > 0, 'MOVE_MOCAP_MAP introuvable');
+/** Coups declares dans la table MOVE_CLIP_MAP d'un module personnage. */
+function extractMoveKeys(source) {
+  const start = source.indexOf('export const MOVE_CLIP_MAP = {');
+  assert.ok(start > 0, 'MOVE_CLIP_MAP introuvable');
   const end = source.indexOf('\n};', start);
-  assert.ok(end > start, 'fin de MOVE_MOCAP_MAP introuvable');
-  const block = source.slice(start, end);
+  assert.ok(end > start, 'fin de MOVE_CLIP_MAP introuvable');
   const keys = new Set();
-  for (const line of block.split('\n')) {
+  for (const line of source.slice(start, end).split('\n')) {
     const match = /^\s{2}([a-z0-9_]+):\s*\{/.exec(line);
     if (match) keys.add(match[1]);
   }
   return keys;
 }
 
-test('Les 33 coups de Yu ont tous une configuration de clip VRM dediee', () => {
-  const mapped = extractMoveMocapKeys(vrmStageSrc);
+/** Clips references par la table MOVE_CLIP_MAP d'un module personnage. */
+function extractClipNames(source) {
+  const start = source.indexOf('export const MOVE_CLIP_MAP = {');
+  const end = source.indexOf('\n};', start);
+  const block = source.slice(start, end);
+  return [...block.matchAll(/clip:\s*'([^']+)'/g)].map((m) => m[1]);
+}
+
+test("Chaque personnage declare ses propres clips dans son module d'animation", () => {
+  // vrm_stage ne fabrique plus aucun clip de coup : il agrege les trois modules.
+  assert.match(
+    vrmStageSrc,
+    /const MOVE_MOCAP_MAP = \{ \.\.\.SONYA_MOVE_MAP, \.\.\.CHARLOTTE_MOVE_MAP, \.\.\.YU_MOVE_MAP \}/,
+    'MOVE_MOCAP_MAP agrege les trois jeux personnages'
+  );
+  assert.match(vrmStageSrc, /from '\.\/clips_sonya\.mjs'/, 'Sonya importe son module');
+  assert.match(vrmStageSrc, /from '\.\/clips_charlotte\.mjs'/, 'Charlotte importe son module');
+  assert.match(vrmStageSrc, /from '\.\/clips_yu\.mjs'/, 'Yu importe son module');
+  assert.match(vrmStageSrc, /function createClipsForChar\(charId, vrm\)/, 'fabrique par personnage');
+  assert.ok(!vrmStageSrc.includes('createYuBowClips'), 'plus de fabrique de clips mutualisee pour Yu');
+  assert.ok(!vrmStageSrc.includes('createCharlotteThrowClips'), 'plus de fabrique de clips mutualisee');
+
+  for (const [charId, src] of Object.entries(CLIP_MODULES)) {
+    assert.match(src, /export const MOVE_CLIP_MAP = \{/, `${charId} : table de coups exportee`);
+    assert.match(src, /export function create[A-Z][a-zA-Z]*Clips\(vrm\)/, `${charId} : fabrique de clips`);
+  }
+});
+
+test('Les 33 coups de Yu ont tous un clip dedie, et aucun ne partage de clip', () => {
+  const mapped = extractMoveKeys(CLIP_MODULES.yu);
   const yuMoves = Object.keys(MOVES).filter((id) => id.startsWith('yu_'));
 
   assert.equal(yuMoves.length, 33, 'le moveset de Yu compte 33 entrees');
   const missing = yuMoves.filter((id) => !mapped.has(id));
   assert.deepEqual(missing, [], `coups sans clip VRM : ${missing.join(', ')}`);
+  assert.equal(mapped.size, yuMoves.length, 'exactement une entree par coup de Yu');
+
+  const clips = extractClipNames(CLIP_MODULES.yu);
+  assert.equal(clips.length, 33, 'un clip declare par coup');
+  assert.equal(new Set(clips).size, 33, 'aucun clip partage entre deux coups de Yu');
+  for (const clip of clips) {
+    assert.ok(clip.startsWith('Yu_'), `clip de Yu mal prefixe : ${clip}`);
+    assert.ok(!/Bow_Shoot'|Bow_Shoot_Up'|Sword_Attack|Punch_Jab|Punch_Cross|Spell_Simple_Shoot/.test(clip), `clip mocap partage reintroduit : ${clip}`);
+  }
 });
 
-test('Les clips utilises par Yu existent vraiment (proceduraux ou librairie mocap)', () => {
-  const needed = (vrmStageSrc.match(/const NEEDED_CLIPS = \[([\s\S]*?)\];/) || [])[1] || '';
-  for (const clip of YU_CLIPS) {
-    assert.ok(vrmStageSrc.includes(`buildProceduralVRMClip('${clip}'`), `clip procedural ${clip} construit`);
-    assert.ok(
-      vrmStageSrc.includes(`action = this.mixer.clipAction(yuClip)`) ||
-        vrmStageSrc.includes(`clipAction`),
-      'les clips Yu sont enregistres dans le mixer'
-    );
+test("Sonya et Charlotte ont elles aussi un clip unique par coup", () => {
+  for (const [charId, src] of Object.entries({ sonya: CLIP_MODULES.sonya, charlotte: CLIP_MODULES.charlotte })) {
+    const moves = Object.keys(MOVES).filter((id) => id.startsWith(`${charId}_`));
+    const mapped = extractMoveKeys(src);
+    const missing = moves.filter((id) => !mapped.has(id));
+    assert.deepEqual(missing, [], `${charId} : coups sans clip (${missing.join(', ')})`);
+    const clips = extractClipNames(src);
+    assert.equal(new Set(clips).size, clips.length, `${charId} : aucun clip partage entre deux coups`);
+    for (const clip of clips) {
+      assert.ok(
+        !/^(Punch_Jab|Punch_Cross|Sword_Attack|Spell_Simple_Shoot|Push_Loop|Dance_Loop)$/.test(clip),
+        `${charId} : clip mocap generique reutilise (${clip})`
+      );
+    }
   }
-  // Les coups aeriens et le tir accroupi reutilisent les clips Yu, pas des clips absents
-  const mapStart = vrmStageSrc.indexOf('yu_jump_light:');
-  const mapEnd = vrmStageSrc.indexOf('};', mapStart);
-  const yuBlock = vrmStageSrc.slice(mapStart, mapEnd);
-  for (const clip of new Set([...yuBlock.matchAll(/clip:\s*'([^']+)'/g)].map((m) => m[1]))) {
-    const known = YU_CLIPS.includes(clip) || needed.includes(`'${clip}'`);
-    assert.ok(known, `clip inconnu reference par un coup de Yu : ${clip}`);
+});
+
+test("Aucun clip de combat n'est partage entre deux personnages", () => {
+  const sets = Object.entries(CLIP_MODULES).map(([charId, src]) => [charId, new Set(extractClipNames(src))]);
+  for (let i = 0; i < sets.length; i++) {
+    for (let j = i + 1; j < sets.length; j++) {
+      const [aId, a] = sets[i];
+      const [bId, b] = sets[j];
+      const shared = [...a].filter((clip) => b.has(clip));
+      assert.deepEqual(shared, [], `${aId} et ${bId} partagent : ${shared.join(', ')}`);
+    }
+  }
+  // Et aucun clip de combat ne vient de la librairie mocap commune.
+  const allClips = sets.flatMap(([, set]) => [...set]);
+  for (const clip of allClips) {
+    assert.ok(
+      !/^(Punch_Jab|Punch_Cross|Sword_Attack|Spell_Simple_Shoot)$/.test(clip),
+      `clip mocap generique utilise comme coup : ${clip}`
+    );
   }
 });
 

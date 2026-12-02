@@ -227,10 +227,19 @@ export class YuFX3DManager {
 
   _fillBowHolder(holder, mask) {
     while (holder.children.length) holder.remove(holder.children[0]);
-    // « sans masque » : arc de bois neutre procedural, jamais la version Ours
-    const useTemplate = mask !== NORMAL_MASK;
-    const tpl = useTemplate ? this.bowTemplates[mask] || this.bowTemplates.bear : null;
+    // « sans masque » : le VRAI arc sculpte Blender re-teint bois naturel chaud des
+    // que yu_bow.glb est charge (jamais les couleurs animales Ours/Renard...) ;
+    // repli sur le cylindre procedural uniquement si le GLB manque.
+    const neutral = mask === NORMAL_MASK;
+    const glbBow =
+      this.bowTemplates.bear ||
+      this.bowTemplates.wolf ||
+      this.bowTemplates.eagle ||
+      this.bowTemplates.fox ||
+      null;
+    const tpl = neutral ? glbBow : this.bowTemplates[mask] || this.bowTemplates.bear || null;
     const arc = tpl ? tpl.clone(true) : this._buildProceduralBow(mask);
+    if (neutral && tpl) this._tintNeutralBow(arc);
 
     // Repere Blender exporte en Y-up : l'axe long de l'arc est +Z et la courbure +X.
     // 1) Poignee ramenee sur l'origine du groupe (le prop est ensuite pose sur la main).
@@ -257,17 +266,85 @@ export class YuFX3DManager {
 
   createArrowProp(mask = 'bear') {
     const key = STYLE_KEYS.indexOf(mask) >= 0 ? mask : 'bear';
-    // « sans masque » : hampe de bois naturel + pointe acier, aucun mesh animal
-    const tpl = key === NORMAL_MASK ? null : this.arrowTemplates[key] || this.arrowTemplates.bear;
+    // « sans masque » : la VRAIE fleche Blender re-teintee bois naturel + pointe
+    // acier #e2e8f0 des que yu_arrow.glb est charge ; repli procedural si GLB absent.
+    const neutral = key === NORMAL_MASK;
+    const glbArrow =
+      this.arrowTemplates.bear ||
+      this.arrowTemplates.wolf ||
+      this.arrowTemplates.eagle ||
+      this.arrowTemplates.fox ||
+      null;
+    const tpl = neutral
+      ? glbArrow
+      : this.arrowTemplates[key] || this.arrowTemplates.bear || null;
     const root = new THREE.Group();
     root.name = `YuArrow_${key}`;
     const body = new THREE.Group();
     body.add(tpl ? tpl.clone(true) : this._buildProceduralArrow(key));
+    if (neutral && tpl) this._tintNeutralArrow(body);
     this._addArrowFletchings(body, key);
     // Le GLB pointe vers -Z (pointe) : Ry(-90) l'aligne sur +X, direction de vol.
     body.rotation.y = -Math.PI / 2;
     root.add(body);
     return root;
+  }
+
+  /**
+   * Re-teinte un arc Blender clone en bois naturel chaud « sans masque » :
+   * bois #9c7344 (roughness 0.55), corde lin clair #e5dec9, garnitures acier
+   * #cbd5e1. Les materiaux des templates sont PARTAGES entre tous les props :
+   * on assigne de nouveaux materiaux (mis en cache une seule fois), on ne
+   * mute jamais l'original — les arcs animaliers restent intouches.
+   */
+  _tintNeutralBow(arc) {
+    this._ensureNeutralMaterials();
+    arc.traverse((obj) => {
+      if (!obj.isMesh) return;
+      const name = obj.name || '';
+      if (/_str$/.test(name)) {
+        obj.material = this._neutralStringMat; // corde
+      } else if (/_(grip|nb|nt|rib|paw|f\d+)$/.test(name)) {
+        obj.material = this._neutralSteelMat; // garnitures
+      } else {
+        obj.material = this._neutralWoodMat; // branches et corps
+      }
+    });
+  }
+
+  /** Re-teinte une fleche Blender clonee : hampe bois naturel + pointe acier #e2e8f0. */
+  _tintNeutralArrow(rootObj) {
+    this._ensureNeutralMaterials();
+    rootObj.traverse((obj) => {
+      if (!obj.isMesh) return;
+      const name = obj.name || '';
+      if (/_tip$/.test(name)) obj.material = this._neutralTipMat;
+      else if (/_nock$/.test(name)) obj.material = this._neutralSteelMat;
+      else obj.material = this._neutralWoodMat;
+    });
+  }
+
+  /** Palette neutre « sans masque » : allouee une seule fois, zero GC ensuite. */
+  _ensureNeutralMaterials() {
+    if (this._neutralWoodMat) return;
+    this._neutralWoodMat = new THREE.MeshStandardMaterial({
+      color: 0x9c7344, // bois naturel chaud
+      roughness: 0.55,
+      metalness: 0.05,
+    });
+    this._neutralStringMat = new THREE.MeshBasicMaterial({
+      color: 0xe5dec9, // lin clair
+    });
+    this._neutralSteelMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1, // garnitures acier
+      roughness: 0.34,
+      metalness: 0.85,
+    });
+    this._neutralTipMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0, // pointe acier clair
+      roughness: 0.18,
+      metalness: 0.95,
+    });
   }
 
   /**
@@ -1198,89 +1275,35 @@ export class YuFX3DManager {
   }
 
   /**
-   * Pre-alloue 2 joueurs x 3 entites = 6 silhouettes d'archère holographique
-   * (buste, tete, membres, masque Renard en tete, arc fantome, anneau d'aura).
-   * Les geometries sont partagees : aucune allocation GPU pendant le combat.
+   * Pre-alloue 2 joueurs x 2 anneaux d'aura orange AU SOL (leurre + double) :
+   * les clones Renard sont de vrais modeles VRM 3D geres par vrm_stage.mjs —
+   * plus AUCUN bonhomme en capsules/spheres/torus ici. Les geometries sont
+   * partagees : aucune allocation GPU pendant le combat.
    */
   _initFoxEntities() {
     this._foxEntities = [];
-    const geoTorso = new THREE.CapsuleGeometry(0.115, 0.3, 4, 10);
-    const geoHead = new THREE.SphereGeometry(0.105, 12, 10);
-    const geoLeg = new THREE.CapsuleGeometry(0.045, 0.38, 3, 7);
-    const geoArm = new THREE.CapsuleGeometry(0.036, 0.28, 3, 7);
-    const geoBow = new THREE.TorusGeometry(0.42, 0.012, 5, 20, Math.PI * 1.15);
-    const geoString = new THREE.CylinderGeometry(0.0035, 0.0035, 0.78, 4);
-
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 4; i++) {
       const group = new THREE.Group();
-      group.name = 'YuFoxEntity3D';
+      group.name = 'YuFoxAura3D';
       group.visible = false;
 
-      // Hologramme d'archère orange lumineux
-      const bodyMat = this._foxHologramMaterial(0xf97316, 0.46);
-      const glowMat = this._foxHologramMaterial(0xfb923c, 0.7);
+      // Discret anneau d'aura orange au sol (hologramme additif, zero GC)
       const auraMat = this._foxHologramMaterial(0xf97316, 0.55);
-
-      const torso = new THREE.Mesh(geoTorso, bodyMat);
-      torso.position.set(0, 1.0, 0);
-      const head = new THREE.Mesh(geoHead, glowMat);
-      head.position.set(0, 1.38, 0.01);
-
-      const legL = new THREE.Mesh(geoLeg, bodyMat);
-      legL.position.set(-0.085, 0.42, 0);
-      legL.rotation.z = 0.06;
-      const legR = new THREE.Mesh(geoLeg, bodyMat);
-      legR.position.set(0.085, 0.42, 0);
-      legR.rotation.z = -0.06;
-
-      const armBow = new THREE.Mesh(geoArm, bodyMat);
-      armBow.position.set(0.17, 1.14, 0.05);
-      armBow.rotation.z = -1.05;
-      const armString = new THREE.Mesh(geoArm, bodyMat);
-      armString.position.set(-0.16, 1.16, 0.02);
-      armString.rotation.z = 0.8;
-
-      // Masque Renard en tete : la vraie geometrie du masque, materialisee en hologramme
-      const mask = this.createMaskProp('fox');
-      mask.scale.setScalar(0.74);
-      mask.position.set(0, 1.44, 0.02);
-      mask.traverse((obj) => {
-        if (obj.isMesh) obj.material = glowMat;
-      });
-
-      // Arc fantome (demi-lune ouverte vers l'avant) + corde
-      const bow = new THREE.Mesh(geoBow, glowMat);
-      bow.position.set(0.24, 1.13, 0.12);
-      bow.rotation.z = -Math.PI * 0.18;
-      const string = new THREE.Mesh(geoString, auraMat);
-      string.position.set(0.3, 1.13, 0.04);
-      string.rotation.z = -0.12;
-
-      // Anneau d'aura au sol (leurre : pulsation au sol)
       const aura = new THREE.Mesh(this._ringGeo, auraMat);
       aura.rotation.x = -Math.PI / 2;
       aura.position.y = 0.015;
 
-      group.add(torso, head, legL, legR, armBow, armString, mask, bow, string, aura);
+      group.add(aura);
       this.scene.add(group);
-      this._foxEntities.push({
-        group,
-        bodyMat,
-        glowMat,
-        auraMat,
-        aura,
-        baseBody: 0.46,
-        baseGlow: 0.7,
-        baseAura: 0.55,
-      });
+      this._foxEntities.push({ group, auraMat, aura, baseAura: 0.55 });
     }
   }
 
-  /** Pose une silhouette dans le monde (pixels moteur -> metres Three.js +Y = haut). */
-  _placeFoxEntity(entity, xPx, yPx, opacity, auraStrength, auraScale, facing, C) {
+  /** Pose un anneau d'aura au sol (pixels moteur -> metres Three.js, +Y = haut). */
+  _placeFoxAura(entity, xPx, yPx, strength, scale, C) {
     const stageW = C && C.STAGE_WIDTH ? C.STAGE_WIDTH : 960;
     const groundY = C && C.GROUND_Y !== undefined ? C.GROUND_Y : 460;
-    const visible = opacity > 0.02;
+    const visible = strength > 0.02;
     entity.group.visible = visible;
     if (!visible) return;
     entity.group.position.set(
@@ -1288,83 +1311,55 @@ export class YuFX3DManager {
       (groundY - yPx) / PIXELS_PER_METER,
       0.05
     );
-    entity.group.rotation.y = facing >= 0 ? 0.32 : -0.32;
-    entity.bodyMat.opacity = entity.baseBody * opacity;
-    entity.glowMat.opacity = entity.baseGlow * opacity;
-    entity.aura.visible = auraStrength > 0.02;
-    entity.auraMat.opacity = entity.baseAura * opacity * auraStrength;
-    entity.aura.scale.setScalar(auraScale);
+    entity.auraMat.opacity = entity.baseAura * strength;
+    entity.aura.scale.setScalar(scale);
   }
 
-  /** Silhouettes 3D des entites Renard encore actives pour chacun des 2 joueurs. */
+  /**
+   * Anneaux d'aura au sol des entites Renard actives (leurre + double) pour
+   * chacun des 2 joueurs. Les CORPS des 3 entites (clone de feinte, leurre,
+   * double) sont de vrais clones VRM orange transparents dans vrm_stage.mjs :
+   * ce moteur ne garde que le marquage orange au sol, jamais de personnage.
+   */
   _syncFoxEntities(engine, C) {
     if (!this._foxEntities || !this._foxEntities.length || !engine) return;
     const clock = this._fxClock || 0;
-    const cloneTotal = (C && C.YU_FOX_CLONE_FRAMES) || 42;
-    const decoyTotal = (C && C.YU_FOX_DECOY_FRAMES) || 180;
 
     for (let i = 0; i < 2; i++) {
       const f = i === 0 ? engine.p1 : engine.p2;
-      const base = i * 3;
-      const eClone = this._foxEntities[base];
-      const eDecoy = this._foxEntities[base + 1];
-      const eGhost = this._foxEntities[base + 2];
-      if (!eClone || !eDecoy || !eGhost) continue;
+      const eDecoy = this._foxEntities[i * 2];
+      const eGhost = this._foxEntities[i * 2 + 1];
+      if (!eDecoy || !eGhost) continue;
 
       const isYu = Boolean(f && f.charId === 'yu');
-      const facing = f && f.facing >= 0 ? 1 : -1;
 
-      // 1. Feinte dans le dos : le clone s'efface sur les frames restantes
-      const clone = isYu ? f.yuClone : null;
-      if (clone) {
-        const left = Math.max(0, Math.min(1, (clone.framesLeft || 0) / cloneTotal));
-        this._placeFoxEntity(
-          eClone,
-          clone.x,
-          clone.y,
-          0.35 + 0.6 * left,
-          0.25 * left,
-          0.8 + 0.1 * Math.sin(clock * 10),
-          facing,
-          C
-        );
-      } else {
-        eClone.group.visible = false;
-      }
-
-      // 2. Clone leurre immobile : silhouette + anneau pulsant au sol
+      // Leurre immobile : anneau pulsant au sol sous (decoy.x, sol)
       const decoy = isYu ? f.yuDecoy : null;
       if (decoy) {
-        const left = Math.max(0, Math.min(1, (decoy.framesLeft || 0) / Math.min(24, decoyTotal)));
         const pulse = 0.78 + 0.22 * Math.sin(clock * 6.5);
-        this._placeFoxEntity(
+        this._placeFoxAura(
           eDecoy,
           decoy.x,
           decoy.y,
-          (0.55 + 0.35 * pulse) * left,
-          0.9 * pulse,
+          pulse,
           1.05 + 0.22 * Math.sin(clock * 6.5),
-          facing,
           C
         );
       } else {
         eDecoy.group.visible = false;
       }
 
-      // 3. Double fantomatique : silhouette flottante qui pulse pendant les 5 s
-      const ghostOn = isYu && (f.yuGhostTimer || 0) > 0;
-      if (ghostOn) {
-        const ghostTotal = (C && C.YU_FOX_GHOST_FRAMES) || 300;
-        const lifeLeft = Math.max(0, Math.min(1, f.yuGhostTimer / ghostTotal));
-        const pulse = 0.5 + 0.5 * Math.sin(clock * 4.2);
-        this._placeFoxEntity(
+      // Double fantomatique : anneau discret fixe sous son point de spawn
+      // IMMOBILE (f.yuGhost.x, C.GROUND_Y) — il ne suit JAMAIS Yu.
+      const ghost = isYu ? f.yuGhost : null;
+      if (ghost) {
+        const pulse = 0.6 + 0.4 * Math.sin(clock * 4.2);
+        this._placeFoxAura(
           eGhost,
-          f.x - facing * 54,
-          f.y - 150,
-          (0.3 + 0.6 * pulse) * (0.45 + 0.55 * lifeLeft),
-          0,
-          1,
-          facing,
+          ghost.x,
+          C.GROUND_Y,
+          pulse,
+          0.92 + 0.12 * Math.sin(clock * 4.2),
           C
         );
       } else {

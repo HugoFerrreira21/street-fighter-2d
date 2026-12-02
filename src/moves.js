@@ -1760,6 +1760,15 @@
       : root.SF.MOVES_YU || {};
   Object.assign(MOVES, YU_MOVES);
 
+  // ---------------------------------------------------------------------------
+  // AAREN X BIMI (KOGLOG) — set complet isole dans src/moves_aaren.js (23 coups)
+  // ---------------------------------------------------------------------------
+  const AAREN_MOVES =
+    typeof module !== 'undefined' && module.exports
+      ? require('./moves_aaren')
+      : root.SF.MOVES_AAREN || {};
+  Object.assign(MOVES, AAREN_MOVES);
+
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = MOVES;
   } else {

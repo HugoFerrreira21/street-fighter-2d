@@ -193,6 +193,13 @@
         ? { x: f.yuClone.x, y: f.yuClone.y, framesLeft: f.yuClone.framesLeft, shotIn: f.yuClone.shotIn }
         : null,
       yuPassThrough: f.yuPassThrough,
+      slowFrames: f.slowFrames || 0,
+      aarenShieldFrames: f.aarenShieldFrames || 0,
+      aarenShieldHp: f.aarenShieldHp || 0,
+      aarenKoglogTimer: f.aarenKoglogTimer || 0,
+      aarenKoglogExitVuln: f.aarenKoglogExitVuln || 0,
+      swallowFrames: f.swallowFrames || 0,
+      swallowOwnerId: f.swallowOwnerId || null,
       currentMoveId: f.currentMove ? f.currentMove.id : null,
       gatlingChain: f.gatlingChain,
       moveHasHit: f.moveHasHit,
@@ -333,6 +340,13 @@
       ? { x: snap.yuClone.x, y: snap.yuClone.y, framesLeft: snap.yuClone.framesLeft, shotIn: snap.yuClone.shotIn }
       : null;
     target.yuPassThrough = snap.yuPassThrough || 0;
+    target.slowFrames = snap.slowFrames || 0;
+    target.aarenShieldFrames = snap.aarenShieldFrames || 0;
+    target.aarenShieldHp = snap.aarenShieldHp || 0;
+    target.aarenKoglogTimer = snap.aarenKoglogTimer || 0;
+    target.aarenKoglogExitVuln = snap.aarenKoglogExitVuln || 0;
+    target.swallowFrames = snap.swallowFrames || 0;
+    target.swallowOwnerId = snap.swallowOwnerId || null;
     target.currentMove = snap.currentMoveId ? (MOVES[snap.currentMoveId] || null) : null;
     target.gatlingChain = snap.gatlingChain;
     target.moveHasHit = snap.moveHasHit;
@@ -478,6 +492,15 @@
       yuClone: null, // clone de la feinte dans le dos (Renard cote)
       yuPassThrough: 0, // frames de traversee de l'adversaire (cross-up)
 
+      // Statuts speciaux Aaren & Bimi (Koglog) + slow generique
+      slowFrames: 0,
+      aarenShieldFrames: 0,
+      aarenShieldHp: 0,
+      aarenKoglogTimer: 0,
+      aarenKoglogExitVuln: 0,
+      swallowFrames: 0,
+      swallowOwnerId: null,
+
       currentMove: null,
       gatlingChain: 0,
       moveHasHit: false,
@@ -528,6 +551,10 @@
     }
 
     _getGatlingMove(f, dir, step) {
+      if (f.charId === 'aaren' && (f.aarenKoglogTimer || 0) > 0) {
+        const kId = f.moveMap && f.moveMap[`koglog_${dir}`];
+        if (kId && MOVES[kId]) return MOVES[kId];
+      }
       const list = f.moveMap && f.moveMap[`normal_${dir}`];
       if (!Array.isArray(list) || list.length === 0) return null;
       const idx = clamp(step - 1, 0, list.length - 1);
@@ -650,6 +677,23 @@
           yuMask: p.yuMask || null,
           unblockable: Boolean(p.unblockable),
           isIllusion: Boolean(p.isIllusion),
+          heavy: p.heavy !== undefined ? p.heavy : 1,
+          gravity: p.gravity || 0,
+          gravityDelay: p.gravityDelay || 0,
+          vanishOnGround: Boolean(p.vanishOnGround),
+          homing: p.homing ? { x: p.homing.x || 0, y: p.homing.y || 0, frames: p.homing.frames || 0 } : null,
+          knockbackCorner: Boolean(p.knockbackCorner),
+          launchVy: p.launchVy !== undefined ? p.launchVy : null,
+          slamDown: Boolean(p.slamDown),
+          groundBurst: p.groundBurst
+            ? { width: p.groundBurst.width, height: p.groundBurst.height, life: p.groundBurst.life }
+            : null,
+          groundBurstDone: Boolean(p.groundBurstDone),
+          antiair: Boolean(p.antiair),
+          ghostShot: Boolean(p.ghostShot),
+          decoyShot: Boolean(p.decoyShot),
+          eagleMarkShot: Boolean(p.eagleMarkShot),
+          appliesSlow: p.appliesSlow || 0,
         };
       }
 
@@ -761,6 +805,23 @@
           yuMask: p.yuMask || null,
           unblockable: Boolean(p.unblockable),
           isIllusion: Boolean(p.isIllusion),
+          heavy: p.heavy !== undefined ? p.heavy : 1,
+          gravity: p.gravity || 0,
+          gravityDelay: p.gravityDelay || 0,
+          vanishOnGround: Boolean(p.vanishOnGround),
+          homing: p.homing ? { x: p.homing.x || 0, y: p.homing.y || 0, frames: p.homing.frames || 0 } : null,
+          knockbackCorner: Boolean(p.knockbackCorner),
+          launchVy: p.launchVy !== undefined ? p.launchVy : null,
+          slamDown: Boolean(p.slamDown),
+          groundBurst: p.groundBurst
+            ? { width: p.groundBurst.width, height: p.groundBurst.height, life: p.groundBurst.life }
+            : null,
+          groundBurstDone: Boolean(p.groundBurstDone),
+          antiair: Boolean(p.antiair),
+          ghostShot: Boolean(p.ghostShot),
+          decoyShot: Boolean(p.decoyShot),
+          eagleMarkShot: Boolean(p.eagleMarkShot),
+          appliesSlow: p.appliesSlow || 0,
         };
       }
       this.projectiles = projectiles;
@@ -809,13 +870,26 @@
             ? C.CROUCH_HEIGHT
             : C.STAND_HEIGHT;
 
-      const width =
+      let width =
         f.state === STATE.KNOCKDOWN || f.state === STATE.KO
           ? 110
           : C.HURTBOX_WIDTH;
 
+      let x = f.x - width / 2;
+      // Passif d'Aaren & Bimi : Bimi reste lie a Aaren pendant ses attaques d'allonge -> hurtbox etendue vers l'avant
+      if (
+        f.charId === 'aaren' &&
+        f.state === STATE.ATTACK &&
+        f.currentMove &&
+        f.currentMove.bimiExtendHurtbox
+      ) {
+        const bonus = C.AAREN_BIMI_EXTEND_HURTBOX_BONUS || 26;
+        if (f.facing === -1) x -= bonus;
+        width += bonus;
+      }
+
       return {
-        x: f.x - width / 2,
+        x,
         y: f.y - height,
         width,
         height,
@@ -877,6 +951,12 @@
 
     _canUseMove(f, move) {
       if (!move) return false;
+      if (move.groundedOnly && !f.grounded) {
+        return false;
+      }
+      if (move.aarenTrampoline && !f.grounded) {
+        return false;
+      }
       // Double Estoc Lourd (requiresBothBlades) : indisponible hors Super Duo si une demi-lame est en vol
       if (
         move.requiresBothBlades &&
@@ -1934,6 +2014,34 @@
       if (f.bewitchedFrames > 0) f.bewitchedFrames--;
       if (f.confusedFrames > 0) f.confusedFrames--;
       if (f.wrappedFrames > 0) f.wrappedFrames--;
+      if (f.slowFrames > 0) f.slowFrames--;
+      if (f.aarenShieldFrames > 0) {
+        f.aarenShieldFrames--;
+        if (f.aarenShieldFrames === 0) {
+          f.aarenShieldHp = 0;
+        }
+      }
+      if (f.aarenKoglogExitVuln > 0) {
+        f.aarenKoglogExitVuln--;
+      }
+      if (f.aarenKoglogTimer > 0) {
+        f.aarenKoglogTimer--;
+        if (f.aarenKoglogTimer === 0) {
+          f.aarenKoglogExitVuln = C.AAREN_KOGLOG_EXIT_VULN_FRAMES || 12;
+          if (f.state === STATE.ATTACK && f.currentMove && f.currentMove.koglogMove) {
+            f.state = STATE.IDLE;
+            f.stateFrame = 0;
+            f.currentMove = null;
+            f.gatlingChain = 0;
+          }
+          this.events.push({
+            type: 'aaren_koglog_end',
+            ownerId: f.id,
+            x: f.x,
+            y: f.y - 90,
+          });
+        }
+      }
       if (f.doubleTimer > 0) {
         f.doubleTimer--;
         if (f.doubleTimer === 0) {
@@ -1979,6 +2087,56 @@
       }
 
       f.stateFrame++;
+
+      // --- CIBLE AVALEE PAR BIMI (STATE.SWALLOWED -> CRACHAT KNOCKDOWN) ---
+      if (f.state === STATE.SWALLOWED) {
+        const owner =
+          f.swallowOwnerId === 'p1' ? this.p1 : f.swallowOwnerId === 'p2' ? this.p2 : opp;
+        f.invulnFrames = Math.max(f.invulnFrames, 2);
+        if (owner) {
+          f.x = clamp(owner.x + owner.facing * 42, C.STAGE_LEFT, C.STAGE_RIGHT);
+          f.y = owner.y;
+        }
+        f.vx = 0;
+        f.vy = 0;
+        f.swallowFrames = Math.max(0, (f.swallowFrames || 0) - 1);
+        if (f.swallowFrames <= 0) {
+          const spitDir = owner ? owner.facing : -f.facing;
+          f.state = STATE.KNOCKDOWN;
+          f.stateFrame = 0;
+          f.grounded = false;
+          f.vx = spitDir * 14.5;
+          f.vy = -9.5;
+          f.invulnFrames = 0;
+          f.swallowOwnerId = null;
+          this.events.push({
+            type: 'aaren_spit',
+            ownerId: owner ? owner.id : null,
+            defenderId: f.id,
+            x: f.x,
+            y: f.y - 76,
+          });
+          this._updatePhysics(f);
+        }
+        return;
+      }
+
+      // --- VULNERABILITE DE SORTIE KOGLOG INSTALL (12f) ---
+      if (f.aarenKoglogExitVuln > 0) {
+        f.vx *= 0.72;
+        if (
+          f.state !== STATE.HITSTUN &&
+          f.state !== STATE.KNOCKDOWN &&
+          f.state !== STATE.KO &&
+          f.state !== STATE.SWALLOWED
+        ) {
+          f.state = f.grounded ? STATE.IDLE : STATE.JUMP;
+          f.currentMove = null;
+          f.gatlingChain = 0;
+        }
+        this._updatePhysics(f);
+        return;
+      }
 
       // --- ROULADE AU SOL (ROLL) ---
       if (f.state === STATE.ROLL) {
@@ -2216,6 +2374,59 @@
           f.vx = f.facing * m.moveVelX;
         }
 
+        // 3b. Mecaniques speciales Aaren & Bimi (Bouclier Mobile, Trampoline, Koglog Install)
+        if (m.aarenShield) {
+          if (f.stateFrame === m.startup) {
+            f.aarenShieldFrames = m.aarenShield.duration || C.AAREN_SHIELD_DURATION_FRAMES || 40;
+            f.aarenShieldHp = m.aarenShield.hp || C.AAREN_SHIELD_MAX_HP || 2;
+            this.events.push({
+              type: 'aaren_shield_start',
+              ownerId: f.id,
+              x: f.x + f.facing * 24,
+              y: f.y - 84,
+            });
+          }
+          if (f.aarenShieldFrames > 0) {
+            f.vx = f.facing * (m.aarenShield.advanceSpeed || C.AAREN_SHIELD_ADVANCE_SPEED || 2.0);
+          } else if (f.stateFrame > m.startup && f.stateFrame < m.startup + m.active) {
+            // Bouclier casse avant la fin -> termine le coup proprement
+            f.state = f.grounded ? STATE.IDLE : STATE.JUMP;
+            f.stateFrame = 0;
+            f.currentMove = null;
+            f.gatlingChain = 0;
+            this._updatePhysics(f);
+            return;
+          }
+        }
+        if (m.aarenTrampoline && f.stateFrame === m.startup) {
+          f.vy = m.aarenTrampoline.vy || C.AAREN_TRAMPOLINE_VY || -22;
+          const moveDir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+          if (moveDir !== 0) f.vx = moveDir * f.jumpForwardSpeed;
+          f.grounded = false;
+          f.state = STATE.JUMP;
+          f.stateFrame = 0;
+          f.currentMove = null;
+          f.gatlingChain = 0;
+          this.events.push({
+            type: 'aaren_trampoline',
+            ownerId: f.id,
+            x: f.x,
+            y: C.GROUND_Y,
+          });
+          this._updatePhysics(f);
+          return;
+        }
+        if (m.aarenKoglogInstall && f.stateFrame === m.startup) {
+          f.aarenKoglogTimer = m.aarenKoglogInstall.duration || C.AAREN_KOGLOG_DURATION_FRAMES || 270;
+          this.events.push({
+            type: 'aaren_koglog_start',
+            ownerId: f.id,
+            duration: f.aarenKoglogTimer,
+            x: f.x,
+            y: f.y - 90,
+          });
+        }
+
         // 4. Nuage Rose d'invisibilite (Special Bas : 0.2s incantation -> 5s nuage)
         if (m.spawnsPinkCloud && !f.pinkCloudSpawned && f.stateFrame === m.startup) {
           f.pinkCloudSpawned = true;
@@ -2355,6 +2566,10 @@
           } else if (kind === 'arrow_sky') {
             vy = pDef.vy || -14.0;
             lifetime = 100;
+          } else if (kind === 'aaren_spit') {
+            projColor = '#2a144a';
+            projAccent = '#a855f7';
+            lifetime = pDef.lifetime || 110;
           }
 
           this.projectiles.push({
@@ -2387,6 +2602,10 @@
             spinAngle: 0,
             returnedHitDone: false,
             duoBoosted,
+            gravity: pDef.gravity || 0,
+            gravityDelay: pDef.gravityDelay || 0,
+            vanishOnGround: Boolean(pDef.vanishOnGround),
+            appliesSlow: pDef.appliesSlow || 0,
           });
 
           if (isBlade) {
@@ -2479,7 +2698,14 @@
             }
           } else {
             this.events.push({
-              type: kind === 'pink_mist' ? 'pink_mist' : pDef.isSuper ? 'super_fireball' : 'fireball',
+              type:
+                kind === 'aaren_spit'
+                  ? 'aaren_spit_shot'
+                  : kind === 'pink_mist'
+                    ? 'pink_mist'
+                    : pDef.isSuper
+                      ? 'super_fireball'
+                      : 'fireball',
               ownerId: f.id,
               x: spawnX,
               y: spawnY,
@@ -2671,7 +2897,10 @@
           this._consumeInputBuffer(f, ['jump']);
           f.grounded = false;
           f.vy = f.jumpVelocity;
-          const spdMult = f.charId === 'charlotte' && f.doubleTimer > 0 ? (C.CHARLOTTE_BUFF_SPEED_MULT || 1.2) : 1.0;
+          let spdMult = 1.0;
+          if (f.charId === 'charlotte' && f.doubleTimer > 0) spdMult *= C.CHARLOTTE_BUFF_SPEED_MULT || 1.2;
+          if (f.charId === 'aaren' && (f.aarenKoglogTimer || 0) > 0) spdMult *= C.AAREN_KOGLOG_SPEED_MULT || 1.25;
+          if ((f.slowFrames || 0) > 0) spdMult *= C.AAREN_SLOW_FACTOR || 0.65;
           const forward = f.facing === 1 ? input.right : input.left;
           const back = f.facing === 1 ? input.left : input.right;
           if (forward) f.vx = f.facing * f.jumpForwardSpeed * spdMult;
@@ -2691,8 +2920,11 @@
           return;
         }
 
-        // Course fluide avec acceleration, inertie et derapage (skid) + buff vitesse Charles (+20%)
-        let speedMult = f.charId === 'charlotte' && f.doubleTimer > 0 ? (C.CHARLOTTE_BUFF_SPEED_MULT || 1.2) : 1.0;
+        // Course fluide avec acceleration, inertie et derapage (skid) + buffs vitesse (Charles / Koglog / Slow)
+        let speedMult = 1.0;
+        if (f.charId === 'charlotte' && f.doubleTimer > 0) speedMult *= C.CHARLOTTE_BUFF_SPEED_MULT || 1.2;
+        if (f.charId === 'aaren' && (f.aarenKoglogTimer || 0) > 0) speedMult *= C.AAREN_KOGLOG_SPEED_MULT || 1.25;
+        if ((f.slowFrames || 0) > 0) speedMult *= C.AAREN_SLOW_FACTOR || 0.65;
         const forward = f.facing === 1 ? input.right : input.left;
         const back = f.facing === 1 ? input.left : input.right;
         if (forward && !back) {
@@ -2967,12 +3199,14 @@
     }
 
     _resolvePushboxes() {
-      // Ne pas bloquer pendant une roulade / esquive aerienne / cross-up (traverse l'adversaire)
+      // Ne pas bloquer pendant une roulade / esquive aerienne / cross-up / engloutissement
       if (
         this.p1.state === STATE.ROLL ||
         this.p2.state === STATE.ROLL ||
         this.p1.state === STATE.AIR_DODGE ||
         this.p2.state === STATE.AIR_DODGE ||
+        this.p1.state === STATE.SWALLOWED ||
+        this.p2.state === STATE.SWALLOWED ||
         this.p1.yuPassThrough > 0 ||
         this.p2.yuPassThrough > 0
       ) {
@@ -3074,8 +3308,14 @@
             continue;
           }
         } else {
+          if (p.gravityDelay > 0) p.gravityDelay--;
+          else if (p.gravity) p.vy = (p.vy || 0) + p.gravity;
           p.x += p.vx;
           p.y += p.vy || 0;
+          if (p.vanishOnGround && p.y >= C.GROUND_Y - 2) {
+            this.projectiles.splice(i, 1);
+            continue;
+          }
         }
 
         if (p.lifetime !== null) {
@@ -3171,6 +3411,7 @@
       const canHitActive =
         defender.invulnFrames <= 0 &&
         defender.state !== STATE.KNOCKDOWN &&
+        defender.state !== STATE.SWALLOWED &&
         defender.state !== STATE.KO;
       const hurtbox = canHitActive ? this.getHurtbox(defender) : null;
       const hitsActive = Boolean(hurtbox && rectsOverlap(hitbox, hurtbox));
@@ -3257,6 +3498,7 @@
         const canHitActive =
           defender.invulnFrames <= 0 &&
           defender.state !== STATE.KNOCKDOWN &&
+          defender.state !== STATE.SWALLOWED &&
           defender.state !== STATE.KO;
         const hurtbox = canHitActive ? this.getHurtbox(defender) : null;
         const hitsActive = Boolean(hurtbox && rectsOverlap(pRect, hurtbox));
@@ -3293,6 +3535,12 @@
           // Flèche Loup de Yu : unblockable (perfore la garde)
           if (p.unblockable) {
             hitMove = Object.assign({}, hitMove, { unblockable: true });
+          }
+          // Crachat visqueux d'Aaren : applique slowFrames a l'impact
+          if (p.appliesSlow) {
+            hitMove = Object.assign({}, hitMove, {
+              slowFrames: Math.max(hitMove.slowFrames || 0, p.appliesSlow),
+            });
           }
           // Modificateurs portés par la flèche elle-même (lancer, plaquage, brise-élan, anti-air)
           if (p.launchVy) hitMove = Object.assign({}, hitMove, { launchVy: p.launchVy });
@@ -3356,6 +3604,7 @@
 
     _canBlock(defender, defenderInput, hitLevel) {
       if (!defender.grounded) return false;
+      if ((defender.aarenKoglogExitVuln || 0) > 0) return false;
       const blockableState =
         defender.state === STATE.IDLE ||
         defender.state === STATE.WALK_BACK ||
@@ -3374,6 +3623,49 @@
     }
 
     _applyHit(attacker, defender, move, defenderInput, impactX, impactY, isProjectile) {
+      // Bouclier mobile d'Aaren & Bimi (40f, 2 PV, brise immediatement par unblockable)
+      if ((defender.aarenShieldFrames || 0) > 0 && (defender.aarenShieldHp || 0) > 0) {
+        if (move.unblockable) {
+          defender.aarenShieldHp = 0;
+          defender.aarenShieldFrames = 0;
+          defender.currentMove = null;
+          this.events.push({
+            type: 'aaren_shield_shatter',
+            ownerId: defender.id,
+            attackerId: attacker.id,
+            x: impactX,
+            y: impactY,
+            moveId: move.id,
+          });
+        } else {
+          defender.aarenShieldHp--;
+          defender.meter = clamp(defender.meter + 5, 0, C.MAX_METER);
+          this.hitstopFrames = Math.max(this.hitstopFrames, Math.min(6, move.hitstop || 5));
+          this.events.push({
+            type: 'aaren_shield_block',
+            ownerId: defender.id,
+            attackerId: attacker.id,
+            hpLeft: defender.aarenShieldHp,
+            x: impactX,
+            y: impactY,
+            moveId: move.id,
+          });
+          if (defender.aarenShieldHp <= 0) {
+            defender.aarenShieldFrames = 0;
+            defender.currentMove = null;
+            defender.state = STATE.IDLE;
+            defender.stateFrame = 0;
+            this.events.push({
+              type: 'aaren_shield_break',
+              ownerId: defender.id,
+              x: impactX,
+              y: impactY,
+            });
+          }
+          return;
+        }
+      }
+
       const wouldBlock = this._canBlock(defender, defenderInput, move.hitLevel);
       let blocked = wouldBlock;
       if (move.unblockable && wouldBlock) {
@@ -3574,6 +3866,45 @@
           // Le masque est déterminé par le projectile, pas le move
         }
 
+        // Ralentissement (Etreinte d'ombre d'Aaren / slowFrames)
+        if (move.slowFrames) {
+          defender.slowFrames = Math.max(defender.slowFrames || 0, move.slowFrames);
+          this.events.push({
+            type: 'aaren_slow',
+            ownerId: attacker.id,
+            defenderId: defender.id,
+            x: defender.x,
+            y: defender.y - 90,
+            duration: move.slowFrames,
+          });
+        }
+
+        defender.aarenKoglogExitVuln = 0;
+
+        // Engloutissement par Bimi (aaren_counter_bite : SWALLOWED 20f -> crachat knockdown)
+        if (move.swallowFrames) {
+          defender.state = STATE.SWALLOWED;
+          defender.stateFrame = 0;
+          defender.swallowFrames = move.swallowFrames;
+          defender.swallowOwnerId = attacker.id;
+          defender.x = clamp(attacker.x + attacker.facing * 42, C.STAGE_LEFT, C.STAGE_RIGHT);
+          defender.y = attacker.y;
+          defender.vx = 0;
+          defender.vy = 0;
+          defender.grounded = true;
+          defender.invulnFrames = Math.max(defender.invulnFrames, 2);
+          defender.charmStunActive = false;
+          defender.charmComboBonus = false;
+          defender.tripKnockdownTimer = 0;
+          this.events.push({
+            type: 'aaren_swallow',
+            ownerId: attacker.id,
+            defenderId: defender.id,
+            x: defender.x,
+            y: defender.y - 80,
+            duration: move.swallowFrames,
+          });
+        } else {
         const triggerKnockdown =
           !isMultiHitIntermediate &&
           (move.knockdown || isCharlesShockwave || (!defender.grounded && !move.charmStunFrames));
@@ -3618,6 +3949,7 @@
           defender.grounded = false;
           defender.tripKnockdownTimer = 0;
         }
+        }
 
         if (move.damage >= 80 || isCharlesShockwave) {
           this.shakeFrames = move.category === 'super' ? 14 : 9;
@@ -3649,7 +3981,22 @@
       }
     }
 
+    _releaseSwallowedFighters() {
+      for (const f of [this.p1, this.p2]) {
+        if (f.state === STATE.SWALLOWED || (f.swallowFrames || 0) > 0 || f.swallowOwnerId) {
+          f.swallowFrames = 0;
+          f.swallowOwnerId = null;
+          if (f.state === STATE.SWALLOWED) {
+            f.invulnFrames = 0;
+            f.state = f.health <= 0 ? STATE.KO : f.grounded ? STATE.IDLE : STATE.JUMP;
+            f.stateFrame = 0;
+          }
+        }
+      }
+    }
+
     _triggerKO() {
+      this._releaseSwallowedFighters();
       this.phase = PHASE.KO;
       this.phaseFrame = 0;
       this.shakeFrames = 14;
@@ -3678,6 +4025,7 @@
     }
 
     _triggerTimeOver() {
+      this._releaseSwallowedFighters();
       this.phase = PHASE.KO;
       this.phaseFrame = 0;
       this.endReason = 'TIME OVER';

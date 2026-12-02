@@ -18,11 +18,13 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import { SonyaFX3DManager } from './sonya_fx3d.mjs';
 import { CharlotteFX3DManager } from './charlotte_fx3d.mjs';
-import { YuFX3DManager } from './yu_fx3d.mjs?v=5';
+import { YuFX3DManager } from './yu_fx3d.mjs?v=6';
+import { AarenFX3DManager } from './aaren_fx3d.mjs?v=2';
 // Jeux d'animations exclusifs a chaque personnage (un clip dedie par coup).
 import { createSonyaClips, MOVE_CLIP_MAP as SONYA_MOVE_MAP } from './clips_sonya.mjs';
 import { createCharlotteClips, MOVE_CLIP_MAP as CHARLOTTE_MOVE_MAP } from './clips_charlotte.mjs';
 import { createYuClips, MOVE_CLIP_MAP as YU_MOVE_MAP } from './clips_yu.mjs?v=2';
+import { createAarenClips, MOVE_CLIP_MAP as AAREN_MOVE_MAP } from './clips_aaren.mjs?v=2';
 
 const PIXELS_PER_METER = 114;
 const CAMERA_FOV_DEG = 18;
@@ -34,6 +36,7 @@ const MODEL_PATHS = {
   charlotte: 'assets/models/CharlotteV1.opt.vrm',
   charles: 'assets/models/CharlesV1.opt.vrm',
   yu: 'assets/models/YUV1.opt.vrm',
+  aaren: 'assets/models/Aaren.opt.vrm',
 };
 
 const MODEL_FALLBACK_PATHS = {
@@ -41,6 +44,7 @@ const MODEL_FALLBACK_PATHS = {
   charlotte: 'assets/models/CharlotteV1.vrm',
   charles: 'assets/models/CharlesV1.vrm',
   yu: 'assets/models/YUV1.vrm',
+  aaren: 'assets/models/Aaren.vrm',
 };
 
 const ANIM_LIB_PATH = 'assets/animations/ual_combat.glb';
@@ -68,7 +72,7 @@ async function yieldToMain() {
 }
 
 // Sonya, Charlotte et Yu sont rendus en VRM 3D temps reel (Ryu-Proto reste en sprites 2D).
-const SUPPORTED_VRM_CHARS = new Set(['sonya', 'charlotte', 'yu']);
+const SUPPORTED_VRM_CHARS = new Set(['sonya', 'charlotte', 'yu', 'aaren']);
 
 // Correspondance exacte des 52 os humains de ual_standard.gltf (Rigify) vers VRM 1.0 Humanoid
 const UAL_TO_VRM_BONES = {
@@ -167,6 +171,7 @@ const NEEDED_CLIPS = [
 //   src/clips_sonya.mjs / src/clips_charlotte.mjs / src/clips_yu.mjs
 // Aucun clip de coup n'est partage entre deux personnages (verifie par les tests).
 const MOVE_MOCAP_MAP = { ...SONYA_MOVE_MAP, ...CHARLOTTE_MOVE_MAP, ...YU_MOVE_MAP };
+Object.assign(MOVE_MOCAP_MAP, AAREN_MOVE_MAP);
 
 const IN_PLACE_CLIPS = new Set(['Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Roll', 'Crouch_Idle_Loop']);
 
@@ -439,6 +444,7 @@ function createClipsForChar(charId, vrm) {
   if (charId === 'sonya') return createSonyaClips(vrm);
   if (charId === 'charlotte') return createCharlotteClips(vrm);
   if (charId === 'yu') return createYuClips(vrm);
+  if (charId === 'aaren') return createAarenClips(vrm);
   return [];
 }
 
@@ -531,6 +537,7 @@ class VRMFighterActor {
     this._sonyaFx3d = options.sonyaFx3d || null;
     this._charlotteFx3d = options.charlotteFx3d || null;
     this._yuFx3d = options.yuFx3d || null;
+    this._aarenFx3d = options.aarenFx3d || null;
 
     this.root = new THREE.Group();
     this.pivot = new THREE.Group();
@@ -539,12 +546,18 @@ class VRMFighterActor {
 
     // Sauvegarde des couleurs originales pour basculer proprement la teinte miroir P2, hit flash et invulnerabilite
     this._baseColors = [];
+    this._origMaterials = new Map();
+    this._koglogActive = false;
+    this._koglogMat = null;
+    this._koglogEyeMat = null;
+    this._koglogMatArrays = new Map();
     this._mirrorTinted = false;
     this._hitFlashActive = false;
     this._invulnTintHex = 0;
     this._tmpColor = new THREE.Color();
     vrm.scene.traverse((obj) => {
       if (!obj.isMesh || !obj.material) return;
+      this._origMaterials.set(obj, obj.material);
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
         if (m.color) {
@@ -579,6 +592,8 @@ class VRMFighterActor {
     this.bowProp = null;
     this.heavyArrowProp = null;
     this.nockedArrowProp = null;
+    this.bimiProp = null;
+    this.koglogMaskProp = null;
     this._bowMask = '';
     this._tmpBowVec = new THREE.Vector3();
     this._attachProps();
@@ -646,6 +661,36 @@ class VRMFighterActor {
     this.groundOffsetY = 0;
     this._tmpToeL = new THREE.Vector3();
     this._tmpToeR = new THREE.Vector3();
+    this._tmpBimiOpp = new THREE.Vector3();
+    this._tmpBimiHand = new THREE.Vector3();
+    this._bimiState = {
+      initialized: false,
+      time: 0,
+      x: 0.06,
+      y: 1.32,
+      z: -0.24,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      sx: 0.84,
+      sy: 0.84,
+      sz: 0.84,
+      rx: 0,
+      ry: 0,
+      rz: 0,
+      alpha: 1,
+      blinkTimer: 2.2,
+      blinkProg: 0,
+      blinkCount: 0,
+      prevWorldX: 0,
+      prevWorldY: 0,
+      wasKoglog: false,
+      wasShield: false,
+      wasBite: false,
+      wasTrampoline: false,
+      peelOutTimer: 0,
+      koglogMaskScale: 0,
+    };
 
     this._playAction('Sword_Idle', 0.0, true);
   }
@@ -716,6 +761,46 @@ class VRMFighterActor {
 
       if (chestBone) chestBone.add(this.heavyArrowProp);
       else this.pivot.add(this.heavyArrowProp);
+    } else if (this.charId === 'aaren') {
+      if (this._aarenFx3d) {
+        this.bimiProp = this._aarenFx3d.createBimiCompanionProp();
+        if (typeof this._aarenFx3d.createKoglogMaskProp === 'function') {
+          this.koglogMaskProp = this._aarenFx3d.createKoglogMaskProp();
+        }
+      } else {
+        this.bimiProp = new THREE.Group();
+        const bBody = new THREE.Mesh(
+          new THREE.SphereGeometry(0.14, 12, 10),
+          new THREE.MeshStandardMaterial({ color: 0x2a144a, emissive: 0x6b21a8, emissiveIntensity: 0.7 })
+        );
+        this.bimiProp.add(bBody);
+      }
+      this.pivot.add(this.bimiProp);
+      if (this.koglogMaskProp) {
+        this.koglogMaskProp.visible = false;
+        this.pivot.add(this.koglogMaskProp);
+      }
+    }
+  }
+
+  refreshAarenProps(aarenFx3d) {
+    if (!aarenFx3d || this.charId !== 'aaren') return;
+    this._aarenFx3d = aarenFx3d;
+    if (this.bimiProp && this.bimiProp.parent) {
+      this.bimiProp.parent.remove(this.bimiProp);
+    }
+    this.bimiProp = aarenFx3d.createBimiCompanionProp();
+    this.pivot.add(this.bimiProp);
+    if (this.koglogMaskProp && this.koglogMaskProp.parent) {
+      this.koglogMaskProp.parent.remove(this.koglogMaskProp);
+    }
+    if (typeof aarenFx3d.createKoglogMaskProp === 'function') {
+      this.koglogMaskProp = aarenFx3d.createKoglogMaskProp();
+      this.koglogMaskProp.visible = false;
+      this.pivot.add(this.koglogMaskProp);
+    }
+    if (this._bimiState) {
+      this._bimiState.initialized = false;
     }
   }
 
@@ -995,6 +1080,37 @@ class VRMFighterActor {
     if (invulnHex) {
       this._tmpColor.setHex(invulnHex);
     }
+    if (this._koglogActive && this._koglogMat) {
+      if (hitFlash) {
+        this._koglogMat.color.setHex(0xffffff);
+        this._koglogMat.emissive.setHex(0xffffff);
+        this._koglogMat.emissiveIntensity = 0.75;
+        if (this._koglogEyeMat) {
+          this._koglogEyeMat.color.setHex(0xffffff);
+          this._koglogEyeMat.emissive.setHex(0xffffff);
+          this._koglogEyeMat.emissiveIntensity = 2.0;
+        }
+      } else if (invulnHex) {
+        this._koglogMat.color.setHex(0x140b20);
+        this._koglogMat.emissive.setHex(0x7e22ce);
+        this._koglogMat.emissiveIntensity = 0.55;
+        if (this._koglogEyeMat) {
+          this._koglogEyeMat.color.setHex(0xfacc15);
+          this._koglogEyeMat.emissive.setHex(0xfacc15);
+          this._koglogEyeMat.emissiveIntensity = 1.85;
+        }
+      } else {
+        this._koglogMat.color.setHex(0x140b20);
+        this._koglogMat.emissive.setHex(0x2e1065);
+        this._koglogMat.emissiveIntensity = 0.28;
+        if (this._koglogEyeMat) {
+          this._koglogEyeMat.color.setHex(0xfacc15);
+          this._koglogEyeMat.emissive.setHex(0xfacc15);
+          this._koglogEyeMat.emissiveIntensity = 1.85;
+        }
+      }
+      return;
+    }
     for (let i = 0; i < this._baseColors.length; i++) {
       const entry = this._baseColors[i];
       const mat = entry.mat;
@@ -1036,6 +1152,545 @@ class VRMFighterActor {
     this._hitFlashActive = wantFlash;
     this._invulnTintHex = wantInvuln;
     this._applyMaterialFeedback();
+  }
+
+  _isKoglogEyeMaterial(mat, meshName, isSingleMat) {
+    const matName = (mat && mat.name) || '';
+    if (/EyeIris|EyeHighlight/i.test(matName)) return true;
+    if (/\beye\b/i.test(matName) && !/white|line|brow|lash/i.test(matName)) return true;
+    if (isSingleMat && /eye/i.test(meshName || '') && !/white|line|brow|lash/i.test(meshName || '')) return true;
+    return false;
+  }
+
+  setKoglogMode(enabled) {
+    const want = Boolean(enabled);
+    if (this._koglogActive === want) return;
+    this._koglogActive = want;
+    if (want) {
+      if (!this._koglogMat) {
+        this._koglogMat = new THREE.MeshStandardMaterial({
+          color: 0x140b20,
+          emissive: 0x2e1065,
+          emissiveIntensity: 0.28,
+          roughness: 0.16,
+          metalness: 0.25,
+        });
+      }
+      if (!this._koglogEyeMat) {
+        this._koglogEyeMat = new THREE.MeshStandardMaterial({
+          color: 0xfacc15,
+          emissive: 0xfacc15,
+          emissiveIntensity: 1.85,
+          roughness: 0.15,
+          metalness: 0.05,
+        });
+      }
+      for (const [mesh, origMat] of this._origMaterials) {
+        if (Array.isArray(origMat)) {
+          let mapped = this._koglogMatArrays.get(mesh);
+          if (!mapped) {
+            mapped = origMat.map((m) =>
+              this._isKoglogEyeMaterial(m, mesh.name, false) ? this._koglogEyeMat : this._koglogMat
+            );
+            this._koglogMatArrays.set(mesh, mapped);
+          }
+          mesh.material = mapped;
+        } else {
+          mesh.material = this._isKoglogEyeMaterial(origMat, mesh.name, true)
+            ? this._koglogEyeMat
+            : this._koglogMat;
+        }
+      }
+      this._applyMaterialFeedback();
+    } else {
+      for (const [mesh, origMat] of this._origMaterials) {
+        mesh.material = origMat;
+      }
+      this._applyMaterialFeedback();
+    }
+  }
+
+  _updateAarenBimi(f, opp, engine, dt = 1 / 60, C = null) {
+    const bs = this._bimiState;
+    const stepDt = dt > 0 ? dt : 0;
+    const frozen = Boolean(
+      engine && ((engine.hitstopFrames || 0) > 0 || (engine.superFlashFrames || 0) > 0)
+    );
+    const bimiDt = frozen ? 0 : stepDt;
+    if (bimiDt > 0) {
+      bs.time += bimiDt;
+    }
+    const t = bs.time;
+
+    const koglogOn = (f.aarenKoglogTimer || 0) > 0;
+    if (this.koglogMaskProp) {
+      this.koglogMaskProp.visible = koglogOn;
+      if (koglogOn) {
+        if (!bs.wasKoglog && bs.koglogMaskScale <= 0) {
+          bs.koglogMaskScale = 0.35;
+        }
+        bs.koglogMaskScale = bimiDt > 0
+          ? bs.koglogMaskScale + (1 - bs.koglogMaskScale) * (1 - Math.exp(-22 * bimiDt))
+          : 1;
+        this.koglogMaskProp.scale.setScalar(Math.max(0.25, bs.koglogMaskScale));
+        const headBone =
+          this.vrm.humanoid.getRawBoneNode('head') || this.vrm.humanoid.getNormalizedBoneNode('head');
+        if (headBone) {
+          headBone.getWorldPosition(this._tmpMaskPos);
+          this.pivot.worldToLocal(this._tmpMaskPos);
+          headBone.getWorldQuaternion(this._tmpHeadQuat);
+          this.pivot.getWorldQuaternion(this._tmpPivotQuat).invert();
+          this._tmpHeadQuat.premultiply(this._tmpPivotQuat);
+          this.koglogMaskProp.quaternion.copy(this._tmpHeadQuat);
+          this._tmpMaskFwd.set(0, 0, 1).applyQuaternion(this._tmpHeadQuat);
+          this._tmpMaskUp.set(0, 1, 0).applyQuaternion(this._tmpHeadQuat);
+          this._tmpMaskPos
+            .addScaledVector(this._tmpMaskFwd, 0.095)
+            .addScaledVector(this._tmpMaskUp, 0.045);
+          this.koglogMaskProp.position.copy(this._tmpMaskPos);
+        } else {
+          this.koglogMaskProp.position.set(0, 1.32, 0.095);
+          this.koglogMaskProp.quaternion.identity();
+        }
+      } else {
+        bs.koglogMaskScale = 0;
+      }
+    }
+
+    if (!this.bimiProp) return;
+    const STATE = (C && C.STATE) || {
+      IDLE: 'IDLE',
+      ATTACK: 'ATTACK',
+      HITSTUN: 'HITSTUN',
+      BLOCKSTUN: 'BLOCKSTUN',
+      KNOCKDOWN: 'KNOCKDOWN',
+      KO: 'KO',
+      VICTORY: 'VICTORY',
+      SWALLOWED: 'SWALLOWED',
+    };
+
+    if (f.state === STATE.SWALLOWED) {
+      this.bimiProp.visible = false;
+      return;
+    }
+
+    const curMoveId = f.currentMove ? f.currentMove.id || f.currentMove : null;
+    const sf = typeof f.stateFrame === 'number' ? f.stateFrame : f.moveFrame || 0;
+    const oppSwallowed = Boolean(
+      opp && opp.state === STATE.SWALLOWED && (opp.swallowOwnerId || opp.swallowBy) === f.id
+    );
+    const shieldActive = (f.aarenShieldFrames || 0) > 0;
+    const biteActive = (f.state === STATE.ATTACK && curMoveId === 'aaren_counter_bite') || oppSwallowed;
+    const trampStartup = f.state === STATE.ATTACK && curMoveId === 'aaren_special_trampoline';
+    const engulfStartup = f.state === STATE.ATTACK && curMoveId === 'aaren_super_koglog' && !koglogOn;
+
+    // Pendant Koglog Install actif : Bimi fusionne avec Aaren
+    if (koglogOn) {
+      bs.wasKoglog = true;
+      bs.alpha = 0;
+      this.bimiProp.visible = false;
+      return;
+    }
+
+    // Sortie de Koglog : Bimi se decolle elastiquement du torse vers l'epaule
+    if (bs.wasKoglog) {
+      bs.wasKoglog = false;
+      bs.peelOutTimer = 0.3;
+      bs.x = 0.02;
+      bs.y = 1.02;
+      bs.z = 0.08;
+      bs.vx = 0.45;
+      bs.vy = 0.72;
+      bs.vz = -1.95;
+      bs.sx = 0.42;
+      bs.sy = 0.42;
+      bs.sz = 0.42;
+      bs.alpha = 0.45;
+    }
+    if (bs.wasShield && !shieldActive) {
+      bs.wasShield = false;
+      bs.x = 0.04;
+      bs.y = 0.86;
+      bs.z = 0.26;
+      bs.vx = 0.2;
+      bs.vy = 0.48;
+      bs.vz = -1.75;
+      bs.alpha = 0.4;
+    }
+    if (bs.wasBite && !biteActive) {
+      bs.wasBite = false;
+      bs.x = 0.04;
+      bs.y = 0.88;
+      bs.z = 0.36;
+      bs.vx = 0.12;
+      bs.vy = 0.55;
+      bs.vz = -1.9;
+      bs.alpha = 0.4;
+    }
+    if (bs.wasTrampoline && !trampStartup) {
+      bs.wasTrampoline = false;
+      bs.x = 0.0;
+      bs.y = 0.08;
+      bs.z = -0.04;
+      bs.vx = 0.14;
+      bs.vy = 2.65;
+      bs.vz = -0.75;
+      bs.alpha = 0.45;
+    }
+
+    if (bs.peelOutTimer > 0 && bimiDt > 0) {
+      bs.peelOutTimer = Math.max(0, bs.peelOutTimer - bimiDt);
+    }
+
+    // Epaule d'ancrage par defaut
+    const shoulder =
+      this.vrm.humanoid.getNormalizedBoneNode('leftShoulder') ||
+      this.vrm.humanoid.getRawBoneNode('leftShoulder') ||
+      this.vrm.humanoid.getNormalizedBoneNode('chest');
+    let baseX = 0.06;
+    let baseY = 1.32;
+    let baseZ = -0.24;
+    if (shoulder) {
+      shoulder.getWorldPosition(this._tmpBowVec);
+      this.pivot.worldToLocal(this._tmpBowVec);
+      baseX = this._tmpBowVec.x + 0.06;
+      baseY = this._tmpBowVec.y + 0.24;
+      baseZ = this._tmpBowVec.z - 0.24;
+    }
+
+    // Respiration organique conservant le volume (scaleY <-> scaleXZ)
+    const breath = Math.sin(t * 3.1);
+    const breathBob = Math.sin(t * 2.4) * 0.032;
+    const breathSy = 1.0 + breath * 0.055;
+    const breathSxz = 1.0 / Math.sqrt(breathSy);
+
+    let targetX = baseX;
+    let targetY = baseY + breathBob;
+    let targetZ = baseZ;
+    let targetSx = 0.84 * breathSxz;
+    let targetSy = 0.84 * breathSy;
+    let targetSz = 0.84 * breathSxz;
+    let targetAlpha = 1.0;
+    let targetRx = 0;
+    let targetRz = 0;
+    let tailSway = 0.24;
+    let eyeMult = 1.0;
+    let hideNow = false;
+    let fastSpring = false;
+
+    // Transitions speciaux & etats expressifs
+    if (shieldActive) {
+      bs.wasShield = true;
+      fastSpring = true;
+      if (curMoveId === 'aaren_special_shield' && sf < 4) {
+        targetX = 0.0;
+        targetY = 0.86;
+        targetZ = 0.26;
+        targetSx = 1.25;
+        targetSy = 1.25;
+        targetSz = 0.9;
+        targetAlpha = Math.max(0.05, 1 - sf / 4);
+      } else {
+        hideNow = true;
+      }
+    } else if (biteActive) {
+      bs.wasBite = true;
+      fastSpring = true;
+      if (oppSwallowed || sf >= 3) {
+        hideNow = true;
+      } else {
+        targetX = 0.0;
+        targetY = 0.88;
+        targetZ = 0.38;
+        targetSx = 1.35;
+        targetSy = 1.35;
+        targetSz = 1.2;
+        targetAlpha = Math.max(0.08, 1 - sf / 3);
+      }
+    } else if (trampStartup) {
+      bs.wasTrampoline = true;
+      fastSpring = true;
+      targetX = 0.0;
+      targetY = 0.08;
+      targetZ = 0.04;
+      targetSx = 1.42;
+      targetSy = 0.42;
+      targetSz = 1.42;
+      targetAlpha = Math.max(0.15, 1 - sf / 3);
+    } else if (engulfStartup) {
+      fastSpring = true;
+      const u = Math.min(1, sf / 7);
+      targetX = 0.0;
+      targetY = 1.04;
+      targetZ = 0.05;
+      targetSx = 0.95 + u * 0.72;
+      targetSy = 0.95 + u * 0.72;
+      targetSz = 0.95 + u * 0.65;
+      targetAlpha = 1.0 - u * 0.25;
+      tailSway = 0.48;
+    } else if (f.state === STATE.KO) {
+      targetX = baseX + 0.08;
+      targetY = 0.12;
+      targetZ = -0.28;
+      targetSx = 1.18;
+      targetSy = 0.34;
+      targetSz = 1.18;
+      eyeMult = 0.08;
+      tailSway = 0.04;
+    } else if (f.state === STATE.HITSTUN || f.state === STATE.BLOCKSTUN || f.state === STATE.KNOCKDOWN) {
+      const wobble = Math.sin(t * 34);
+      targetX = baseX + wobble * 0.04;
+      targetY = baseY + 0.08;
+      targetZ = baseZ - 0.06;
+      const shockSy = 0.74 + Math.abs(wobble) * 0.14;
+      const shockSxz = 0.88 / Math.sqrt(shockSy);
+      targetSx = shockSxz;
+      targetSy = shockSy;
+      targetSz = shockSxz;
+      targetRz = wobble * 0.22;
+      eyeMult = 1.25;
+      tailSway = 0.42;
+    } else if (f.state === STATE.VICTORY) {
+      targetX = baseX + Math.sin(t * 3.4) * 0.22;
+      targetY = baseY + 0.14 + Math.abs(Math.sin(t * 5.2)) * 0.14;
+      targetZ = baseZ + 0.06 + Math.cos(t * 3.4) * 0.12;
+      const bounceSy = 0.84 * (1 + Math.sin(t * 10.4) * 0.14);
+      targetSx = 0.84 * (1 / Math.sqrt(bounceSy / 0.84));
+      targetSy = bounceSy;
+      targetSz = targetSx;
+      tailSway = 0.38;
+    } else if (f.state === STATE.ATTACK && curMoveId) {
+      const mv = f.currentMove && typeof f.currentMove === 'object' ? f.currentMove : null;
+      const startup = (mv && mv.startup) || 5;
+      const active = (mv && mv.active) || 4;
+      const inStrike = sf >= startup && sf <= startup + active + 3;
+      if (inStrike || curMoveId === 'aaren_special_spit' || curMoveId === 'aaren_special_counter') {
+        fastSpring = true;
+      }
+
+      if (curMoveId === 'aaren_special_spit') {
+        if (sf < startup) {
+          // Gonflement sur place devant l'epaule avant le crachat
+          targetX = 0.08;
+          targetY = baseY - 0.06;
+          targetZ = 0.22;
+          targetSx = 1.18;
+          targetSy = 1.12;
+          targetSz = 1.18;
+        } else if (sf < startup + 5) {
+          // Recul compresse a l'ejection
+          targetX = 0.06;
+          targetY = baseY - 0.04;
+          targetZ = 0.08;
+          targetSx = 1.04;
+          targetSy = 1.04;
+          targetSz = 0.58;
+          targetRx = -0.25;
+        }
+      } else if (curMoveId === 'aaren_special_counter') {
+        // Bimi se pose en orbe pulsant sur la main tendue d'Aaren
+        const leftHand = this.vrm.humanoid.getRawBoneNode('leftHand') || this.vrm.humanoid.getNormalizedBoneNode('leftHand');
+        if (leftHand) {
+          leftHand.getWorldPosition(this._tmpBimiHand);
+          this.pivot.worldToLocal(this._tmpBimiHand);
+          targetX = this._tmpBimiHand.x;
+          targetY = this._tmpBimiHand.y + 0.1;
+          targetZ = this._tmpBimiHand.z + 0.04;
+        } else {
+          targetX = 0.12;
+          targetY = 0.94;
+          targetZ = 0.34;
+        }
+        const orbPulse = 0.78 + Math.sin(t * 22) * 0.11;
+        targetSx = orbPulse;
+        targetSy = orbPulse;
+        targetSz = orbPulse;
+        tailSway = 0.45;
+      } else if (curMoveId.startsWith('aaren_up_') || curMoveId === 'aaren_koglog_up') {
+        if (inStrike) {
+          targetX = 0.0;
+          targetY = baseY + 0.36;
+          targetZ = 0.16;
+          targetSx = 0.76;
+          targetSy = 1.18;
+          targetSz = 0.76;
+        } else if (sf < startup) {
+          targetY = baseY - 0.12;
+          targetZ = baseZ + 0.02;
+        }
+      } else if (curMoveId.startsWith('aaren_down_') || curMoveId === 'aaren_koglog_down') {
+        if (inStrike) {
+          targetX = 0.02;
+          targetY = 0.16;
+          targetZ = 0.34;
+          targetSx = 1.12;
+          targetSy = 0.54;
+          targetSz = 1.18;
+        } else if (sf < startup) {
+          targetY = baseY - 0.18;
+          targetZ = baseZ;
+        }
+      } else if (curMoveId.startsWith('aaren_side_') || curMoveId === 'aaren_koglog_side') {
+        if (inStrike) {
+          targetX = 0.06;
+          targetY = baseY - 0.14;
+          targetZ = 0.48;
+          targetSx = 0.74;
+          targetSy = 0.74;
+          targetSz = 1.28;
+        } else if (sf < startup) {
+          targetZ = baseZ - 0.05;
+        }
+      } else if (curMoveId.startsWith('aaren_jump_')) {
+        if (inStrike) {
+          targetX = 0.04;
+          targetY = baseY - 0.1;
+          targetZ = 0.3;
+          targetSx = 0.78;
+          targetSy = 0.78;
+          targetSz = 1.14;
+        }
+      } else if (inStrike) {
+        // Normaux neutres : bondit vers l'avant par-dessus l'epaule
+        targetX = 0.06;
+        targetY = baseY + 0.04;
+        targetZ = 0.28;
+        targetSx = 0.78;
+        targetSy = 0.78;
+        targetSz = 1.18;
+      } else if (sf < startup) {
+        targetZ = baseZ - 0.04;
+      }
+    }
+
+    if (hideNow) {
+      bs.alpha = 0;
+      this.bimiProp.visible = false;
+      return;
+    }
+
+    this.bimiProp.visible = true;
+
+    // Clignement periodique deterministe des yeux
+    if (bimiDt > 0) {
+      bs.blinkTimer -= bimiDt;
+      if (bs.blinkTimer <= 0) {
+        bs.blinkProg = 1.0;
+        bs.blinkCount++;
+        bs.blinkTimer = 2.6 + ((bs.blinkCount * 0.73) % 1.4);
+      }
+      if (bs.blinkProg > 0) {
+        bs.blinkProg = Math.max(0, bs.blinkProg - bimiDt * 7.5);
+      }
+    }
+    const blinkDip = bs.blinkProg > 0 ? 1 - Math.sin(bs.blinkProg * Math.PI) * 0.92 : 1;
+    const eyeOpen = Math.max(0.06, Math.min(1.3, eyeMult * blinkDip));
+
+    // Regard vers l'adversaire dans le repere du pivot
+    let targetRy = 0;
+    if (opp && C) {
+      const oppWX = (opp.x - C.STAGE_WIDTH * 0.5) / PIXELS_PER_METER;
+      const oppWY = (C.GROUND_Y - opp.y) / PIXELS_PER_METER + 1.05;
+      this._tmpBimiOpp.set(oppWX, oppWY, 0);
+      this.pivot.worldToLocal(this._tmpBimiOpp);
+      const dx = this._tmpBimiOpp.x - bs.x;
+      const dz = this._tmpBimiOpp.z - bs.z;
+      if (dx * dx + dz * dz > 1e-4) {
+        const yaw = Math.atan2(dx, dz);
+        targetRy = Math.max(-0.65, Math.min(0.65, yaw));
+      }
+    }
+
+    // Inertie de deplacement d'Aaren -> trainee organique derriere l'epaule
+    const curWX = this.root.position.x;
+    const curWY = this.root.position.y;
+    if (!bs.initialized) {
+      bs.x = targetX;
+      bs.y = targetY;
+      bs.z = targetZ;
+      bs.vx = 0;
+      bs.vy = 0;
+      bs.vz = 0;
+      bs.sx = targetSx;
+      bs.sy = targetSy;
+      bs.sz = targetSz;
+      bs.rx = targetRx;
+      bs.ry = targetRy;
+      bs.rz = targetRz;
+      bs.alpha = targetAlpha;
+      bs.prevWorldX = curWX;
+      bs.prevWorldY = curWY;
+      bs.initialized = true;
+    } else {
+      const dxW = curWX - bs.prevWorldX;
+      const dyW = curWY - bs.prevWorldY;
+      bs.prevWorldX = curWX;
+      bs.prevWorldY = curWY;
+      if (Math.abs(dxW) < 1.2 && Math.abs(dyW) < 1.2) {
+        const cy = Math.cos(this.currentYaw);
+        const sy = Math.sin(this.currentYaw);
+        bs.x -= dxW * cy * 0.45;
+        bs.z -= dxW * sy * 0.45;
+        bs.y -= dyW * 0.45;
+      }
+
+      if (bimiDt > 0) {
+        const steps = bimiDt > 0.025 ? 2 : 1;
+        const subDt = Math.min(0.025, bimiDt / steps);
+        const stiff = fastSpring ? 620 : 210;
+        const damp = fastSpring ? 38 : 22;
+        for (let k = 0; k < steps; k++) {
+          const ax = (targetX - bs.x) * stiff - bs.vx * damp;
+          const ay = (targetY - bs.y) * stiff - bs.vy * damp;
+          const az = (targetZ - bs.z) * stiff - bs.vz * damp;
+          bs.vx += ax * subDt;
+          bs.vy += ay * subDt;
+          bs.vz += az * subDt;
+          bs.x += bs.vx * subDt;
+          bs.y += bs.vy * subDt;
+          bs.z += bs.vz * subDt;
+        }
+        const kScale = 1 - Math.exp(-18 * bimiDt);
+        const peelBoost = bs.peelOutTimer > 0 ? 1 + Math.sin((bs.peelOutTimer / 0.3) * Math.PI) * 0.28 : 1;
+        bs.sx += (targetSx * peelBoost - bs.sx) * kScale;
+        bs.sy += (targetSy * peelBoost - bs.sy) * kScale;
+        bs.sz += (targetSz * peelBoost - bs.sz) * kScale;
+
+        const velPitch = Math.max(-0.4, Math.min(0.4, bs.vz * 0.28));
+        const velBank = Math.max(-0.4, Math.min(0.4, -bs.vx * 0.35));
+        const kRot = 1 - Math.exp(-16 * bimiDt);
+        bs.rx += (targetRx + velPitch - bs.rx) * kRot;
+        bs.ry += (targetRy - bs.ry) * kRot;
+        bs.rz += (targetRz + velBank - bs.rz) * kRot;
+        bs.alpha += (targetAlpha - bs.alpha) * (1 - Math.exp(-22 * bimiDt));
+      }
+    }
+
+    this.bimiProp.position.set(bs.x, bs.y, bs.z);
+    this.bimiProp.scale.set(bs.sx, bs.sy, bs.sz);
+    this.bimiProp.rotation.set(bs.rx, bs.ry, bs.rz);
+
+    if (this._aarenFx3d && typeof this._aarenFx3d._setGroupAlpha === 'function') {
+      this._aarenFx3d._setGroupAlpha(this.bimiProp, bs.alpha, 0);
+    }
+
+    const parts = this.bimiProp.userData && this.bimiProp.userData.bimiParts;
+    if (parts) {
+      const eyes = parts.eyes;
+      for (let i = 0; i < eyes.length; i++) {
+        const e = eyes[i];
+        e.mesh.scale.y = e.baseScaleY * eyeOpen;
+        if (e.centerY) {
+          e.mesh.position.y = e.centerY * (1 - eyeOpen);
+        }
+      }
+      const tails = parts.tails;
+      for (let i = 0; i < tails.length; i++) {
+        const tl = tails[i];
+        tl.mesh.rotation.z = tl.baseRotZ + Math.sin(t * 4.8 + i * 1.1) * tailSway;
+        tl.mesh.rotation.x = tl.baseRotX + Math.cos(t * 3.7 + i * 0.9) * (tailSway * 0.6);
+      }
+    }
   }
 
   _playAction(name, fadeSec = 0.1, reset = false) {
@@ -1318,6 +1973,9 @@ class VRMFighterActor {
     // (mixer + spring bones), pour zero latence entre la main et l'arme.
     if (this.charId === 'yu') {
       this._updateYuBow(f, engine, C);
+    } else if (this.charId === 'aaren') {
+      this.setKoglogMode((f.aarenKoglogTimer || 0) > 0);
+      this._updateAarenBimi(f, opp, engine, dt, C);
     }
   }
 
@@ -1459,6 +2117,265 @@ class VRMFighterActor {
   }
 }
 
+// =========================================================================
+// Clones hologrammes orange de Yu (entites du masque Renard)
+// =========================================================================
+/**
+ * Materiau hologramme orange transparent applique a TOUS les meshes d'un clone
+ * VRM de Yu (corps, arc Renard, masque Renard).
+ */
+const YU_CLONE_HOLO = {
+  color: 0xf97316,
+  emissive: 0xea580c,
+  emissiveIntensity: 0.65,
+  opacity: 0.52,
+};
+
+/**
+ * Vrai clone VRM de Yu pour les entites du masque Renard :
+ * - 'clone' (Renard Cote) : pose d'archeresse MENACANTE figee, arc plein
+ *   armement, fondu d'opacite sur framesLeft ;
+ * - 'decoy' (Renard Bas) : pose d'archeresse EN GARDE figee, leger pulse
+ *   d'opacite ;
+ * - 'ghost' (Renard Haut) : UN SEUL modele, strictement IMMOBILE a son point
+ *   de spawn, pose de tir a l'arc animee sur shotIn (armement progressif vers
+ *   la prochaine salve, detente nette au tir pendant les 5 s).
+ * Modele : le vrai YUV1 (ArrayBuffer deja en cache, aucun re-telechargement),
+ * re-teint en hologramme orange transparent, arc orange en main gauche et
+ * masque Renard sur le visage. Pose procedurale sur les os normalises VRM 1.0
+ * (les clips dedies de clips_yu.mjs arrivent au Lot D) ; les props sont
+ * repositionnes APRES vrm.update(), comme pour tout acteur 3D du projet.
+ */
+class VRMYuFoxCloneActor {
+  constructor(kind, vrm, yuFx3d) {
+    this.kind = kind;
+    this.vrm = vrm;
+
+    this.root = new THREE.Group();
+    this.root.name = `YuFoxClone_${kind}`;
+    this.root.visible = false;
+    this.pivot = new THREE.Group();
+    this.root.add(this.pivot);
+    this.pivot.add(vrm.scene);
+
+    // Un materiau hologramme PAR clone : l'opacite est pilotee individuellement
+    this.holoMat = new THREE.MeshStandardMaterial({
+      color: YU_CLONE_HOLO.color,
+      emissive: YU_CLONE_HOLO.emissive,
+      emissiveIntensity: YU_CLONE_HOLO.emissiveIntensity,
+      transparent: true,
+      opacity: YU_CLONE_HOLO.opacity,
+      depthWrite: false,
+    });
+    vrm.scene.traverse((obj) => {
+      if (obj.isMesh) obj.material = this.holoMat;
+    });
+
+    // Arc Renard orange transparent en main gauche + masque Renard sur le
+    // visage : memes props Blender que Yu, re-teintes en hologramme.
+    this.bowProp = yuFx3d ? yuFx3d.createBowProp('fox') : createFallbackBowProp();
+    this.maskProp = yuFx3d ? yuFx3d.createMaskProp('fox') : createFallbackMaskProp('fox');
+    this._tintHologram(this.bowProp);
+    this._tintHologram(this.maskProp);
+    this.pivot.add(this.bowProp);
+    this.pivot.add(this.maskProp);
+
+    // Repres temporaires : zero allocation dans la boucle de rendu
+    this._tmpBowVec = new THREE.Vector3();
+    this._tmpMaskPos = new THREE.Vector3();
+    this._tmpHeadQuat = new THREE.Quaternion();
+    this._tmpPivotQuat = new THREE.Quaternion();
+    this._tmpMaskFwd = new THREE.Vector3();
+    this._tmpMaskUp = new THREE.Vector3();
+    this._clock = 0;
+
+    // Directions bind des os des bras (pour la pose d'archeresse par alignement,
+    // valide sur tout rig : on pointe un os vers une direction cible en espace
+    // scene, quelle que soit l'orientation locale de ses axes).
+    this._restArm = Object.create(null);
+    this._tmpParentQuat = new THREE.Quaternion();
+    this._tmpTargetDir = new THREE.Vector3();
+    this._tmpAlign = new THREE.Quaternion();
+    this._tmpNudgeEuler = new THREE.Euler();
+    this._tmpNudgeQuat = new THREE.Quaternion();
+    this._tmpModelQuat = new THREE.Quaternion();
+    this._tmpModelDir = new THREE.Vector3();
+    this._cacheRestDir('leftUpperArm', 'leftLowerArm');
+    this._cacheRestDir('leftLowerArm', 'leftHand');
+    this._cacheRestDir('rightUpperArm', 'rightLowerArm');
+    this._cacheRestDir('rightLowerArm', 'rightHand');
+
+    // Pose figee selon le type de clone (le ghost s'anime ensuite sur shotIn)
+    this._poseArcher(kind === "clone" ? 1 : 0);
+  }
+
+  /** Applique le materiau hologramme orange a tous les meshes d'un prop. */
+  _tintHologram(prop) {
+    prop.traverse((obj) => {
+      if (obj.isMesh) obj.material = this.holoMat;
+    });
+  }
+
+  /**
+   * Met en cache la direction bind d'un os (vers son fils) dans le repere de
+   * son parent : sert de base a _alignBone quelle que soit l'orientation des
+   * axes locaux du rig (UAL comme VRM 1.0 normalise).
+   */
+  _cacheRestDir(boneName, childName) {
+    const humanoid = this.vrm.humanoid;
+    if (!humanoid) return;
+    const bone = humanoid.getNormalizedBoneNode(boneName);
+    const child = humanoid.getNormalizedBoneNode(childName);
+    if (!bone || !child || !bone.parent) return;
+    this.root.updateMatrixWorld(true);
+    const dirWorld = bone.getWorldPosition(new THREE.Vector3());
+    child.getWorldPosition(dirWorld);
+    // dirWorld = position monde du fils ; direction os -> fils dans le repere parent au repos
+    const bonePos = bone.getWorldPosition(new THREE.Vector3());
+    dirWorld.sub(bonePos).normalize();
+    const parentQuat = bone.parent.getWorldQuaternion(new THREE.Quaternion()).invert();
+    dirWorld.applyQuaternion(parentQuat);
+    this._restArm[boneName] = {
+      bone,
+      restQuat: bone.quaternion.clone(),
+      dirParent: dirWorld.clone(),
+    };
+  }
+
+  /** Pointe un os vers une direction cible exprimee en espace scene. */
+  _alignBone(name, tx, ty, tz) {
+    const entry = this._restArm[name];
+    if (!entry || !entry.bone.parent) return;
+    entry.bone.parent.getWorldQuaternion(this._tmpParentQuat);
+    this._tmpTargetDir.set(tx, ty, tz).applyQuaternion(this._tmpParentQuat.invert());
+    if (this._tmpTargetDir.lengthSq() < 1e-8) return;
+    this._tmpTargetDir.normalize();
+    this._tmpAlign.setFromUnitVectors(entry.dirParent, this._tmpTargetDir);
+    entry.bone.quaternion.copy(this._tmpAlign).multiply(entry.restQuat);
+  }
+
+  /** Petite rotation relative additive (buste, jambes) par rapport au repos. */
+  _nudgeBone(name, x, y, z) {
+    const humanoid = this.vrm.humanoid;
+    if (!humanoid) return;
+    const bone = humanoid.getNormalizedBoneNode(name);
+    if (!bone) return;
+    if (!bone.userData.yuCloneRest) bone.userData.yuCloneRest = bone.quaternion.clone();
+    this._tmpNudgeEuler.set(x, y, z, 'YXZ');
+    this._tmpNudgeQuat.setFromEuler(this._tmpNudgeEuler);
+    bone.quaternion.copy(bone.userData.yuCloneRest).multiply(this._tmpNudgeQuat);
+  }
+
+  /**
+   * Pose d'archeresse procedurale, definie en espace MODELE (+Z avant, +Y
+   * haut, +X cote gauche) : la MEME pose corporelle sert les deux facings,
+   * seul le pivot tourne de +/- BASE_YAW — exactement le contrat des clips
+   * UAL du jeu (aucun miroir). draw = 0 (garde / detente) -> 1 (plein
+   * armement : bras d'arc tendu vers l'avant, coude de corde tire vers
+   * l'arriere, main ramenee a la joue).
+   */
+  _poseArcher(draw) {
+    const d = Math.max(0, Math.min(1, draw));
+
+    // Buste d'archeresse : epaules bladees, stance de tir (torsions legères)
+    this._nudgeBone('hips', 0.02, -0.14, 0.03);
+    this._nudgeBone('spine', 0.05, -0.1, 0.02);
+    this._nudgeBone('chest', 0.04, -0.12, 0.0);
+    this._nudgeBone('upperChest', 0.03, -0.06, 0.0);
+    this._nudgeBone('neck', 0.0, 0.08, 0.0);
+    this._nudgeBone('head', -0.05, 0.12, 0.0);
+
+    // Bras d'arc (gauche) : tendu vers l'avant, legerement releve a l'armement.
+    // Bras de corde (droit) : garde main vers l'arc -> armement coude arriere,
+    // main remontee vers la joue (le tir casse la pose a chaque salve).
+    // Cibles converties vers l'espace scene via le quaternion du pivot.
+    this.pivot.getWorldQuaternion(this._tmpModelQuat);
+    const aim = (name, x, y, z) => {
+      this._tmpModelDir.set(x, y, z).applyQuaternion(this._tmpModelQuat);
+      this._alignBone(name, this._tmpModelDir.x, this._tmpModelDir.y, this._tmpModelDir.z);
+    };
+    aim('leftUpperArm', 0.12, -0.12 + 0.07 * d, 0.98);
+    aim('leftLowerArm', 0.06, -0.08 + 0.05 * d, 0.99);
+    aim('rightUpperArm', -0.18, -0.35 + 0.59 * d, 0.91 - 1.86 * d);
+    aim('rightLowerArm', -0.06, -0.1 + 0.41 * d, 0.97);
+
+    // Jambes : stance d'archer, legerement fléchies, ancrees au sol
+    this._nudgeBone('leftUpperLeg', -0.06, 0.1, 0.05);
+    this._nudgeBone('rightUpperLeg', -0.1, -0.14, -0.06);
+  }
+
+  /**
+   * Place le clone : pixels moteur -> metres Three.js, oriente selon facing,
+   * opacite pilotee, pose fixee a draw, squelette avance puis props ancres
+   * (arc sur la vraie main gauche, masque sur le vrai visage — zero latence).
+   */
+  showAt(xPx, yPx, facing, opacity, draw, dt, C) {
+    const stageW = C && C.STAGE_WIDTH ? C.STAGE_WIDTH : 960;
+    const groundY = C && C.GROUND_Y !== undefined ? C.GROUND_Y : 460;
+    this._clock += dt || 0;
+    this.root.visible = true;
+    this.root.position.set(
+      (xPx - stageW / 2) / PIXELS_PER_METER,
+      (groundY - yPx) / PIXELS_PER_METER,
+      0
+    );
+    const dir = facing >= 0 ? 1 : -1;
+    this.pivot.rotation.set(0, dir > 0 ? BASE_YAW : -BASE_YAW, 0);
+    this.holoMat.opacity = Math.max(0.02, Math.min(1, opacity));
+
+    this._poseArcher(draw);
+    if (typeof this.vrm.update === 'function') this.vrm.update(dt || 0);
+    this._placeProps(draw);
+  }
+
+  /** Cache immediatement le clone (fin de duree, reset, changement de perso). */
+  hide() {
+    this.root.visible = false;
+  }
+
+  /**
+   * Ancrage des props APRES vrm.update() (meme contrat que VRMFighterActor) :
+   * arc pose sur la vraie main gauche, incline selon l'armement ; masque
+   * Renard aligne sur le repere REEL de l'os head (position + orientation).
+   */
+  _placeProps(draw) {
+    const humanoid = this.vrm.humanoid;
+    if (!humanoid) return;
+    const d = Math.max(0, Math.min(1, draw));
+
+    const hand = humanoid.getRawBoneNode('leftHand');
+    if (hand) {
+      hand.getWorldPosition(this._tmpBowVec);
+      this.pivot.worldToLocal(this._tmpBowVec);
+      this.bowProp.position.copy(this._tmpBowVec);
+    } else {
+      this.bowProp.position.set(0.3, 1.2, 0.18);
+    }
+    // Meme inclinaison que Yu : arc redresse a l'armement
+    this.bowProp.rotation.set(0, -0.42 - 0.12 * d, 0.06 - 0.34 * d + 0.16 * (1 - d));
+
+    const headBone =
+      humanoid.getRawBoneNode('head') || humanoid.getNormalizedBoneNode('head');
+    if (headBone) {
+      headBone.getWorldPosition(this._tmpMaskPos);
+      this.pivot.worldToLocal(this._tmpMaskPos);
+      headBone.getWorldQuaternion(this._tmpHeadQuat);
+      this.pivot.getWorldQuaternion(this._tmpPivotQuat).invert();
+      this._tmpHeadQuat.premultiply(this._tmpPivotQuat);
+      this.maskProp.quaternion.copy(this._tmpHeadQuat);
+      this._tmpMaskFwd.set(0, 0, 1).applyQuaternion(this._tmpHeadQuat);
+      this._tmpMaskUp.set(0, 1, 0).applyQuaternion(this._tmpHeadQuat);
+      this._tmpMaskPos
+        .addScaledVector(this._tmpMaskFwd, YU_MASK_FACE_FWD_M)
+        .addScaledVector(this._tmpMaskUp, YU_MASK_FACE_UP_M);
+      this.maskProp.position.copy(this._tmpMaskPos);
+    } else {
+      this.maskProp.position.set(0, 1.62, 0.1);
+      this.maskProp.quaternion.identity();
+    }
+  }
+}
+
 export class MultiVRMStage {
   constructor(width = 960, height = 540) {
     this.width = width;
@@ -1518,14 +2435,19 @@ export class MultiVRMStage {
     this.doubleActors = { p1: null, p2: null };
     this._loadingActorKeys = new Set();
     this._loadingDoubleSlots = new Set();
+    // Vrais clones VRM de Yu (Renard cote / bas / haut) : un trio par joueur yu
+    this.yuFoxActors = { p1: null, p2: null };
+    this._loadingYuFoxSlots = new Set();
 
     this._ualGltf = null;
     this.fx3d = null;
     this.charlotteFx3d = null;
     this.yuFx3d = null;
+    this.aarenFx3d = null;
     this.sonyaFxReady = false;
     this.charlotteFxReady = false;
     this.yuFxReady = false;
+    this.aarenFxReady = false;
     this.fxReady = false;
 
     this._lastMatchChars = { p1: 'sonya', p2: 'ryu' };
@@ -1575,6 +2497,7 @@ export class MultiVRMStage {
     if (charId === 'sonya') return Boolean(this.sonyaFxReady);
     if (charId === 'charlotte') return Boolean(this.charlotteFxReady);
     if (charId === 'yu') return Boolean(this.yuFxReady);
+    if (charId === 'aaren') return Boolean(this.aarenFxReady);
     return false;
   }
 
@@ -1703,7 +2626,7 @@ export class MultiVRMStage {
         this._emitProgress(Math.min(76, base), 'Chargement animations & FX 3D...', false, false);
       };
 
-      const [sonyaBuf, ualGltf, sonyaFxGltf, charlotteFxGltf, yuBowGltf, yuArrowGltf, yuMasksGltf] = await Promise.all([
+      const [sonyaBuf, ualGltf, sonyaFxGltf, charlotteFxGltf, yuBowGltf, yuArrowGltf, yuMasksGltf, aarenFxGltf] = await Promise.all([
         this._getVrmArrayBuffer(
           MODEL_PATHS.sonya,
           {
@@ -1775,6 +2698,17 @@ export class MultiVRMStage {
             onAuxStep();
             return null;
           }),
+        loader
+          .loadAsync('assets/models/aaren_fx.glb')
+          .then((res) => {
+            onAuxStep();
+            return res;
+          })
+          .catch((err) => {
+            console.warn('aaren_fx.glb indisponible, FX proceduraux 3D actifs:', err);
+            onAuxStep();
+            return null;
+          }),
       ]);
 
       this._ualGltf = ualGltf;
@@ -1796,7 +2730,10 @@ export class MultiVRMStage {
       this.yuFx3d = new YuFX3DManager(this.scene, yuBowGltf, yuArrowGltf, yuMasksGltf);
       this.yuFxReady = true;
 
-      this.fxReady = Boolean(this.sonyaFxReady || this.charlotteFxReady || this.yuFxReady);
+      this.aarenFx3d = new AarenFX3DManager(this.scene, aarenFxGltf);
+      this.aarenFxReady = true;
+
+      this.fxReady = Boolean(this.sonyaFxReady || this.charlotteFxReady || this.yuFxReady || this.aarenFxReady);
 
       const sonyaVrm = await this._parseVrmFromBuffer(sonyaBuf);
       this._emitProgress(92, 'Préparation scène 2.5D multi-combattants...', false, false);
@@ -1807,6 +2744,7 @@ export class MultiVRMStage {
         sonyaFx3d: this.fx3d,
         charlotteFx3d: this.charlotteFx3d,
         yuFx3d: this.yuFx3d,
+        aarenFx3d: this.aarenFx3d,
       });
       this.actorPool.p1.sonya = sonyaP1;
       this.actors.p1 = sonyaP1;
@@ -1831,6 +2769,7 @@ export class MultiVRMStage {
     const sonyaEvents = [];
     const charlotteEvents = [];
     const yuEvents = [];
+    const aarenEvents = [];
     const matchChars = this._lastMatchChars;
 
     for (const ev of events) {
@@ -1838,6 +2777,7 @@ export class MultiVRMStage {
       const isCharMove = moveId.startsWith('charlotte_');
       const isSonyaMove = moveId.startsWith('sonya_');
       const isYuMove = moveId.startsWith('yu_');
+      const isAarenMove = moveId.startsWith('aaren_');
       const attackerChar = ev.attackerId ? matchChars[ev.attackerId] : null;
       const ownerChar = ev.ownerId ? matchChars[ev.ownerId] : null;
 
@@ -1867,12 +2807,28 @@ export class MultiVRMStage {
         ev.type === 'yu_trap'
       ) {
         yuEvents.push(ev);
+      } else if (
+        ev.type === 'aaren_shield_start' ||
+        ev.type === 'aaren_shield_block' ||
+        ev.type === 'aaren_shield_break' ||
+        ev.type === 'aaren_shield_shatter' ||
+        ev.type === 'aaren_swallow' ||
+        ev.type === 'aaren_spit' ||
+        ev.type === 'aaren_spit_shot' ||
+        ev.type === 'aaren_trampoline' ||
+        ev.type === 'aaren_koglog_start' ||
+        ev.type === 'aaren_koglog_end' ||
+        ev.type === 'aaren_slow'
+      ) {
+        aarenEvents.push(ev);
       } else if (isCharMove || attackerChar === 'charlotte' || ownerChar === 'charlotte') {
         charlotteEvents.push(ev);
       } else if (isSonyaMove || attackerChar === 'sonya' || ownerChar === 'sonya') {
         sonyaEvents.push(ev);
       } else if (isYuMove || attackerChar === 'yu' || ownerChar === 'yu') {
         yuEvents.push(ev);
+      } else if (isAarenMove || attackerChar === 'aaren' || ownerChar === 'aaren') {
+        aarenEvents.push(ev);
       } else {
         // Repli generique si un autre personnage (ex: Ryu) declenche un hit/block/super_flash
         // Un seul gestionnaire recoit l'evenement pour eviter tout double-burst
@@ -1882,6 +2838,8 @@ export class MultiVRMStage {
           charlotteEvents.push(ev);
         } else if (matchChars.p1 === 'yu' || matchChars.p2 === 'yu') {
           yuEvents.push(ev);
+        } else if (matchChars.p1 === 'aaren' || matchChars.p2 === 'aaren') {
+          aarenEvents.push(ev);
         }
       }
     }
@@ -1894,6 +2852,9 @@ export class MultiVRMStage {
     }
     if (this.yuFx3d && this.yuFxReady && yuEvents.length > 0) {
       this.yuFx3d.ingestEvents(yuEvents, C, matchChars);
+    }
+    if (this.aarenFx3d && this.aarenFxReady && aarenEvents.length > 0) {
+      this.aarenFx3d.ingestEvents(aarenEvents, C, matchChars);
     }
   }
 
@@ -1919,6 +2880,7 @@ export class MultiVRMStage {
             sonyaFx3d: this.fx3d,
             charlotteFx3d: this.charlotteFx3d,
             yuFx3d: this.yuFx3d,
+            aarenFx3d: this.aarenFx3d,
           });
           actor.root.visible = false;
           this.actorPool[slot][charId] = actor;
@@ -1969,6 +2931,122 @@ export class MultiVRMStage {
   }
 
   /**
+   * Charge paresseusement les 3 vrais clones VRM de Yu (Renard cote / bas /
+   * haut) pour chaque joueur jouant yu — exactement le pattern de
+   * _ensureDoubleActor : le buffer de YUV1 est deja en cache via
+   * _getVrmArrayBuffer (aucun re-telechargement reseau, meme en miroir Yu/Yu).
+   */
+  _ensureYuFoxActors(slot) {
+    if (!this.ready || !this._ualGltf) return null;
+    if (this.yuFoxActors[slot]) return this.yuFoxActors[slot];
+
+    if (!this._loadingYuFoxSlots.has(slot)) {
+      this._loadingYuFoxSlots.add(slot);
+      this._getVrmArrayBuffer(MODEL_PATHS.yu, null, MODEL_FALLBACK_PATHS.yu)
+        .then(async (buf) => {
+          const trio = { clone: null, decoy: null, ghost: null };
+          for (const kind of ['clone', 'decoy', 'ghost']) {
+            const vrm = await this._parseVrmFromBuffer(buf);
+            const actor = new VRMYuFoxCloneActor(kind, vrm, this.yuFx3d);
+            actor.hide();
+            trio[kind] = actor;
+            this.scene.add(actor.root);
+          }
+          this.yuFoxActors[slot] = trio;
+          this._loadingYuFoxSlots.delete(slot);
+        })
+        .catch((err) => {
+          console.warn(`Clones VRM de Yu indisponibles (${slot}), entites Renard sans corps 3D:`, err);
+          this._loadingYuFoxSlots.delete(slot);
+        });
+    }
+    return null;
+  }
+
+  /**
+   * Synchronise les clones VRM orange de Yu sur les entites moteur du masque
+   * Renard. Toute entite absente (expiration, reset de round, changement de
+   * personnage, slot non-yu) => clone IMMEDIATEMENT cache (visible = false) :
+   * jamais de clone fige qui reste a l'ecran, meme en miroir.
+   */
+  _syncYuFoxClones(engine, dt, C) {
+    if (!engine) return;
+    for (const [slot, f] of [
+      ['p1', engine.p1],
+      ['p2', engine.p2],
+    ]) {
+      const trio = this.yuFoxActors[slot];
+      if (!trio) continue;
+      const isYu = Boolean(f && f.charId === 'yu');
+
+      // Renard Cote : clone de la feinte, pose menacante figee, fondu sur framesLeft
+      const clone = isYu ? f.yuClone : null;
+      if (trio.clone) {
+        if (clone) {
+          const total = (C && C.YU_FOX_CLONE_FRAMES) || 42;
+          const left = Math.max(0, Math.min(1, (clone.framesLeft || 0) / total));
+          const facing =
+            typeof clone.facing === 'number' ? clone.facing : f.facing >= 0 ? 1 : -1;
+          trio.clone.showAt(
+            clone.x,
+            clone.y,
+            facing,
+            YU_CLONE_HOLO.opacity * (0.35 + 0.65 * left),
+            1,
+            dt,
+            C
+          );
+        } else {
+          trio.clone.hide();
+        }
+      }
+
+      // Renard Bas : leurre immobile en garde, leger pulse d'opacite
+      const decoy = isYu ? f.yuDecoy : null;
+      if (trio.decoy) {
+        if (decoy) {
+          const pulse = 0.9 + 0.1 * Math.sin(trio.decoy._clock * 6.5);
+          trio.decoy.showAt(
+            decoy.x,
+            decoy.y,
+            decoy.facing === undefined ? 1 : decoy.facing,
+            YU_CLONE_HOLO.opacity * pulse,
+            0.15,
+            dt,
+            C
+          );
+        } else {
+          trio.decoy.hide();
+        }
+      }
+
+      // Renard Haut : UN SEUL double, strictement IMMOBILE a son point de
+      // spawn (f.yuGhost.x, f.yuGhost.y) avec f.yuGhost.facing — il ne suit
+      // JAMAIS les deplacements de Yu. Pose de tir animee sur shotIn.
+      const ghost = isYu ? f.yuGhost : null;
+      if (trio.ghost) {
+        if (ghost) {
+          const interval = (C && C.YU_FOX_GHOST_INTERVAL) || 20;
+          const shotIn = typeof ghost.shotIn === 'number' ? ghost.shotIn : interval;
+          const draw = Math.max(0, Math.min(1, 1 - shotIn / Math.max(1, interval)));
+          const pulse = 0.85 + 0.15 * Math.sin(trio.ghost._clock * 4.2);
+          trio.ghost.showAt(
+            ghost.x,
+            ghost.y,
+            ghost.facing === undefined ? 1 : ghost.facing,
+            YU_CLONE_HOLO.opacity * pulse,
+            draw,
+            dt,
+            C
+          );
+        } else {
+          trio.ghost.hide();
+        }
+      }
+    }
+  }
+
+  /**
    * Precharge les acteurs 3D du matchup des la selection de personnages / scene
    * pour eviter tout micro-gel (parsing VRM) au demarrage du combat.
    */
@@ -1978,10 +3056,12 @@ export class MultiVRMStage {
     if (SUPPORTED_VRM_CHARS.has(p1CharId)) {
       this._ensureActor('p1', p1CharId, false);
       if (p1CharId === 'charlotte') this._ensureDoubleActor('p1');
+      if (p1CharId === 'yu') this._ensureYuFoxActors('p1');
     }
     if (SUPPORTED_VRM_CHARS.has(p2CharId)) {
       this._ensureActor('p2', p2CharId, isMirror);
       if (p2CharId === 'charlotte') this._ensureDoubleActor('p2');
+      if (p2CharId === 'yu') this._ensureYuFoxActors('p2');
     }
   }
 
@@ -2025,6 +3105,7 @@ export class MultiVRMStage {
     let anySonya = false;
     let anyCharlotte = false;
     let anyYu = false;
+    let anyAaren = false;
 
     for (const [slot, f, opp] of [
       ['p1', engine.p1, engine.p2],
@@ -2036,6 +3117,7 @@ export class MultiVRMStage {
       if (charId === 'sonya') anySonya = true;
       if (charId === 'charlotte') anyCharlotte = true;
       if (charId === 'yu') anyYu = true;
+      if (charId === 'aaren') anyAaren = true;
 
       // Masque les autres acteurs deja charges dans ce slot (ex: changement de personnage)
       for (const [pooledChar, pooledActor] of Object.entries(this.actorPool[slot])) {
@@ -2047,21 +3129,25 @@ export class MultiVRMStage {
       const hiddenInCloud =
         typeof engine.isFighterInPinkCloud === 'function' &&
         engine.isFighterInPinkCloud(f);
+      const hiddenSwallowed = f.state === C.STATE.SWALLOWED;
+      const hiddenActor = hiddenInCloud || hiddenSwallowed;
 
       const actor = wantVrm ? this._ensureActor(slot, charId, isMirror && slot === 'p2') : null;
       const doubleActor = charId === 'charlotte' ? this._ensureDoubleActor(slot) : null;
+      // Clones VRM du masque Renard : charges des qu'un yu est dans le match
+      if (charId === 'yu') this._ensureYuFoxActors(slot);
       const charlesControlling = Boolean(charId === 'charlotte' && (f.doubleTimer || 0) > 0 && doubleActor);
 
       // Pendant les 10s d'ulti : le joueur controle CharlesV1.vrm au premier plan (f.x, f.y)
       // et CharlotteV1.vrm danse en retrait a (f.doubleX, GROUND_Y) !
-      const hitFlash = !hiddenInCloud && f.state === C.STATE.HITSTUN && engine.frame % 4 < 2;
-      const invulnHex = !hiddenInCloud && f.invulnFrames > 0
-        ? (charId === 'charlotte' ? 0x60a5fa : charId === 'yu' ? 0x34d399 : 0xf472b6)
+      const hitFlash = !hiddenActor && f.state === C.STATE.HITSTUN && engine.frame % 4 < 2;
+      const invulnHex = !hiddenActor && f.invulnFrames > 0
+        ? (charId === 'charlotte' ? 0x60a5fa : charId === 'yu' ? 0x34d399 : charId === 'aaren' ? 0xa855f7 : 0xf472b6)
         : 0;
 
       if (charlesControlling) {
         this.actors[slot] = doubleActor;
-        doubleActor.root.visible = !hiddenInCloud;
+        doubleActor.root.visible = !hiddenActor;
         const fx = fighterFx[slot];
         const jitterX = getHitJitter(f, engine);
         if (typeof doubleActor.setVisualFeedback === 'function') {
@@ -2081,7 +3167,7 @@ export class MultiVRMStage {
       } else {
         this.actors[slot] = actor;
         if (actor) {
-          actor.root.visible = !hiddenInCloud;
+          actor.root.visible = !hiddenActor;
           actor.setVisualFeedback(hitFlash, invulnHex);
           const fx = fighterFx[slot];
           const jitterX = getHitJitter(f, engine);
@@ -2101,8 +3187,15 @@ export class MultiVRMStage {
     const hasArrowProjectiles = (engine.projectiles || []).some(
       (p) => p && typeof p.kind === 'string' && p.kind.startsWith('arrow')
     );
+    const hasAarenSpit = (engine.projectiles || []).some(
+      (p) => p && p.kind === 'aaren_spit'
+    );
 
-    if (rendered.p1 || rendered.p2 || hasBladeProjectiles || hasPinkClouds || hasArrowProjectiles) {
+    // Clones VRM du masque Renard (yuClone / yuDecoy / yuGhost) : synchronises
+    // sur les entites moteur avant le rendu — caches immediatement si absents.
+    this._syncYuFoxClones(engine, dt, C);
+
+    if (rendered.p1 || rendered.p2 || hasBladeProjectiles || hasPinkClouds || hasArrowProjectiles || hasAarenSpit) {
       if (this.fx3d && (anySonya || hasPinkClouds || this.fx3d.bursts.length > 0)) {
         this.fx3d.update(engine, this.actors, dt, C);
       }
@@ -2114,6 +3207,9 @@ export class MultiVRMStage {
         (anyYu || hasArrowProjectiles || this.yuFx3d.bursts.some((b) => b.active))
       ) {
         this.yuFx3d.update(engine, this.actors, dt, C);
+      }
+      if (this.aarenFx3d && (anyAaren || hasAarenSpit || this.aarenFx3d.bursts.length > 0)) {
+        this.aarenFx3d.update(engine, this.actors, dt, C);
       }
       this.renderer.render(this.scene, this.camera);
     }
@@ -2128,7 +3224,7 @@ export class MultiVRMStage {
 
 export { MultiVRMStage as SonyaVRMStage };
 export { SUPPORTED_VRM_CHARS, MOVE_MOCAP_MAP, NEEDED_CLIPS };
-export { VRMFighterActor, UAL_TO_VRM_BONES };
+export { VRMFighterActor, VRMYuFoxCloneActor, UAL_TO_VRM_BONES };
 
 // Expose l'instance partagee pour FightRenderer (scripts classiques)
 window.SF = window.SF || {};

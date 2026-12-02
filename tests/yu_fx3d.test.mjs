@@ -363,10 +363,23 @@ test('Roue 3D : Ours en haut, Loup a droite, Aigle en bas, Renard a gauche', asy
   }
 });
 
-test('Masque Renard : les 3 entites (clone, leurre, double) ont une silhouette 3D', () => {
+test('Masque Renard : anneaux d\'aura orange au sol uniquement (leurre + double), aucun bonhomme', () => {
   const mgr = new YuFX3DManager(new THREE.Scene(), null, null);
-  // Pre-alloue pour 2 joueurs x 3 entites : aucune allocation pendant le combat
-  assert.equal(mgr._foxEntities.length, 6, '6 silhouettes pre-allouees');
+  // Pre-alloue 2 joueurs x 2 anneaux : aucune allocation pendant le combat
+  assert.equal(mgr._foxEntities.length, 4, '4 anneaux pre-alloues (leurre + double par joueur)');
+
+  // Plus AUCUN bonhomme en capsules/spheres/torus dans la section Renard :
+  // les corps des 3 entites sont de vrais clones VRM dans vrm_stage.mjs.
+  const fxSrc = fs.readFileSync(path.join(ROOT, 'src', 'yu_fx3d.mjs'), 'utf8');
+  const foxStart = fxSrc.indexOf('Entites du masque Renard');
+  const foxEnd = fxSrc.indexOf('_initEagleMarks() {');
+  const foxSection = foxStart > 0 && foxEnd > foxStart ? fxSrc.slice(foxStart, foxEnd) : '';
+  assert.ok(foxSection.length > 0, 'section des entites Renard isolee');
+  assert.ok(!foxSection.includes('CapsuleGeometry'), 'plus de torse/membres en capsules');
+  assert.ok(!foxSection.includes('SphereGeometry'), 'plus de tete en sphere');
+  assert.ok(!foxSection.includes('TorusGeometry'), "plus d'arc fantome en torus");
+  assert.ok(!foxSection.includes('createMaskProp'), 'plus de masque sur une silhouette capsule');
+  assert.match(foxSection, /YuFoxAura3D/, 'anneaux nommes YuFoxAura3D');
 
   const engine = {
     projectiles: [],
@@ -378,8 +391,8 @@ test('Masque Renard : les 3 entites (clone, leurre, double) ont une silhouette 3
       facing: 1,
       state: 'ATTACK',
       yuClone: { x: 340, y: C.GROUND_Y, framesLeft: 42, shotIn: 12 },
-      yuDecoy: { x: 470, y: C.GROUND_Y, framesLeft: 180 },
-      yuGhostTimer: 300,
+      yuDecoy: { x: 470, y: C.GROUND_Y, framesLeft: 180, facing: 1 },
+      yuGhost: { x: 500, y: 320, facing: 1, framesLeft: 300, shotIn: 20 },
     },
     p2: { id: 'p2', charId: 'ryu', x: 800, y: C.GROUND_Y, facing: -1, state: 'IDLE' },
   };
@@ -387,54 +400,116 @@ test('Masque Renard : les 3 entites (clone, leurre, double) ont une silhouette 3
 
   const toX = (px) => (px - C.STAGE_WIDTH / 2) / 114;
   const toY = (py) => (C.GROUND_Y - py) / 114;
-  const [clone, decoy, ghost] = mgr._foxEntities;
+  const [decoyRing, ghostRing] = mgr._foxEntities;
 
-  assert.equal(clone.group.visible, true, 'silhouette du clone de la feinte dans le dos');
-  assert.ok(Math.abs(clone.group.position.x - toX(340)) < 1e-6, 'clone a clone.x');
-  assert.ok(Math.abs(clone.group.position.y - toY(C.GROUND_Y)) < 1e-6, 'clone a clone.y');
-
-  assert.equal(decoy.group.visible, true, 'silhouette du clone leurre');
-  assert.ok(Math.abs(decoy.group.position.x - toX(470)) < 1e-6, 'leurre a decoy.x');
-  assert.equal(decoy.aura.visible, true, "anneau d'aura pulsant au sol du leurre");
-  assert.ok(decoy.bodyMat.opacity > 0 && decoy.bodyMat.opacity <= 1, 'hologramme visible');
-
-  assert.equal(ghost.group.visible, true, 'silhouette du double fantomatique');
+  // Leurre : anneau pulsant au sol sous (decoy.x, sol)
+  assert.equal(decoyRing.group.visible, true, "anneau du leurre visible au sol");
+  assert.ok(Math.abs(decoyRing.group.position.x - toX(470)) < 1e-6, 'anneau du leurre a decoy.x');
   assert.ok(
-    Math.abs(ghost.group.position.x - toX(400 - 54)) < 1e-6,
-    'le double se tient dans le dos (f.x - facing * 54)'
+    Math.abs(decoyRing.group.position.y - toY(C.GROUND_Y)) < 1e-6,
+    'anneau du leurre pose au sol'
   );
-  assert.ok(
-    Math.abs(ghost.group.position.y - toY(C.GROUND_Y - 150)) < 1e-6,
-    'le double flotte 150 px au-dessus de Yu'
-  );
-  assert.ok(
-    ghost.group.position.y > toY(C.GROUND_Y) + 1.1,
-    `le double flotte au-dessus du sol (${ghost.group.position.y.toFixed(2)} m)`
-  );
-  // Le double n'a pas d'anneau au sol (silhouette flottante), le leurre si
-  assert.equal(ghost.aura.visible, false);
+  assert.ok(decoyRing.auraMat.opacity > 0, 'aura orange allumee');
+  assert.equal(decoyRing.auraMat.color.getHex(), 0xf97316, 'orange #f97316');
 
-  // Miroir : le second joueur n'a aucune entite, ses silhouettes restent cachees
+  // Double fantomatique : anneau discret FIXE sous son point de spawn IMMOBILE
+  // (f.yuGhost.x, C.GROUND_Y) — il ne suit jamais les deplacements de Yu.
+  assert.equal(ghostRing.group.visible, true, "anneau du double visible au sol");
+  assert.ok(Math.abs(ghostRing.group.position.x - toX(500)) < 1e-6, 'anneau du double a ghost.x');
+  assert.ok(
+    Math.abs(ghostRing.group.position.y - toY(C.GROUND_Y)) < 1e-6,
+    'anneau du double pose au sol (pas a ghost.y)'
+  );
+
+  // Le clone de la feinte n'a plus de rendu ici : son corps est un vrai VRM
+  // (vrm_stage.mjs) — aucun anneau ne lui est dedie dans ce moteur.
+
+  // Miroir : le second joueur n'a aucune entite, ses anneaux restent caches
+  assert.equal(mgr._foxEntities[2].group.visible, false);
   assert.equal(mgr._foxEntities[3].group.visible, false);
-  assert.equal(mgr._foxEntities[4].group.visible, false);
-  assert.equal(mgr._foxEntities[5].group.visible, false);
 
   // Entites expirees : tout disparait sans creer de nouvel objet
   engine.p1.yuClone = null;
   engine.p1.yuDecoy = null;
-  engine.p1.yuGhostTimer = 0;
+  engine.p1.yuGhost = null;
   mgr.update(engine, {}, 1 / 60, C);
-  assert.equal(clone.group.visible, false, 'clone efface apres expiration');
-  assert.equal(decoy.group.visible, false, 'leurre efface apres expiration');
-  assert.equal(ghost.group.visible, false, 'double efface apres les 5 s');
-  assert.equal(mgr._foxEntities.length, 6, 'le pool ne grandit jamais');
+  assert.equal(decoyRing.group.visible, false, 'anneau du leurre efface apres expiration');
+  assert.equal(ghostRing.group.visible, false, 'anneau du double efface apres les 5 s');
+  assert.equal(mgr._foxEntities.length, 4, 'le pool ne grandit jamais');
 
-  // reset() cache aussi toutes les silhouettes
-  engine.p1.yuGhostTimer = 42;
+  // reset() cache aussi tous les anneaux
+  engine.p1.yuGhost = { x: 500, y: 320, facing: 1, framesLeft: 42, shotIn: 20 };
   mgr.update(engine, {}, 1 / 60, C);
-  assert.equal(ghost.group.visible, true);
+  assert.equal(ghostRing.group.visible, true);
   mgr.reset();
-  assert.equal(ghost.group.visible, false, 'reset cache les entites Renard');
+  assert.equal(ghostRing.group.visible, false, 'reset cache les entites Renard');
+});
+
+test('Arc et fleche « sans masque » : vrai modele Blender re-teint bois naturel', async () => {
+  const bow = await loadGlb('assets/models/yu_bow.glb');
+  const arrow = await loadGlb('assets/models/yu_arrow.glb');
+  const mgr = new YuFX3DManager(new THREE.Scene(), bow, arrow);
+
+  // 1. Arc neutre = le vrai arc sculpte Blender (jamais le repli procedural)
+  const neutral = mgr.createBowProp('normal');
+  assert.equal(neutral.userData.yuMask, 'normal');
+  assert.equal(neutral.name, 'YuBowProp_normal');
+  const arcRoot = neutral.children[0].children[0].children[0];
+  assert.match(arcRoot.name, /^Yu_(bear|wolf|eagle|fox)$/, 'vrai groupe Blender clone');
+
+  // 2. Re-teinte bois naturel chaud : #9c7344 (roughness 0.55), corde lin
+  // clair #e5dec9, garnitures acier #cbd5e1 — sur TOUS les meshes
+  const matsOf = (obj) => {
+    const set = new Set();
+    obj.traverse((o) => {
+      if (o.isMesh && o.material) set.add(o.material);
+    });
+    return set;
+  };
+  const neutralMats = matsOf(neutral);
+  assert.ok(neutralMats.has(mgr._neutralWoodMat), 'bois naturel chaud');
+  assert.ok(neutralMats.has(mgr._neutralStringMat), 'corde lin clair');
+  assert.ok(neutralMats.has(mgr._neutralSteelMat), 'garnitures acier');
+  assert.equal(mgr._neutralWoodMat.color.getHex(), 0x9c7344, '#9c7344');
+  assert.equal(mgr._neutralWoodMat.roughness, 0.55, 'roughness 0.55');
+  assert.equal(mgr._neutralStringMat.color.getHex(), 0xe5dec9, '#e5dec9');
+  assert.equal(mgr._neutralSteelMat.color.getHex(), 0xcbd5e1, '#cbd5e1');
+  // La corde du GLB porte bien le materiau lin, les branches le bois
+  assert.equal(arcRoot.getObjectByName('Bow_bear_str').material, mgr._neutralStringMat, 'corde re-teintee');
+  assert.equal(arcRoot.getObjectByName('Bow_bear_grip').material, mgr._neutralSteelMat, 'poignee acier');
+  assert.equal(arcRoot.getObjectByName('Bow_bear_l4').material, mgr._neutralWoodMat, 'branche bois naturel');
+
+  // 3. Les arcs animaliers gardent leurs materiaux d'origine (zero mutation)
+  const bearMats = matsOf(mgr.createBowProp('bear'));
+  assert.ok(!bearMats.has(mgr._neutralWoodMat), "l'arc Ours n'est pas re-teint");
+
+  // 4. Fleche neutre = vraie fleche Blender, pointe acier #e2e8f0
+  const plain = mgr.createArrowProp('normal');
+  assert.equal(plain.name, 'YuArrow_normal');
+  const tip = plain.getObjectByName('Arr_bear_tip');
+  const shaft = plain.getObjectByName('Arr_bear_shaft');
+  assert.ok(tip && shaft, 'meshes Blender conserves (cascade bear)');
+  assert.equal(tip.material, mgr._neutralTipMat, 'pointe acier');
+  assert.equal(mgr._neutralTipMat.color.getHex(), 0xe2e8f0, '#e2e8f0');
+  assert.equal(shaft.material, mgr._neutralWoodMat, 'hampe bois naturel');
+  // Longueur realiste conservee du GLB
+  const size = sizeOf(plain);
+  assert.ok(size.x > 0.45 && size.x < 0.85, `longueur de fleche (${size.x.toFixed(2)} m)`);
+
+  // 5. Repli procedural si les GLB manquent (meme interface)
+  const fallbackMgr = new YuFX3DManager(new THREE.Scene(), null, null);
+  const fbBow = fallbackMgr.createBowProp('normal');
+  assert.equal(fbBow.children[0].children[0].children[0].name, 'YuProceduralBow_normal', 'repli arc');
+  const fbArrow = fallbackMgr.createArrowProp('normal');
+  const fbColors = matsOf(fbArrow);
+  let hasSteelTip = false;
+  fbArrow.traverse((o) => {
+    if (o.isMesh && o.material && o.material.color && o.material.color.getHex() === 0xe2e8f0) {
+      hasSteelTip = true;
+    }
+  });
+  assert.ok(hasSteelTip, 'repli fleche : pointe acier #e2e8f0');
+  assert.ok(fbColors.size >= 2, 'repli fleche : palette distincte bois/acier');
 });
 
 test('Style neutre sans masque : bois naturel + pointe acier, jamais le marron Ours', () => {

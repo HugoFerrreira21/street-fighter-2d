@@ -307,7 +307,9 @@ function optimize2DImages() {
     { src: 'assets/stage_damasus_underworld.jpg', dst: 'assets/stage_damasus_underworld.webp', q: 82 },
     { src: 'assets/sprites/sonya_idle.png', dst: 'assets/sprites/sonya_idle.webp', q: 88 },
     { src: 'assets/sprites/charlotte_idle.png', dst: 'assets/sprites/charlotte_idle.webp', q: 88 },
+    { src: 'assets/sprites/yu_idle.png', dst: 'assets/sprites/yu_idle.webp', q: 88 },
     { src: 'assets/sprites/ryu_idle.png', dst: 'assets/sprites/ryu_idle.webp', q: 88 },
+    { src: 'assets/sprites/aaren_idle.png', dst: 'assets/sprites/aaren_idle.webp', q: 88 },
   ];
 
   let totalIn = 0;
@@ -421,6 +423,7 @@ function main() {
   optimizeVrmModel('assets/models/CharlotteV1.vrm', 'assets/models/CharlotteV1.opt.vrm', 1024, 82);
   optimizeVrmModel('assets/models/CharlesV1.vrm', 'assets/models/CharlesV1.opt.vrm', 1024, 82);
   optimizeVrmModel('assets/models/YUV1.vrm', 'assets/models/YUV1.opt.vrm', 1024, 82);
+  optimizeVrmModel('assets/models/Aaren.vrm', 'assets/models/Aaren.opt.vrm', 1024, 82);
 }
 
 main();

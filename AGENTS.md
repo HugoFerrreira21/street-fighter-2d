@@ -1,7 +1,7 @@
 # AGENTS.md
 
-Jeu de combat 2D/3D dans le navigateur (« SF-PROTO 2D — Love Song ») : 4 personnages jouables
-(Sonya/Aphrodite, Charlotte/Apollon, Yù/Artémis, Ryu), 5 arènes, modes PvE / 2 joueurs local /
+Jeu de combat 2D/3D dans le navigateur (« SF-PROTO 2D — Love Song ») : 5 personnages jouables
+(Sonya/Aphrodite, Charlotte/Apollon, Yù/Artémis, Aaren X Bimi/Koglog, Ryu), 5 arènes, modes PvE / 2 joueurs local /
 Entraînement / PvP en ligne (WebRTC rollback). Interface et commentaires en français.
 
 ## Stack & commandes
@@ -21,30 +21,30 @@ Entraînement / PvP en ligne (WebRTC rollback). Interface et commentaires en fra
 
 ## Architecture
 
-- `index.html` : shell UI complet, importmap, et **ordre de chargement** des 19 scripts avec
+- `index.html` : shell UI complet, importmap, et **ordre de chargement** des 20 scripts avec
   cache-busting `?v=N`. Incrémenter le `?v=` du fichier touché (des tests le vérifient).
 - Scripts classiques (namespace `window.SF`, ordre imposé par les `defer`) :
-  `constants` → `moves_yu` → `moves` → `characters` → `stages` → `engine` → `netcode` →
+  `constants` → `moves_yu` → `moves_aaren` → `moves` → `characters` → `stages` → `engine` → `netcode` →
   `training` → `ai` → `input` → `audio` → `vfx2d` → `fighters2d` → `hud` → `renderer` → `main`
   (`main.js` démarre sur `DOMContentLoaded`).
 - Modules ESM (Three.js) : `src/vrm_stage.mjs` (scène multi-VRM, acteurs, `MOVE_MOCAP_MAP`
-  agrégé), `src/{sonya,charlotte,yu}_fx3d.mjs` (FX d'armes et masques), `src/clips_kit.mjs`
-  + `src/clips_{sonya,charlotte,yu}.mjs` (animation procédurale d'un clip par coup).
+  agrégé), `src/{sonya,charlotte,yu,aaren}_fx3d.mjs` (FX d'armes, masques et Bimi), `src/clips_kit.mjs`
+  + `src/clips_{sonya,charlotte,yu,aaren}.mjs` (animation procédurale d'un clip par coup : 95 clips uniques).
 - `src/vrm_stage.mjs` charge aussi la clé `charles` (`CharlesV1.opt.vrm`) pendant les 10 s du
   Super de Charlotte : ce n'est pas un personnage sélectionnable, il ne doit pas entrer dans
   `characters.js` ni dans `SUPPORTED_VRM_CHARS`.
 - `style.css` : toute l'UI hors Canvas. `debug.html` : page de diagnostic standalone (charge un
   sous-ensemble de scripts, versions `?v=` propres — ne pas la prendre pour référence).
 - `assets/` : VRM (`.vrm` complet + `.opt.vrm` allégé), GLB de FX, sprites (`*.png|webp` +
-  `*_sheet.js`), arènes, motions de capture `ual_*.glb|gltf`. Les 4 VRM (`SonyaV2`,
-  `CharlotteV1`, `CharlesV1`, `YUV1`) ont chacun leur `.opt.vrm` généré par
+  `*_sheet.js`), arènes, motions de capture `ual_*.glb|gltf`. Les 5 VRM (`SonyaV2`,
+  `CharlotteV1`, `CharlesV1`, `YUV1`, `Aaren`) ont chacun leur `.opt.vrm` généré par
   `npm run optimize-assets`, avec repli sur le `.vrm` complet.
 - `tools/` : `signaling_server.js` (statique + signaling SSE), `optimize_assets.js`, scripts
   Blender Python de génération/rendu des FX et sprite sheets.
 
 ## Invariants à ne pas casser
 
-- `SUPPORTED_VRM_CHARS = {'sonya','charlotte','yu'}` : ces trois-là restent rendus en VRM 3D.
+- `SUPPORTED_VRM_CHARS = {'sonya','charlotte','yu','aaren'}` : ces quatre-là restent rendus en VRM 3D.
   `ryu` est volontairement un combattant 2D procédural. La sprite 2D n'est qu'un **repli** si
   WebGL/GLB est indisponible — ne jamais rétablir un rendu 2D par défaut.
 - Chaque coup possède son clip dédié dans `clips_<perso>.mjs` ; aucun clip de combat partagé
@@ -58,7 +58,7 @@ Entraînement / PvP en ligne (WebRTC rollback). Interface et commentaires en fra
 ## Recette : ajouter un coup
 
 1. Entrée dans le `MOVE_CLIP_MAP` du personnage (`src/clips_<perso>.mjs`) + sa recette de poses.
-2. Entrée dans les moves du personnage (`src/moves.js` ou `src/moves_yu.js`).
+2. Entrée dans les moves du personnage (`src/moves.js`, `src/moves_yu.js` ou `src/moves_aaren.js`).
 3. `npm test` — `tests/clips_3d.test.mjs` refuse un clip partagé ou manquant.
 
 ## Conventions

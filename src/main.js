@@ -830,7 +830,9 @@
                 ? 'assets/sprites/charlotte_idle'
                 : ch.id === 'yu'
                   ? 'assets/sprites/yu_idle'
-                  : 'assets/sprites/ryu_idle';
+                  : ch.id === 'aaren'
+                    ? 'assets/sprites/aaren_idle'
+                    : 'assets/sprites/ryu_idle';
           btn.innerHTML = `
             <div class="char-btn-row">
               <img class="char-thumb" src="${thumbBase}.webp" alt="${ch.name}" width="56" height="56" loading="lazy" decoding="async" />

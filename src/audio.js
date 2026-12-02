@@ -752,6 +752,32 @@
           case 'yu_super_masks':
             this._playYuSuperMasks();
             break;
+          // --- Aaren X Bimi (Koglog) ---
+          case 'aaren_shield_start':
+          case 'aaren_shield_block':
+            this._playAarenShield(ev.type === 'aaren_shield_block');
+            break;
+          case 'aaren_shield_break':
+          case 'aaren_shield_shatter':
+            this._playGuardBreak();
+            break;
+          case 'aaren_swallow':
+          case 'aaren_spit':
+            this._playAarenBite(ev.type === 'aaren_spit');
+            break;
+          case 'aaren_spit_shot':
+            this._playAarenBite(true);
+            break;
+          case 'aaren_trampoline':
+            this._playAarenTrampoline();
+            break;
+          case 'aaren_koglog_start':
+          case 'aaren_koglog_end':
+            this._playAarenKoglog(ev.type === 'aaren_koglog_start');
+            break;
+          case 'aaren_slow':
+            this._playAarenSlow();
+            break;
           case 'dodge':
             this._playDodge();
             break;
@@ -889,6 +915,14 @@
         return;
       }
 
+      if (moveId.indexOf('aaren_') === 0) {
+        // Griffe / morsure d'ombre Bimi (claquement organique grave + sifflage spectral)
+        this._tone(heavy ? 145 : 195 * comboBoost, 40, heavy ? 0.16 : 0.095, 'sawtooth', heavy ? 0.22 : 0.16, now);
+        this._tone(880 * comboBoost, 310, 0.075, 'triangle', 0.12, now);
+        this._noiseBurst(heavy ? 0.09 : 0.06, 0.2, 'bandpass', 2400, 750, 1.3, now);
+        return;
+      }
+
       if (heavy) {
         // Impact lourd arcade : sub-punch + crunch sawtooth + claque bruit filtree
         this._tone(160, 34, 0.18, 'sine', 0.3, now);
@@ -968,6 +1002,13 @@
         return;
       }
 
+      if (moveId.indexOf('aaren_') === 0) {
+        // Sifflement spectral / fouet d'ombre de Bimi
+        this._noiseBurst(0.095, 0.1, 'bandpass', 720, 2400, 1.9, now);
+        this._tone(580, 240, 0.08, 'triangle', 0.05, now);
+        return;
+      }
+
       const isHeavy = moveId.indexOf('heavy') !== -1 || moveId.indexOf('special') !== -1;
       const dur = isHeavy ? 0.12 : 0.07;
       this._noiseBurst(
@@ -1036,6 +1077,51 @@
       shards.forEach((f, idx) => {
         this._tone(f, f * 0.72, 0.11, 'triangle', 0.095, now + idx * 0.022);
       });
+    }
+
+    _playAarenShield(isBlock) {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      this._tone(isBlock ? 420 : 280, isBlock ? 680 : 460, 0.14, 'triangle', 0.16, now);
+      this._tone(140, 80, 0.12, 'sine', 0.18, now);
+    }
+
+    _playAarenBite(isSpit) {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      this._tone(isSpit ? 260 : 120, isSpit ? 90 : 52, 0.18, 'sawtooth', 0.22, now);
+      this._noiseBurst(0.12, 0.18, 'bandpass', isSpit ? 1800 : 900, 420, 1.2, now);
+    }
+
+    _playAarenTrampoline() {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      this._tone(180, 680, 0.22, 'sine', 0.2, now);
+      this._tone(360, 960, 0.16, 'triangle', 0.1, now + 0.03);
+    }
+
+    _playAarenKoglog(isStart) {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      if (isStart) {
+        this._tone(110, 45, 0.45, 'sawtooth', 0.24, now);
+        this._tone(330, 880, 0.36, 'triangle', 0.16, now + 0.04);
+        this._noiseBurst(0.28, 0.18, 'bandpass', 1200, 3200, 1.1, now);
+      } else {
+        this._tone(360, 110, 0.22, 'triangle', 0.14, now);
+      }
+    }
+
+    _playAarenSlow() {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      this._tone(420, 130, 0.25, 'sine', 0.15, now);
+      this._noiseBurst(0.14, 0.1, 'lowpass', 900, 240, 1.5, now);
     }
 
     _playCounterParry(isProjectile = false) {

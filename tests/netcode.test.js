@@ -489,3 +489,63 @@ test('9. Serveur statique : compression gzip/brotli, ETag 304 Not Modified et Ca
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('10. Rollback Yu : projectiles (homing, gravity, groundBurst, antiair, heavy, knockbackCorner) preserves exactement', () => {
+  const truth = new FightEngine({ p1Char: 'yu', p2Char: 'ryu' });
+  const eng = new FightEngine({ p1Char: 'yu', p2Char: 'ryu' });
+  skipIntro(truth);
+  skipIntro(eng);
+
+  truth.p1.x = -200;
+  truth.p2.x = 1000;
+  eng.p1.x = -200;
+  eng.p2.x = 1000;
+
+  // Equiper Aigle (2) et tirer fleche guidee (homing), puis Ours (0) pour launcher (groundBurst) et anti-air
+  truth.p1.yuMask = 2;
+  truth.p1.yuMaskTimer = C.YU_MASK_DURATION_FRAMES;
+  eng.p1.yuMask = 2;
+  eng.p1.yuMaskTimer = C.YU_MASK_DURATION_FRAMES;
+
+  truth.step({ special: true }, {});
+  eng.step({ special: true }, {});
+  for (let i = 0; i < 30; i++) {
+    truth.step({}, {});
+    eng.step({}, {});
+  }
+  assert.ok(eng.projectiles.length >= 1, 'Fleche guidee Aigle active');
+  assert.ok(eng.projectiles[0].homing && eng.projectiles[0].homing.frames > 0, 'homing actif');
+
+  // Ajouter aussi une fleche Ours au sol + anti-air via masque Ours
+  truth.p1.yuMask = 0;
+  truth.p1.yuMaskTimer = C.YU_MASK_DURATION_FRAMES;
+  eng.p1.yuMask = 0;
+  eng.p1.yuMaskTimer = C.YU_MASK_DURATION_FRAMES;
+
+  truth.step({ down: true, special: true }, {});
+  eng.step({ down: true, special: true }, {});
+  for (let i = 0; i < 16; i++) {
+    truth.step({}, {});
+    eng.step({}, {});
+  }
+
+  const snap = eng.saveState();
+  const launcherProj = snap.projectiles.find((p) => p.kind === 'arrow_launcher' || p.kind === 'arrow_shockwave');
+  const guidedProj = snap.projectiles.find((p) => p.kind === 'arrow_guided');
+  assert.ok(guidedProj && guidedProj.homing, 'Snapshot doit contenir homing');
+  assert.ok(launcherProj && launcherProj.groundBurst, 'Snapshot doit contenir groundBurst');
+
+  // Avancer puis rollback (loadState) deux fois
+  for (let i = 0; i < 25; i++) {
+    eng.step({ right: true }, { left: true });
+  }
+  eng.loadState(snap);
+  assert.deepEqual(eng.saveState(), snap, 'Roundtrip projectiles Yu exact');
+
+  // Simuler la suite apres reload et verifier convergence exacte avec truth
+  for (let i = 0; i < 30; i++) {
+    truth.step({}, {});
+    eng.step({}, {});
+  }
+  assert.deepEqual(eng.saveState(), truth.saveState(), 'Simulation apres reload identique a truth');
+});

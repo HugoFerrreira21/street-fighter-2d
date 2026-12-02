@@ -189,6 +189,57 @@
         'Molette / F (100%) : Pluie des 4 Masques — invincibilité au démarrage puis 4 vagues (Renard → Loup → Aigle → Ours)',
       ],
     },
+
+    aaren: {
+      id: 'aaren',
+      name: 'AAREN',
+      subtitle: 'Koglog · Shadow Symbiote',
+      archetype: 'Symbiote Rushdown',
+      maxHealth: 880,
+      walkForwardSpeed: 6.9,
+      walkBackwardSpeed: 5.5,
+      jumpVelocity: -18.4,
+      jumpForwardSpeed: 5.7,
+      jumpBackwardSpeed: 4.6,
+      hasNose: true,
+      color: '#a855f7',
+      accent: '#e9d5ff',
+      secondary: '#1e1038',
+      hairColor: '#a68c74',
+      skinColor: '#dec8b2',
+      moves: {
+        // 4 Normaux Gatling (3 coups max par chaine libre)
+        normal_neutral: ['aaren_neutral_1', 'aaren_neutral_2', 'aaren_neutral_3'],
+        normal_side: ['aaren_side_1', 'aaren_side_2', 'aaren_side_3'],
+        normal_up: ['aaren_up_1', 'aaren_up_2', 'aaren_up_3'],
+        normal_down: ['aaren_down_1', 'aaren_down_2', 'aaren_down_3'],
+        // Compatibilite touches classiques J/K et IA
+        stand_light: 'aaren_neutral_1',
+        stand_heavy: 'aaren_side_1',
+        crouch_light: 'aaren_down_1',
+        crouch_heavy: 'aaren_down_1',
+        jump_light: 'aaren_jump_light',
+        jump_heavy: 'aaren_jump_heavy',
+        // Speciaux directionnels
+        special_neutral: 'aaren_special_spit',
+        special_side: 'aaren_special_shield',
+        special_down: 'aaren_special_counter',
+        special_up: 'aaren_special_trampoline',
+        // Super Art (100% jauge) — Fusion de Koglog
+        super: 'aaren_super_koglog',
+        // Normaux transformes pendant Fusion de Koglog
+        koglog_neutral: 'aaren_koglog_neutral',
+        koglog_side: 'aaren_koglog_side',
+        koglog_up: 'aaren_koglog_up',
+        koglog_down: 'aaren_koglog_down',
+      },
+      summary: [
+        '880 PV · Symbiote · Chaîne Gatling 3 coups sur 4 Normaux (Frappe tentaculaire / Masse d’encre allongée / Geyser noir / Flaque balayeuse)',
+        'Passif : Bimi attaque en restant lié à Aaren — grande allonge + ralentissement, mais la hurtbox de Bimi reste vulnérable',
+        'Clic Droit / E : Crachat visqueux ralentissant (Neutre) · Bouclier en arc de cercle 2 PV (Côté) · Gueule gloutonne (S) · Trampoline visqueux Sol (Z)',
+        'Molette / F (100%) : FUSION DE KOGLOG (4,5s : +25% vitesse, normaux Koglog dévastateurs, 12f vulnérabilité en sortie)',
+      ],
+    },
   };
 
   if (typeof module !== 'undefined' && module.exports) {

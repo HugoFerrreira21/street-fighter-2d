@@ -26,9 +26,11 @@ globalThis.window = globalThis.window || {};
 const stage = await import('../src/vrm_stage.mjs');
 const { CharlotteFX3DManager } = await import('../src/charlotte_fx3d.mjs');
 const { YuFX3DManager } = await import('../src/yu_fx3d.mjs');
+const { AarenFX3DManager } = await import('../src/aaren_fx3d.mjs');
 const sonyaClips = await import('../src/clips_sonya.mjs');
 const charlotteClips = await import('../src/clips_charlotte.mjs');
 const yuClips = await import('../src/clips_yu.mjs');
+const aarenClips = await import('../src/clips_aaren.mjs');
 
 const C = require('../src/constants');
 const MOVES = require('../src/moves');
@@ -73,6 +75,7 @@ async function makeActor(charId) {
   // (son constructeur exige les GLB de studio, hors sujet ici).
   if (charId === 'charlotte') options.charlotteFx3d = new CharlotteFX3DManager(scene, null);
   if (charId === 'yu') options.yuFx3d = new YuFX3DManager(scene);
+  if (charId === 'aaren') options.aarenFx3d = new AarenFX3DManager(scene, null);
   const actor = new VRMFighterActor(charId, vrm, ual, options);
   scene.add(actor.root);
   return actor;
@@ -92,6 +95,7 @@ const CHARS = [
   { id: 'sonya', module: sonyaClips, count: 19, prop: 'micGroup' },
   { id: 'charlotte', module: charlotteClips, count: 20, prop: 'bladeCombined' },
   { id: 'yu', module: yuClips, count: 33, prop: 'bowProp' },
+  { id: 'aaren', module: aarenClips, count: 24, prop: 'bimiProp' },
 ];
 
 for (const { id, module, count, prop } of CHARS) {
@@ -111,7 +115,7 @@ for (const { id, module, count, prop } of CHARS) {
   test(`${id} : les clips sont construits et joues sans erreur sur tous ses coups`, async () => {
     const actor = await makeActor(id);
     const engine = startFight(id);
-    const ownClips = Object.keys(actor.actions).filter((name) => /^(Sonya|Charlotte|Yu)_/.test(name));
+    const ownClips = Object.keys(actor.actions).filter((name) => /^(Sonya|Charlotte|Yu|Aaren)_/.test(name));
     assert.equal(ownClips.length, count, `${id} : ${count} clips enregistres dans le mixer`);
 
     for (const moveId of Object.keys(MOVES).filter((m) => m.startsWith(`${id}_`))) {
@@ -198,7 +202,7 @@ test('Aucun clip du roster ne rejoue les poses d\'un autre clip', async () => {
   for (const { id } of CHARS) {
     const actor = await makeActor(id);
     for (const [name, action] of Object.entries(actor.actions)) {
-      if (!/^(Sonya|Charlotte|Yu)_/.test(name)) continue;
+      if (!/^(Sonya|Charlotte|Yu|Aaren)_/.test(name)) continue;
       const clip = action.getClip();
       const signature = clip.tracks
         .map((track) => `${track.name}=${Array.from(track.values).map((v) => v.toFixed(3)).join(',')}`)
@@ -207,7 +211,7 @@ test('Aucun clip du roster ne rejoue les poses d\'un autre clip', async () => {
     }
   }
 
-  assert.equal(signatures.size, 72, '72 clips de combat (19 Sonya + 20 Charlotte + 33 Yu)');
+  assert.equal(signatures.size, 96, '96 clips de combat (19 Sonya + 20 Charlotte + 33 Yu + 24 Aaren)');
   const bySignature = new Map();
   for (const [name, signature] of signatures) {
     const twin = bySignature.get(signature);
@@ -221,12 +225,40 @@ test('Chaque clip de combat est un vrai AnimationClip avec des pistes', () => {
     ...Object.values(sonyaClips.MOVE_CLIP_MAP),
     ...Object.values(charlotteClips.MOVE_CLIP_MAP),
     ...Object.values(yuClips.MOVE_CLIP_MAP),
+    ...Object.values(aarenClips.MOVE_CLIP_MAP),
   ].map((cfg) => cfg.clip);
   assert.equal(new Set(clips).size, clips.length, 'noms de clips uniques dans tout le roster');
   // Les fenetres d'impact restent des intervalles valides pour le time warping du moteur
   for (const [moveId, cfg] of Object.entries(MOVE_MOCAP_MAP)) {
-    if (!/^(sonya|charlotte|yu)_/.test(moveId)) continue;
+    if (!/^(sonya|charlotte|yu|aaren)_/.test(moveId)) continue;
     assert.ok(cfg.impactStart >= 0 && cfg.impactStart < cfg.impactEnd && cfg.impactEnd <= 1, `${moveId} : fenetre invalide`);
     assert.equal(typeof cfg.clip, 'string', `${moveId} : clip nomme`);
+  }
+});
+
+test('Aaren : signes Z des bras abaisses sur AAREN_STANCE et tous ses coups (zero bras leves au ciel)', () => {
+  const { AAREN_STANCE, MOVE_CLIP_MAP: aarenMap, RECIPES } = aarenClips;
+  assert.ok(AAREN_STANCE.leftUpperArm[2] <= -0.5, `AAREN_STANCE leftUpperArm.rz <= -0.5 (recu ${AAREN_STANCE.leftUpperArm[2]})`);
+  assert.ok(AAREN_STANCE.rightUpperArm[2] >= 0.5, `AAREN_STANCE rightUpperArm.rz >= 0.5 (recu ${AAREN_STANCE.rightUpperArm[2]})`);
+
+  for (const [moveId, cfg] of Object.entries(aarenMap)) {
+    const poses = RECIPES[cfg.recipe](cfg.params || {});
+    assert.equal(poses.length, 7, `${moveId} : 7 poses`);
+    for (let i = 0; i < poses.length; i++) {
+      const b = poses[i].b;
+      assert.ok(
+        b.leftUpperArm[2] <= 0,
+        `${moveId} pose ${i} : leftUpperArm.rz doit etre <= 0 (recu ${b.leftUpperArm[2]})`
+      );
+      assert.ok(
+        b.rightUpperArm[2] >= 0,
+        `${moveId} pose ${i} : rightUpperArm.rz doit etre >= 0 (recu ${b.rightUpperArm[2]})`
+      );
+      if (moveId.startsWith('aaren_up_') && i >= 1 && i <= 4) {
+        assert.ok(poses[i].hy < 0, `${moveId} pose ${i} : esquive basse protectrice (hy < 0)`);
+        assert.ok(b.leftUpperArm[2] <= -0.5, `${moveId} pose ${i} : bras gauche abaisse`);
+        assert.ok(b.rightUpperArm[2] >= 0.5, `${moveId} pose ${i} : bras droit abaisse`);
+      }
+    }
   }
 });

@@ -2305,6 +2305,162 @@
     ctx.restore();
   }
 
+  /**
+   * Aaren X Bimi (Koglog · Shadow Symbiote) en dessin cel-shaded 2D (repli si WebGL/VRM indisponible).
+   */
+  function drawAarenCartoon(ctx, f, engine, vfx) {
+    const fx = _getFx(vfx, f.id);
+    const hitJitterX = _getJitter(vfx, f, engine);
+    ctx.save();
+    ctx.translate(f.x + hitJitterX, f.y);
+    ctx.scale(f.facing * fx.scaleX, fx.scaleY);
+
+    const isKoglog = (f.aarenKoglogTimer || 0) > 0;
+    const isShield = (f.aarenShieldFrames || 0) > 0;
+    const isCrouching =
+      f.state === STATE.CROUCH ||
+      (f.state === STATE.ATTACK && f.currentMove && (f.currentMove.id.indexOf('aaren_down_') === 0 || f.currentMove.id === 'aaren_koglog_down')) ||
+      (f.state === STATE.BLOCKSTUN && f.prevInput && f.prevInput.down);
+    const isDown = f.state === STATE.KNOCKDOWN || f.state === STATE.KO;
+    const invulnGlow = f.invulnFrames > 0 || isKoglog;
+    const hitFlash = f.state === STATE.HITSTUN && engine.frame % 4 < 2;
+
+    ctx.strokeStyle = INK;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    // Aura Koglog au sol
+    if (isKoglog) {
+      ctx.save();
+      ctx.strokeStyle = '#a855f7';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(0, -4, 48 + Math.sin(engine.frame * 0.25) * 4, 12, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(0, -4, 38, 9, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Trampoline sous les pieds
+    if (f.state === STATE.ATTACK && f.currentMove && f.currentMove.id === 'aaren_special_trampoline') {
+      ctx.save();
+      ctx.fillStyle = '#3b1768';
+      ctx.strokeStyle = '#a855f7';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 42, 11, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (isDown) {
+      ctx.lineWidth = 2.6;
+      ctx.fillStyle = hitFlash ? '#ffffff' : '#1e1033';
+      ctx.beginPath();
+      ctx.roundRect(-48, -22, 74, 18, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#a855f7';
+      ctx.beginPath();
+      ctx.arc(-52, -14, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    const breath = f.state === STATE.IDLE ? Math.sin(engine.frame * 0.14) * 2.5 : 0;
+    const stride =
+      f.state === STATE.WALK_FWD || f.state === STATE.WALK_BACK
+        ? Math.sin(engine.frame * 0.36) * 14
+        : 0;
+    const hipY = isCrouching ? -36 : -58 + breath;
+    const shoulderY = isCrouching ? -72 : -104 + breath;
+    const headY = shoulderY - 20;
+
+    if (invulnGlow) {
+      ctx.shadowColor = isKoglog ? '#facc15' : '#a855f7';
+      ctx.shadowBlur = 16;
+    }
+
+    // Jambes sombres
+    for (const [hx, fxPos] of [[-7, -14 - stride], [7, 15 + stride]]) {
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 14;
+      ctx.beginPath(); ctx.moveTo(hx, hipY); ctx.lineTo(fxPos, -5); ctx.stroke();
+      ctx.strokeStyle = hitFlash ? '#ffffff' : (isKoglog ? '#4c1d95' : '#1e1633');
+      ctx.lineWidth = 9;
+      ctx.beginPath(); ctx.moveTo(hx, hipY); ctx.lineTo(fxPos, -5); ctx.stroke();
+    }
+
+    // Manteau / tunique sombre + col violet Koglog
+    ctx.fillStyle = hitFlash ? '#ffffff' : (isKoglog ? '#581c87' : '#271747');
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(-17, shoulderY, 34, hipY - shoulderY + 12, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = isKoglog ? '#facc15' : '#a855f7';
+    ctx.fillRect(-15, shoulderY + 3, 30, 8);
+
+    // Tete + cheveux violets
+    ctx.fillStyle = hitFlash ? '#ffffff' : '#f1d6c9';
+    ctx.beginPath(); ctx.arc(2, headY, 14, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = isKoglog ? '#a855f7' : '#3b1768';
+    ctx.beginPath();
+    ctx.arc(0, headY - 3, 15.5, Math.PI * 0.85, Math.PI * 2.15);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Bouclier Bimi frontal OU compagnon Bimi flottant
+    if (isShield) {
+      ctx.fillStyle = 'rgba(88, 28, 135, 0.78)';
+      ctx.strokeStyle = '#c084fc';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(22, -74, 48, -Math.PI * 0.5, Math.PI * 0.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#f3e8ff';
+      ctx.beginPath(); ctx.ellipse(42, -88, 7, 3.5, -0.25, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(42, -72, 7, 3.5, 0.25, 0, Math.PI * 2); ctx.fill();
+    } else if (!isKoglog) {
+      const by = shoulderY - 22 + Math.sin(engine.frame * 0.14) * 5;
+      ctx.fillStyle = '#2a144a';
+      ctx.strokeStyle = '#a855f7';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(-26, by, 14, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#f3e8ff';
+      ctx.beginPath(); ctx.arc(-22, by - 2, 2.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(-30, by - 2, 2.5, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Arc d'attaque Bimi 2D si en attaque
+    if (f.state === STATE.ATTACK && f.currentMove && f.currentMove.bimiVisual) {
+      const bv = f.currentMove.bimiVisual;
+      const m = f.currentMove;
+      if (f.stateFrame >= m.startup && f.stateFrame < m.startup + m.active + 2) {
+        ctx.strokeStyle = bv.form === 'koglog' ? '#facc15' : '#a855f7';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(20, bv.tipY || -90);
+        ctx.lineTo(bv.reach || 100, bv.tipY || -90);
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+  }
+
   function drawFighter(ctx, f, engine, assets, vfx, use3DFX = false) {
     if (f.charId === 'sonya' && assets && assets.sonyaSheet && assets.sonyaSheet.ready && root.SF.SONYA_SHEET) {
       drawSonyaSpriteSheet(ctx, f, engine, assets.sonyaSheet, root.SF.SONYA_SHEET, vfx);
@@ -2343,6 +2499,13 @@
         drawYuSpriteSheet(ctx, f, engine, assets.yuSheet, root.SF.YU_SHEET, vfx);
       } else {
         drawYuCartoon(ctx, f, engine, vfx);
+      }
+    } else if (f.charId === 'aaren') {
+      const sprite = assets ? assets.aaren : null;
+      if (sprite && sprite.ready && f.state === STATE.IDLE && (f.aarenKoglogTimer || 0) <= 0 && (f.aarenShieldFrames || 0) <= 0) {
+        drawIllustratedFighter(ctx, f, engine, sprite, vfx);
+      } else {
+        drawAarenCartoon(ctx, f, engine, vfx);
       }
     } else {
       const sprite = assets ? (f.charId === 'sonya' ? assets.sonya : assets.ryu) : null;
@@ -2543,6 +2706,39 @@
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.scale(p.facing, 1);
+
+    if (p.kind === 'aaren_spit') {
+      const pulse = 1 + Math.sin(frame * 0.45) * 0.09;
+      const rx = (p.width / 2) * pulse;
+      const ry = (p.height / 2) * pulse;
+
+      // Trainee de gouttelettes d'encre noire
+      ctx.fillStyle = '#2a144a';
+      ctx.strokeStyle = '#a855f7';
+      ctx.lineWidth = 2;
+      for (let d = 1; d <= 2; d++) {
+        ctx.beginPath();
+        ctx.arc(-rx - d * 9, Math.sin(frame * 0.3 + d) * 3, Math.max(3, 7 - d * 2), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Boule visqueuse noire + liseret violet corrosif
+      ctx.fillStyle = '#140b20';
+      ctx.strokeStyle = '#a855f7';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx * 1.15, ry * 1.05, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#d8b4fe';
+      ctx.beginPath();
+      ctx.ellipse(rx * 0.28, -ry * 0.22, rx * 0.32, ry * 0.26, -0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
 
     if (p.kind === 'pink_mist') {
       const pulse = 1 + Math.sin(frame * 0.22) * 0.08;

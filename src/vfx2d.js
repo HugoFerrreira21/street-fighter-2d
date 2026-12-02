@@ -676,6 +676,40 @@
         } else if (ev.type === 'yu_super_wave') {
           const waveColor = (C.YU_MASK_COLORS && C.YU_MASK_COLORS[ev.mask]) || '#fbbf24';
           if (!use3DFX) this.spawnSparks(ev.x, ev.y, waveColor, 6, 'star');
+        } else if (ev.type === 'aaren_shield_start' || ev.type === 'aaren_shield_block') {
+          if (!use3DFX) {
+            this.spawnStarburst(ev.x, ev.y, '#f3e8ff', '#a855f7', 34);
+            this.spawnSparks(ev.x, ev.y, '#c084fc', 10, 'star');
+          }
+        } else if (ev.type === 'aaren_shield_break' || ev.type === 'aaren_shield_shatter') {
+          if (!use3DFX) {
+            this.spawnStarburst(ev.x, ev.y, '#ffffff', '#9333ea', 48);
+            this.spawnSparks(ev.x, ev.y, '#e879f9', 16, 'star');
+          }
+        } else if (ev.type === 'aaren_swallow' || ev.type === 'aaren_spit') {
+          if (!use3DFX) {
+            this.spawnStarburst(ev.x, ev.y, '#d8b4fe', '#6b21a8', 46);
+            this.spawnSparks(ev.x, ev.y, '#a855f7', 14, 'star');
+          }
+        } else if (ev.type === 'aaren_trampoline') {
+          if (!use3DFX) {
+            this.spawnStarburst(ev.x, ev.y, '#e9d5ff', '#9333ea', 40);
+            this.spawnSparks(ev.x, ev.y, '#c084fc', 12, 'star');
+          }
+        } else if (ev.type === 'aaren_koglog_start' || ev.type === 'aaren_koglog_end') {
+          if (!use3DFX) {
+            this.spawnStarburst(ev.x, ev.y, '#fef08a', '#9333ea', ev.type === 'aaren_koglog_start' ? 64 : 42);
+            this.spawnSparks(ev.x, ev.y, '#facc15', 18, 'star');
+          }
+        } else if (ev.type === 'aaren_slow') {
+          if (!use3DFX) {
+            this.spawnSparks(ev.x, ev.y, '#7e22ce', 12, 'star');
+          }
+        } else if (ev.type === 'aaren_spit_shot') {
+          if (!use3DFX) {
+            this.spawnStarburst(ev.x, ev.y, '#e9d5ff', '#7e22ce', 24);
+            this.spawnSparks(ev.x, ev.y, '#a855f7', 8, 'circle');
+          }
         }
       }
     }
@@ -909,6 +943,8 @@
       let isSuper = false;
       let charlotteTrail = false;
       let sonyaTrail = false;
+      let aarenTrail = false;
+      let aarenKoglogTrail = false;
       let charlotteSuper = false;
       let sonyaSuper = false;
       for (const [slot, f] of [
@@ -917,9 +953,12 @@
       ]) {
         if (!vrmRendered[slot]) continue;
         if (engine.isFighterInPinkCloud && engine.isFighterInPinkCloud(f)) continue;
+        if (f.state === STATE.SWALLOWED) continue;
+        const inKoglog = f.charId === 'aaren' && (f.aarenKoglogTimer || 0) > 0;
         const activeTrailState =
           f.state === STATE.ROLL ||
           f.state === STATE.AIR_DODGE ||
+          inKoglog ||
           (f.state === STATE.ATTACK &&
             f.currentMove &&
             (f.currentMove.category === 'super' || f.currentMove.category === 'special'));
@@ -930,6 +969,9 @@
           if (f.charId === 'charlotte') {
             charlotteTrail = true;
             if (fSuper) charlotteSuper = true;
+          } else if (f.charId === 'aaren') {
+            aarenTrail = true;
+            if (fSuper || inKoglog) aarenKoglogTrail = true;
           } else {
             sonyaTrail = true;
             if (fSuper) sonyaSuper = true;
@@ -957,14 +999,19 @@
           const snapCanvas = this._acquireVRMSnapCanvas();
           if (snapCanvas) {
             const useCharlotteTint =
-              (charlotteTrail && !sonyaTrail) || (charlotteSuper && !sonyaSuper);
+              (charlotteTrail && !sonyaTrail && !aarenTrail) || (charlotteSuper && !sonyaSuper && !aarenKoglogTrail);
+            const useAarenTint = aarenTrail && !charlotteSuper && !sonyaSuper;
             const tintColor = useCharlotteTint
               ? isSuper
                 ? '#38bdf8'
                 : '#60a5fa'
-              : isSuper
-                ? '#ec4899'
-                : '#c026d3';
+              : useAarenTint
+                ? aarenKoglogTrail
+                  ? '#facc15'
+                  : '#a855f7'
+                : isSuper
+                  ? '#ec4899'
+                  : '#c026d3';
             const sctx = snapCanvas.getContext('2d');
             sctx.clearRect(0, 0, 480, 270);
             sctx.globalCompositeOperation = 'source-over';

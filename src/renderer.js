@@ -14,6 +14,7 @@
       this._sonyaInMatch = true;
       this._charlotteInMatch = false;
       this._yuInMatch = false;
+      this._aarenInMatch = false;
       this._lastVrmComposited = false;
       this._pendingLighting = null;
       this._appliedLightingStage = null;
@@ -39,6 +40,7 @@
         yuSheet: null,
         sonya: this._loadImage('assets/sprites/sonya_idle.webp', 'assets/sprites/sonya_idle.png'),
         charlotte: this._loadImage('assets/sprites/charlotte_idle.webp', 'assets/sprites/charlotte_idle.png'),
+        aaren: this._loadImage('assets/sprites/aaren_idle.webp', 'assets/sprites/aaren_idle.png'),
         ryu: this._loadImage('assets/sprites/ryu_idle.webp', 'assets/sprites/ryu_idle.png'),
       };
 
@@ -149,6 +151,7 @@
       }
       if (charId === 'charlotte') return Boolean(vrmStage.charlotteFxReady);
       if (charId === 'yu') return Boolean(vrmStage.yuFxReady);
+      if (charId === 'aaren') return Boolean(vrmStage.aarenFxReady);
       if (charId === 'sonya') {
         return Boolean(
           vrmStage.sonyaFxReady !== undefined ? vrmStage.sonyaFxReady : vrmStage.fxReady
@@ -163,8 +166,9 @@
       const sonya3D = this._sonyaInMatch && this._has3DFXFor(vrmStage, 'sonya');
       const charlotte3D = this._charlotteInMatch && this._has3DFXFor(vrmStage, 'charlotte');
       const yu3D = this._yuInMatch && this._has3DFXFor(vrmStage, 'yu');
+      const aaren3D = this._aarenInMatch && this._has3DFXFor(vrmStage, 'aaren');
       const use3DFX = Boolean(
-        vrmStage && vrmStage.ready && this._has3DFighter && (sonya3D || charlotte3D || yu3D)
+        vrmStage && vrmStage.ready && this._has3DFighter && (sonya3D || charlotte3D || yu3D || aaren3D)
       );
       if (use3DFX) {
         vrmStage.ingestEvents(events, C);
@@ -301,7 +305,8 @@
       this._sonyaInMatch = engine.p1.charId === 'sonya' || engine.p2.charId === 'sonya';
       this._charlotteInMatch = engine.p1.charId === 'charlotte' || engine.p2.charId === 'charlotte';
       this._yuInMatch = engine.p1.charId === 'yu' || engine.p2.charId === 'yu';
-      this._has3DFighter = this._sonyaInMatch || this._charlotteInMatch || this._yuInMatch;
+      this._aarenInMatch = engine.p1.charId === 'aaren' || engine.p2.charId === 'aaren';
+      this._has3DFighter = this._sonyaInMatch || this._charlotteInMatch || this._yuInMatch || this._aarenInMatch;
       this._syncStageLighting3D();
 
       const sonyaFxReady = this._has3DFXFor(vrmStage, 'sonya');
@@ -355,8 +360,14 @@
             )
           : { p1: false, p2: false };
 
-      const p1Hidden = Boolean(engine.isFighterInPinkCloud && engine.isFighterInPinkCloud(engine.p1));
-      const p2Hidden = Boolean(engine.isFighterInPinkCloud && engine.isFighterInPinkCloud(engine.p2));
+      const p1Hidden = Boolean(
+        (engine.isFighterInPinkCloud && engine.isFighterInPinkCloud(engine.p1)) ||
+          engine.p1.state === STATE.SWALLOWED
+      );
+      const p2Hidden = Boolean(
+        (engine.isFighterInPinkCloud && engine.isFighterInPinkCloud(engine.p2)) ||
+          engine.p2.state === STATE.SWALLOWED
+      );
       const vrmComposited = Boolean(
         (vrmRendered.p1 || vrmRendered.p2) && vrmStage && vrmStage.domElement
       );
@@ -365,6 +376,7 @@
       const sonyaFx3D = Boolean(vrmComposited && sonyaFxReady);
       const charlotteFx3D = Boolean(vrmComposited && this._has3DFXFor(vrmStage, 'charlotte'));
       const yuFx3D = Boolean(vrmComposited && this._has3DFXFor(vrmStage, 'yu'));
+      const aarenFx3D = Boolean(vrmComposited && this._has3DFXFor(vrmStage, 'aaren'));
 
       // Un combattant est "couvert" par la 3D quand son acteur VRM + ses FX 3D sont prets :
       // dans ce cas, aucun dessin 2D (sprite/cartoon/arme) n'est superpose par-dessus.
@@ -372,6 +384,7 @@
         if (!vrmComposited) return false;
         if (charId === 'charlotte') return charlotteFx3D;
         if (charId === 'yu') return yuFx3D;
+        if (charId === 'aaren') return aarenFx3D;
         return sonyaFx3D;
       };
 
@@ -447,8 +460,11 @@
         Fighters2D.drawFighterStatuses(ctx, engine.p2, engine.frame, p2Covered3D);
       }
 
-      // Entités de Yu (clone de feinte, clone leurre, double fantomatique) : illusions stylisées
-      if (typeof Fighters2D.drawYuEntities === 'function') {
+      // Entités de Yu (clone de feinte, clone leurre, double fantomatique) : REPLI 2D
+      // uniquement. Des que le moteur FX 3D de Yu est composite, les clones Renard sont
+      // de vrais modèles VRM orange dans vrm_stage.mjs : ne JAMAIS dessiner les illusions
+      // 2D par-dessus la scene 3D (cause des 2 clones superposes sur Renard Haut).
+      if (!yuFx3D && typeof Fighters2D.drawYuEntities === 'function') {
         Fighters2D.drawYuEntities(ctx, engine);
       }
 
@@ -462,6 +478,9 @@
         // Yu : les fleches sont des meshes 3D des que le moteur FX 3D est composite
         // (evite tout doublon fleche 2D + fleche 3D, meme pendant le chargement du VRM).
         if (yuFx3D && typeof proj.kind === 'string' && proj.kind.startsWith('arrow')) {
+          continue;
+        }
+        if (aarenFx3D && proj.kind === 'aaren_spit') {
           continue;
         }
         Fighters2D.drawProjectile(ctx, proj, engine.frame);

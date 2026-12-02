@@ -181,6 +181,11 @@ test('Rendu : Yu est couvert par la 3D et ses fleches ne sont plus dessinees en 
     /if \(yuFx3D && typeof proj\.kind === 'string' && proj\.kind\.startsWith\('arrow'\)\)/,
     'les fleches 2D sont sautees quand la 3D de Yu les rend'
   );
+  assert.match(
+    rendererSrc,
+    /if \(!yuFx3D && typeof Fighters2D\.drawYuEntities === 'function'\) \{/,
+    "quand la 3D de Yu est active, les entites Renard 2D ne sont JAMAIS dessinees (aucun doublon)"
+  );
   assert.match(rendererSrc, /this\._ensureYuSheet\(\)/, 'la sprite sheet reste le repli 2D');
 });
 
@@ -220,11 +225,21 @@ test('FX 3D de Yu : sens vertical, roue cardinale, mirage indiscernable, entites
     'opacite quasi pleine avec un scintillement infime'
   );
 
-  // 4. Entites du masque Renard rendues en 3D (pool pre-alloue, aucun GC en combat)
-  assert.match(fxSrc, /_initFoxEntities\(\) \{/, 'silhouettes pre-allouees');
+  // 4. Entites du masque Renard : PLUS AUCUN bonhomme en capsules — uniquement des
+  // anneaux d'aura orange pre-alloues au sol (les corps sont de vrais clones VRM 3D)
+  assert.match(fxSrc, /_initFoxEntities\(\) \{/, 'anneaux pre-alloues (zero GC en combat)');
   assert.match(fxSrc, /this\._syncFoxEntities\(engine, C\)/, 'appelee depuis update()');
-  assert.match(fxSrc, /const mask = this\.createMaskProp\('fox'\)/, 'masque Renard en tete de silhouette');
-  assert.match(fxSrc, /this\._ringGeo/, "anneau d'aura au sol");
+  assert.match(fxSrc, /group\.name = 'YuFoxAura3D'/, "anneaux d'aura orange au sol");
+  assert.match(fxSrc, /this\._ringGeo/, "geometrie d'anneau partagee");
+  const foxStart = fxSrc.indexOf('Entites du masque Renard');
+  const foxEnd = fxSrc.indexOf('_initEagleMarks() {');
+  const foxSection = foxStart > 0 && foxEnd > foxStart ? fxSrc.slice(foxStart, foxEnd) : '';
+  assert.ok(foxSection.length > 0, 'section des entites Renard isolee');
+  assert.ok(!foxSection.includes('CapsuleGeometry'), 'plus de torse/membres en capsules');
+  assert.ok(!foxSection.includes('SphereGeometry'), 'plus de tete en sphere');
+  assert.ok(!foxSection.includes('TorusGeometry'), "plus d'arc fantome en torus");
+  assert.ok(!foxSection.includes('createMaskProp'), 'plus de masque porte par une silhouette');
+  assert.ok(!fxSrc.includes('f.x - facing * 54'), 'le double ne suit plus les deplacements de Yu');
   for (const ev of [
     'yu_clone_spawn',
     'yu_decoy_spawn',
@@ -242,7 +257,16 @@ test('FX 3D de Yu : sens vertical, roue cardinale, mirage indiscernable, entites
   assert.match(fxSrc, /normal: \{ scale: 1\.0, trailWidth: 0\.03 \}/, 'style de vol neutre');
   assert.match(fxSrc, /STYLE_KEYS\.indexOf\(p\.yuMask\) >= 0/, 'maskOfProjectile accepte normal');
   assert.match(fxSrc, /const next = STYLE_KEYS\.indexOf\(mask\) >= 0 \? mask : 'bear'/, 'applyBowMask accepte normal');
-  assert.match(fxSrc, /key === NORMAL_MASK \? null : this\.arrowTemplates/, 'fleche neutre procedurale');
+  // « sans masque » + GLB charges : le VRAI modele Blender re-teint bois naturel
+  // (repli procedural uniquement si yu_bow.glb / yu_arrow.glb manquent)
+  assert.match(fxSrc, /const glbBow =/, 'cascade des templates Blender pour l arc neutre');
+  assert.match(fxSrc, /const glbArrow =/, 'cascade des templates Blender pour la fleche neutre');
+  assert.match(fxSrc, /if \(neutral && tpl\) this\._tintNeutralBow\(arc\)/, 'arc Blender re-teint bois naturel');
+  assert.match(fxSrc, /if \(neutral && tpl\) this\._tintNeutralArrow\(body\)/, 'fleche Blender re-teinte');
+  assert.match(fxSrc, /_buildProceduralBow\(mask\)/, 'repli procedural de l arc si le GLB manque');
+  assert.match(fxSrc, /0x9c7344/, 'bois naturel chaud #9c7344');
+  assert.match(fxSrc, /0xe5dec9/, 'corde lin clair #e5dec9');
+  assert.match(fxSrc, /0xcbd5e1/, 'garnitures acier #cbd5e1');
 });
 
 test('vrm_stage : style normal sans masque, masque aligne sur le repere de l os head, fleche encochee sur la corde', () => {
@@ -284,11 +308,72 @@ test('vrm_stage : style normal sans masque, masque aligne sur le repere de l os 
   );
 });
 
-test('Cache-busting 3D a jour : yu_fx3d.mjs?v=5 dans vrm_stage, vrm_stage.mjs?v=13 dans index.html', () => {
-  assert.match(vrmStageSrc, /from '\.\/yu_fx3d\.mjs\?v=5'/, 'version de yu_fx3d.mjs incrementee');
-  assert.ok(!vrmStageSrc.includes("yu_fx3d.mjs?v=4"), 'ancienne version de yu_fx3d.mjs supprimee');
+test('Cache-busting 3D a jour : yu_fx3d.mjs?v=6 dans vrm_stage, vrm_stage.mjs?v=14 dans index.html', () => {
+  assert.match(vrmStageSrc, /from '\.\/yu_fx3d\.mjs\?v=6'/, 'version de yu_fx3d.mjs incrementee');
+  assert.ok(!vrmStageSrc.includes("yu_fx3d.mjs?v=5"), 'ancienne version de yu_fx3d.mjs supprimee');
   const vrmVersion = Number((indexHtml.match(/src\/vrm_stage\.mjs\?v=(\d+)/) || [])[1]);
-  assert.ok(vrmVersion >= 13, `version de vrm_stage.mjs a incrementer (actuelle: ${vrmVersion})`);
+  assert.ok(vrmVersion >= 14, `version de vrm_stage.mjs a incrementer (actuelle: ${vrmVersion})`);
+  const rendererVersion = Number((indexHtml.match(/src\/renderer\.js\?v=(\d+)/) || [])[1]);
+  assert.ok(rendererVersion >= 6, `version de renderer.js a incrementer (actuelle: ${rendererVersion})`);
+});
+
+test('Lot C : vrais clones VRM orange du masque Renard dans vrm_stage (pattern Charles)', () => {
+  // Chargement paresseux CALQUE sur _ensureDoubleActor : buffer YUV1 deja en cache
+  assert.match(vrmStageSrc, /_ensureYuFoxActors\(slot\) \{/, 'chargement paresseux des 3 clones');
+  assert.match(
+    vrmStageSrc,
+    /this\._getVrmArrayBuffer\(MODEL_PATHS\.yu, null, MODEL_FALLBACK_PATHS\.yu\)/,
+    'reutilise le buffer VRM de Yu (aucun re-telechargement reseau)'
+  );
+  assert.match(
+    vrmStageSrc,
+    /if \(charId === 'yu'\) this\._ensureYuFoxActors\(slot\);/,
+    'declenche par renderFrame des qu un yu joue'
+  );
+  assert.match(
+    vrmStageSrc,
+    /if \(p1CharId === 'yu'\) this\._ensureYuFoxActors\('p1'\);/,
+    'precharge des la selection du matchup'
+  );
+  assert.match(vrmStageSrc, /export \{ VRMFighterActor, VRMYuFoxCloneActor, UAL_TO_VRM_BONES \};/, 'classe exportee');
+
+  // Materiau hologramme orange transparent EXACT sur tous les meshes des clones
+  assert.match(vrmStageSrc, /const YU_CLONE_HOLO = \{/, 'constante du hologramme orange');
+  assert.match(vrmStageSrc, /color: 0xf97316/, 'orange #f97316');
+  assert.match(vrmStageSrc, /emissive: 0xea580c/, 'emissive #ea580c');
+  assert.match(vrmStageSrc, /emissiveIntensity: 0\.65/, 'emissiveIntensity 0.65');
+  assert.match(vrmStageSrc, /opacity: 0\.52/, 'opacite 0.52');
+  assert.match(
+    vrmStageSrc,
+    /vrm\.scene\.traverse\(\(obj\) => \{\s*if \(obj\.isMesh\) obj\.material = this\.holoMat;/,
+    'applique a TOUS les meshes du clone'
+  );
+  assert.match(vrmStageSrc, /transparent: true,\s*opacity: YU_CLONE_HOLO\.opacity,\s*depthWrite: false/, 'transparent sans depthWrite');
+
+  // Arc orange transparent en main gauche + masque Renard sur le visage
+  assert.match(vrmStageSrc, /this\.bowProp = yuFx3d \? yuFx3d\.createBowProp\('fox'\)/, 'arc Renard tenu');
+  assert.match(vrmStageSrc, /this\.maskProp = yuFx3d \? yuFx3d\.createMaskProp\('fox'\)/, 'masque Renard porte');
+
+  // Placement des 3 entites : (x, y) moteur + facing de l'entite, jamais f.x
+  assert.match(vrmStageSrc, /trio\.clone\.showAt\(\s*clone\.x,\s*clone\.y,/, 'clone de feinte a (clone.x, clone.y)');
+  assert.match(vrmStageSrc, /trio\.decoy\.showAt\(\s*decoy\.x,\s*decoy\.y,\s*decoy\.facing/, 'leurre a (decoy.x, decoy.y) selon decoy.facing');
+  assert.match(vrmStageSrc, /trio\.ghost\.showAt\(\s*ghost\.x,\s*ghost\.y,\s*ghost\.facing/, 'double IMMOBILE a (ghost.x, ghost.y) selon ghost.facing');
+  assert.ok(!vrmStageSrc.includes('f.x - facing * 54'), 'le double ne suit JAMAIS les deplacements de Yu');
+  assert.ok(!vrmStageSrc.includes('f.y - 150'), 'le double ne flotte plus a la position de Yu');
+
+  // Tir du double anime salve par salve sur shotIn
+  assert.match(vrmStageSrc, /1 - shotIn \/ Math\.max\(1, interval\)/, 'armement pilote par shotIn');
+
+  // Fondu du clone sur framesLeft + pulse du leurre
+  assert.match(vrmStageSrc, /0\.35 \+ 0\.65 \* left/, 'fondu du clone sur framesLeft');
+  assert.match(vrmStageSrc, /0\.9 \+ 0\.1 \* Math\.sin\(trio\.decoy\._clock \* 6\.5\)/, 'leger pulse du leurre');
+
+  // Cachage IMMEDIAT : fin de duree / reset / slot non-yu => visible = false
+  assert.match(vrmStageSrc, /trio\.clone\.hide\(\)/, 'clone cache des que yuClone disparait');
+  assert.match(vrmStageSrc, /trio\.decoy\.hide\(\)/, 'leurre cache des que yuDecoy disparait');
+  assert.match(vrmStageSrc, /trio\.ghost\.hide\(\)/, 'double cache des que yuGhost disparait');
+  assert.match(vrmStageSrc, /const isYu = Boolean\(f && f\.charId === 'yu'\)/, 'slot non-yu => tout cache');
+  assert.match(vrmStageSrc, /this\._syncYuFoxClones\(engine, dt, C\);/, 'synchronise avant chaque rendu');
 });
 
 test('Lot B : yu_masks.glb charge au boot et passe au moteur FX de Yu', () => {

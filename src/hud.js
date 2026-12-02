@@ -245,7 +245,65 @@
       );
       ctx.restore();
 
-      metaOffsetY = 34;
+      metaOffsetY = 46;
+    }
+
+    if (f.charId === 'aaren') {
+      const koglogSec = Math.ceil((f.aarenKoglogTimer || 0) / 60);
+      const koglogActive = (f.aarenKoglogTimer || 0) > 0;
+      const shieldActive = (f.aarenShieldFrames || 0) > 0;
+      const barY = y + h + 6;
+      const maxKoglog = C.AAREN_KOGLOG_DURATION_FRAMES || 270;
+      const koglogRatio = koglogActive ? Math.max(0, Math.min(1, f.aarenKoglogTimer / maxKoglog)) : 0;
+
+      if (shieldActive || koglogActive) {
+        ctx.save();
+        let nextY = barY;
+        if (shieldActive) {
+          ctx.font = 'bold 10px sans-serif';
+          ctx.textAlign = 'left';
+          ctx.fillStyle = '#e9d5ff';
+          const baseTextX = rightAligned ? x + w - 90 : x;
+          ctx.fillText(`🛡 ${Math.max(0, f.aarenShieldHp || 0)}/2`, baseTextX, nextY + 10);
+          nextY += 14;
+        }
+
+        if (koglogActive) {
+          const timerW = 148;
+          const timerX = rightAligned ? x : x + w - timerW;
+          const timerY = nextY + 2;
+          ctx.fillStyle = 'rgba(15, 10, 30, 0.85)';
+          ctx.fillRect(timerX, timerY, timerW, 9);
+          ctx.fillStyle = '#a855f7';
+          ctx.fillRect(timerX + 1, timerY + 1, Math.max(0, (timerW - 2) * koglogRatio), 7);
+          ctx.strokeStyle = '#facc15';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(timerX, timerY, timerW, 9);
+          ctx.font = 'bold 9px sans-serif';
+          ctx.textAlign = 'left';
+          ctx.fillStyle = '#fef08a';
+          ctx.fillText(`★ KOGLOG · ${koglogSec}s`, timerX, timerY + 19);
+          metaOffsetY = shieldActive ? 42 : 30;
+        } else {
+          metaOffsetY = 16;
+        }
+        ctx.restore();
+      }
+    }
+
+    if ((f.slowFrames || 0) > 0) {
+      ctx.save();
+      ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = rightAligned ? 'right' : 'left';
+      const slowX = rightAligned ? x + w : x;
+      const slowY = y + h + 16 + metaOffsetY;
+      ctx.fillStyle = '#c084fc';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.5;
+      ctx.strokeText('⏳ RALENTI', slowX, slowY);
+      ctx.fillText('⏳ RALENTI', slowX, slowY);
+      metaOffsetY += 14;
+      ctx.restore();
     }
 
     // Nom & Points de round (bascule dynamiquement sur CHARLES (BUFF) pendant les 10s)
@@ -364,12 +422,13 @@
     const owner = engine.superFlashOwner === 'p1' ? engine.p1 : engine.p2;
     const isSonya = owner.charId === 'sonya';
     const isCharlotte = owner.charId === 'charlotte';
+    const isAaren = owner.charId === 'aaren';
     const camX = camState ? camState.camX : W / 2;
     const camY = camState ? camState.camY : H / 2;
     const camZoom = camState ? camState.camZoom : 1;
 
     // Voile sombre couvrant 100% du viewport (espace ecran)
-    ctx.fillStyle = isCharlotte ? 'rgba(8, 16, 36, 0.78)' : 'rgba(10, 6, 22, 0.78)';
+    ctx.fillStyle = isCharlotte ? 'rgba(8, 16, 36, 0.78)' : isAaren ? 'rgba(18, 6, 36, 0.8)' : 'rgba(10, 6, 22, 0.78)';
     ctx.fillRect(0, 0, W, H);
 
     // Position du lanceur projetee en coordonnees ecran pour centrer les speed lines
@@ -387,6 +446,13 @@
             : i % 3 === 1
               ? 'rgba(255, 255, 255, 0.62)'
               : 'rgba(224, 242, 254, 0.56)';
+      } else if (isAaren) {
+        ctx.strokeStyle =
+          i % 3 === 0
+            ? 'rgba(168, 85, 247, 0.82)'
+            : i % 3 === 1
+              ? 'rgba(250, 204, 21, 0.7)'
+              : 'rgba(233, 213, 255, 0.55)';
       } else if (isSonya) {
         ctx.strokeStyle =
           i % 2 === 0 ? 'rgba(244, 114, 182, 0.7)' : 'rgba(255, 255, 255, 0.5)';
@@ -407,6 +473,7 @@
     const owner = engine.superFlashOwner === 'p1' ? engine.p1 : engine.p2;
     const isSonya = owner.charId === 'sonya';
     const isCharlotte = owner.charId === 'charlotte';
+    const isAaren = owner.charId === 'aaren';
     const bannerY = 92; // Proprement sous le HUD (barres de vie + noms + rounds)
 
     ctx.save();
@@ -416,12 +483,18 @@
         [0.5, '#60a5fa'],
         [1, '#2563eb'],
       ]);
+    } else if (isAaren) {
+      ctx.fillStyle = getCachedLinearGradient(ctx, `superBannerAaren:${W}:${bannerY}`, 0, bannerY, W, bannerY, [
+        [0, '#581c87'],
+        [0.5, '#a855f7'],
+        [1, '#581c87'],
+      ]);
     } else {
       ctx.fillStyle = isSonya ? '#ec4899' : '#facc15';
     }
     ctx.fillRect(0, bannerY, W, 38);
-    if (isCharlotte) {
-      ctx.fillStyle = 'rgba(224, 242, 254, 0.25)';
+    if (isCharlotte || isAaren) {
+      ctx.fillStyle = isAaren ? 'rgba(250, 204, 21, 0.22)' : 'rgba(224, 242, 254, 0.25)';
       ctx.fillRect(0, bannerY, W, 12);
     }
     ctx.strokeStyle = INK;
@@ -439,9 +512,11 @@
     ctx.lineWidth = 4;
     const text = isCharlotte
       ? '★ INVOCATION CHARLES — 10s BUFF MODE ! ★'
-      : isSonya
-        ? '★ LOVE SONG FINALE — 5s CHARM STUN ! ★'
-        : '★ SUPER HADOUKEN ! ★';
+      : isAaren
+        ? '★ KOGLOG INSTALL — FORME SUPPRESSIVE ! ★'
+        : isSonya
+          ? '★ LOVE SONG FINALE — 5s CHARM STUN ! ★'
+          : '★ SUPER HADOUKEN ! ★';
     ctx.strokeText(text, W / 2, bannerY + 26);
     ctx.fillStyle = '#ffffff';
     ctx.fillText(text, W / 2, bannerY + 26);

@@ -99,6 +99,20 @@
       { mask: 'bear', start: 214, end: 250, every: 5, shots: 2 },
     ],
 
+    // Aaren & Bimi Mechanics (Koglog · Shadow Symbiote)
+    AAREN_SHIELD_DURATION_FRAMES: 40,
+    AAREN_SHIELD_MAX_HP: 2,
+    AAREN_SHIELD_ADVANCE_SPEED: 2.0,
+    AAREN_COUNTER_SWALLOW_FRAMES: 20,
+    AAREN_TRAMPOLINE_VY: -22,
+    AAREN_TRAMPOLINE_INVULN_FRAMES: 4,
+    AAREN_KOGLOG_DURATION_FRAMES: 270, // 4,5 secondes @ 60 FPS
+    AAREN_KOGLOG_SPEED_MULT: 1.25, // +25% vitesse de deplacement
+    AAREN_KOGLOG_EXIT_VULN_FRAMES: 12,
+    AAREN_BIMI_EXTEND_HURTBOX_BONUS: 26,
+    AAREN_SLOW_FACTOR: 0.65,
+    AAREN_SLOW_DURATION_FRAMES: 90,
+
     // Etats des combattants
     STATE: {
       IDLE: 'IDLE',
@@ -116,6 +130,7 @@
       KO: 'KO',
       VICTORY: 'VICTORY',
       MASK_WHEEL: 'MASK_WHEEL',
+      SWALLOWED: 'SWALLOWED',
     },
 
     // Phases de match

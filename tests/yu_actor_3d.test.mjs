@@ -31,7 +31,7 @@ const MOVES = require('../src/moves');
 const CHARACTERS = require('../src/characters');
 const { FightEngine } = require('../src/engine');
 
-const { VRMFighterActor, UAL_TO_VRM_BONES, MOVE_MOCAP_MAP } = stage;
+const { VRMFighterActor, VRMYuFoxCloneActor, UAL_TO_VRM_BONES, MOVE_MOCAP_MAP } = stage;
 
 function loadUalCombat() {
   const buf = fs.readFileSync(path.join(ROOT, 'assets/animations/ual_combat.glb'));
@@ -368,4 +368,176 @@ test('Le roster de Yu reste coherent avec le moteur', () => {
   assert.equal(CHARACTERS.yu.id, 'yu');
   assert.equal(CHARACTERS.yu.maxHealth, 880);
   assert.equal(C.YU_MASKS.length, 4);
+});
+
+/** Fabrique un clone VRM de Yu sur un squelette UAL frais (un par clone : rigs independants). */
+async function makeFoxClone(kind, yuFx) {
+  const actor = new VRMYuFoxCloneActor(kind, createStubVrm(await loadUalCombat()), yuFx);
+  new THREE.Scene().add(actor.root);
+  return actor;
+}
+
+test("Clones VRM du masque Renard : hologramme orange transparent, arc en main, pose d'archeresse", async () => {
+  const yuFx = new YuFX3DManager(new THREE.Scene());
+  const clone = await makeFoxClone('clone', yuFx);
+  const decoy = await makeFoxClone('decoy', yuFx);
+  const ghost = await makeFoxClone('ghost', yuFx);
+
+  // Materiau hologramme orange transparent EXACT sur TOUS les meshes des 3 clones
+  for (const actor of [clone, decoy, ghost]) {
+    assert.equal(actor.holoMat.color.getHex(), 0xf97316, 'orange #f97316');
+    assert.equal(actor.holoMat.emissive.getHex(), 0xea580c, 'emissive #ea580c');
+    assert.equal(actor.holoMat.emissiveIntensity, 0.65, 'emissiveIntensity 0.65');
+    assert.equal(actor.holoMat.transparent, true, 'transparent');
+    assert.equal(actor.holoMat.opacity, 0.52, 'opacity 0.52');
+    assert.equal(actor.holoMat.depthWrite, false, 'depthWrite false');
+    actor.vrm.scene.traverse((obj) => {
+      if (obj.isMesh) {
+        assert.equal(obj.material, actor.holoMat, 'hologramme applique a tous les meshes');
+      }
+    });
+    assert.ok(actor.bowProp, 'arc orange transparent tenu');
+    assert.ok(actor.maskProp, 'masque Renard porte');
+  }
+  assert.notEqual(clone.holoMat, decoy.holoMat, 'un materiau PAR clone (opacites independantes)');
+
+  // Placement pixels moteur -> metres, orientation selon le facing
+  clone.showAt(340, C.GROUND_Y, 1, 0.52, 1, 1 / 60, C);
+  assert.equal(clone.root.visible, true, 'clone visible');
+  assert.ok(
+    Math.abs(clone.root.position.x - (340 - C.STAGE_WIDTH / 2) / 114) < 1e-6,
+    'x moteur -> metres'
+  );
+  assert.ok(Math.abs(clone.root.position.y - 0) < 1e-6, 'GROUND_Y -> sol');
+  assert.ok(clone.pivot.rotation.y > 0, 'facing droite = +BASE_YAW');
+  clone.showAt(340, C.GROUND_Y, -1, 0.52, 1, 1 / 60, C);
+  assert.ok(clone.pivot.rotation.y < 0, 'facing gauche = -BASE_YAW');
+
+  // Pose d'archeresse MENACANTE (draw = 1) : bras d'arc tendu vers l'avant,
+  // main de corde ramenee pres de la joue, arc solidaire de la main gauche.
+  clone.showAt(340, C.GROUND_Y, 1, 0.52, 1, 1 / 60, C);
+  clone.root.updateMatrixWorld(true);
+  const wp = (actor, bone) =>
+    actor.vrm.humanoid.getRawBoneNode(bone).getWorldPosition(new THREE.Vector3());
+  const L = wp(clone, 'leftHand').sub(clone.root.position);
+  const R = wp(clone, 'rightHand').sub(clone.root.position);
+  const H = wp(clone, 'head').sub(clone.root.position);
+  assert.ok(L.x > 0.3, `bras d'arc tendu vers l'avant (${L.x.toFixed(2)} m)`);
+  assert.ok(R.distanceTo(H) < 0.35, `main de corde pres de la joue (${R.distanceTo(H).toFixed(2)} m)`);
+  assert.ok(R.x < L.x - 0.4, 'main de corde tiree vers l\'arriere (arc plein armement)');
+  const bowWorld = clone.bowProp.getWorldPosition(new THREE.Vector3());
+  assert.ok(bowWorld.distanceTo(wp(clone, 'leftHand')) < 0.05, `arc solidaire de la main gauche (${bowWorld.distanceTo(wp(clone, 'leftHand')).toFixed(3)} m)`);
+  const maskWorld = clone.maskProp.getWorldPosition(new THREE.Vector3());
+  assert.ok(maskWorld.distanceTo(wp(clone, 'head')) < 0.25, 'masque Renard colle au visage');
+
+  // Pose EN GARDE (draw ~ 0.15) : les deux mains vers l'avant, pres de l'arc
+  decoy.showAt(470, C.GROUND_Y, 1, 0.52, 0.15, 1 / 60, C);
+  decoy.root.updateMatrixWorld(true);
+  const Lg = wp(decoy, 'leftHand').sub(decoy.root.position);
+  const Rg = wp(decoy, 'rightHand').sub(decoy.root.position);
+  assert.ok(
+    Rg.distanceTo(Lg) < 0.6,
+    `garde : main de corde pres de l'arc (${Rg.distanceTo(Lg).toFixed(2)} m)`
+  );
+  assert.ok(Lg.x > 0.3, "garde : bras d'arc tendu vers l'avant");
+
+  // Le double s'anime sur shotIn (testeur au niveau stage ci-dessous)
+
+  // Cachage immediat
+  clone.hide();
+  assert.equal(clone.root.visible, false, 'clone cache immediatement');
+});
+
+test('Sync stage des clones Renard : placement moteur, double IMMOBILE, tir par salve, cachage', async () => {
+  // WebGL est absent en Node : la scene echoue proprement, on branche les champs a la main
+  const stageInst = new stage.SonyaVRMStage(960, 540);
+  const yuFx = new YuFX3DManager(new THREE.Scene());
+  const trio = {
+    clone: await makeFoxClone('clone', yuFx),
+    decoy: await makeFoxClone('decoy', yuFx),
+    ghost: await makeFoxClone('ghost', yuFx),
+  };
+  stageInst.yuFoxActors = { p1: trio, p2: null };
+
+  const engine = startFight();
+  engine.p1.yuClone = { x: 340, y: C.GROUND_Y, framesLeft: 42, shotIn: 12 };
+  engine.p1.yuDecoy = { x: 470, y: C.GROUND_Y, framesLeft: 180, facing: 1 };
+  engine.p1.yuGhost = { x: 500, y: 320, facing: 1, framesLeft: 300, shotIn: 20 };
+
+  stageInst._syncYuFoxClones(engine, 1 / 60, C);
+  const toX = (px) => (px - C.STAGE_WIDTH / 2) / 114;
+  const toY = (py) => (C.GROUND_Y - py) / 114;
+
+  for (const actor of [trio.clone, trio.decoy, trio.ghost]) {
+    assert.equal(actor.root.visible, true, 'les 3 clones sont affiches');
+  }
+  assert.ok(Math.abs(trio.clone.root.position.x - toX(340)) < 1e-6, 'clone a (clone.x, clone.y)');
+  assert.ok(Math.abs(trio.decoy.root.position.x - toX(470)) < 1e-6, 'leurre a (decoy.x, decoy.y)');
+  assert.ok(
+    Math.abs(trio.ghost.root.position.x - toX(500)) < 1e-6 &&
+      Math.abs(trio.ghost.root.position.y - toY(320)) < 1e-6,
+    'double a son point de spawn (ghost.x, ghost.y)'
+  );
+  // facing de chaque entite respecte
+  assert.ok(trio.decoy.pivot.rotation.y > 0, 'leurre oriente selon decoy.facing');
+
+  // Yu se deplace : le double reste strictement IMMOBILE (jamais f.x / f.y)
+  engine.p1.x = 800;
+  engine.p1.y = 300;
+  stageInst._syncYuFoxClones(engine, 1 / 60, C);
+  assert.ok(
+    Math.abs(trio.ghost.root.position.x - toX(500)) < 1e-6 &&
+      Math.abs(trio.ghost.root.position.y - toY(320)) < 1e-6,
+    'le double ne suit JAMAIS les deplacements de Yu'
+  );
+
+  // Tir par salve : shotIn pilote l'armement de la pose de tir a l'arc
+  const rightHand = trio.ghost.vrm.humanoid.getRawBoneNode('rightHand');
+  trio.ghost.root.updateMatrixWorld(true);
+  const relaxed = rightHand.getWorldPosition(new THREE.Vector3()).clone();
+  engine.p1.yuGhost.shotIn = 1; // juste avant la salve : plein armement
+  stageInst._syncYuFoxClones(engine, 1 / 60, C);
+  trio.ghost.root.updateMatrixWorld(true);
+  const drawn = rightHand.getWorldPosition(new THREE.Vector3());
+  assert.ok(drawn.x < relaxed.x, 'la main de corde recule a l\'armement (shotIn baisse = draw monte)');
+  assert.ok(drawn.distanceTo(relaxed) > 0.05, 'la pose de tir se declenche a chaque salve');
+
+  // Fondu du clone de feinte sur framesLeft
+  engine.p1.yuGhost.shotIn = 20;
+  engine.p1.yuClone.framesLeft = 8; // ~19 % de la duree restante
+  stageInst._syncYuFoxClones(engine, 1 / 60, C);
+  assert.ok(trio.clone.holoMat.opacity < 0.5, `fondu sur framesLeft (${trio.clone.holoMat.opacity.toFixed(2)})`);
+  assert.ok(trio.clone.holoMat.opacity > 0.02, 'toujours lisible en fin de fondu');
+
+  // Expiration : cachage IMMEDIAT, aucun clone fige a l'ecran
+  engine.p1.yuClone = null;
+  engine.p1.yuDecoy = null;
+  stageInst._syncYuFoxClones(engine, 1 / 60, C);
+  assert.equal(trio.clone.root.visible, false, 'clone cache des que yuClone disparait');
+  assert.equal(trio.decoy.root.visible, false, 'leurre cache des que yuDecoy disparait');
+  assert.equal(trio.ghost.root.visible, true, 'le double dure encore (framesLeft > 0)');
+
+  engine.p1.yuGhost = null; // fin des 5 s
+  stageInst._syncYuFoxClones(engine, 1 / 60, C);
+  assert.equal(trio.ghost.root.visible, false, 'double cache apres les 5 s');
+
+  // Slot non-yu (changement de personnage) : rien ne s'affiche
+  engine.p1.charId = 'ryu';
+  engine.p1.yuClone = { x: 340, y: C.GROUND_Y, framesLeft: 42, shotIn: 12 };
+  stageInst._syncYuFoxClones(engine, 1 / 60, C);
+  assert.equal(trio.clone.root.visible, false, 'slot non-yu : clones immediatement caches');
+
+  // Miroir : chaque slot a son propre trio, p2 reste independant
+  const p2Trio = {
+    clone: await makeFoxClone('clone', yuFx),
+    decoy: await makeFoxClone('decoy', yuFx),
+    ghost: await makeFoxClone('ghost', yuFx),
+  };
+  stageInst.yuFoxActors.p2 = p2Trio;
+  engine.p1.charId = 'yu';
+  stageInst._syncYuFoxClones(engine, 1 / 60, C);
+  assert.equal(trio.clone.root.visible, true, 'p1 retrouve ses clones');
+  assert.equal(p2Trio.clone.root.visible, false, 'p2 sans entite : ses clones restent caches');
+  assert.equal(p2Trio.decoy.root.visible, false);
+  assert.equal(p2Trio.ghost.root.visible, false);
 });

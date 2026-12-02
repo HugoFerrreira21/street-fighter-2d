@@ -101,6 +101,7 @@
       const isSonya = self.charId === 'sonya';
       const isCharlotte = self.charId === 'charlotte';
       const isYu = self.charId === 'yu';
+      const isAaren = self.charId === 'aaren';
       const yuHeavyReady =
         isYu && (self.yuHeavyCharge || 0) >= (C.YU_HEAVY_ARROW_RECHARGE_FRAMES || 540);
       const hasBoomerang =
@@ -283,8 +284,66 @@
           }
         }
 
+        // 1a-ter. Aaren Gatling 3 coups (ou cancels Koglog)
+        if (isAaren && m.category === 'normal') {
+          const chain = self.gatlingChain || 1;
+          const inKoglog = (self.aarenKoglogTimer || 0) > 0;
+
+          if (
+            m.cancelable &&
+            (inKoglog || chain >= C.GATLING_MAX_CHAIN || (chain === 2 && this.gatlingPlan === 'early_cancel'))
+          ) {
+            if (self.meter >= 100 && !inKoglog && dist < 210 && !prev.super && Math.random() < p.superChance) {
+              input.super = true;
+              this.gatlingPlan = null;
+              return input;
+            }
+            if (!inKoglog && !prev.special && Math.random() < p.cancelChance) {
+              if (!engine.hasActiveProjectile(self.id) && dist >= 85 && Math.random() < 0.45) {
+                input.special = true; // Crachat visqueux (Neutre Special)
+                this.gatlingPlan = null;
+                return input;
+              }
+              if (dist >= 90 && Math.random() < 0.45) {
+                input[towards] = true;
+                input.special = true; // Bouclier en arc de cercle (Cote Special)
+                this.gatlingPlan = null;
+                return input;
+              }
+              if (Math.random() < 0.4) {
+                input.up = true;
+                input.noUpJump = true;
+                input.special = true; // Trampoline visqueux escape
+                this.gatlingPlan = null;
+                return input;
+              }
+            }
+          }
+
+          if (!inKoglog && chain > 0 && chain < C.GATLING_MAX_CHAIN) {
+            if (this.gatlingPlan === null) {
+              this.gatlingPlan = this._pickAarenGatlingPlan(m, dist, self, opp, p);
+            }
+
+            if (this.gatlingPlan && this.gatlingPlan !== 'none') {
+              if (prev.attackA) {
+                input.noUpJump = true;
+                return input;
+              }
+
+              const nextDir = this._nextAarenGatlingDir(this.gatlingPlan, chain, dist, opp);
+              input.attackA = true;
+              input.noUpJump = true;
+              if (nextDir === 'side') input[towards] = true;
+              else if (nextDir === 'down') input.down = true;
+              else if (nextDir === 'up') input.up = true;
+              return input;
+            }
+          }
+        }
+
         // 1b. Cancel 2-in-1 classique (Ryu ou normal cancelable)
-        if (!isSonya && !isCharlotte && m.cancelable && Math.random() < p.cancelChance) {
+        if (!isSonya && !isCharlotte && !isAaren && m.cancelable && Math.random() < p.cancelChance) {
           if (self.meter >= 100 && !prev.super && Math.random() < p.superChance) {
             input.super = true;
             return input;
@@ -395,7 +454,7 @@
 
         // Attaque aerienne pendant un jump-in vers l'adversaire
         if (self.vy > 0 && dist < 145 && !prev.heavy && !prev.attackA) {
-          if (isSonya || isCharlotte) {
+          if (isSonya || isCharlotte || isAaren) {
             input.attackA = true;
             input[towards] = true;
           } else {
@@ -468,6 +527,20 @@
           return input;
         }
         if (
+          isAaren &&
+          isCornered &&
+          dist < 135 &&
+          !prev.special &&
+          this.cooldown === 0 &&
+          Math.random() < p.cornerEscapeChance
+        ) {
+          input.up = true;
+          input.noUpJump = true;
+          input.special = true; // Bimi Trampoline d'evasion
+          this.cooldown = 30;
+          return input;
+        }
+        if (
           dist < 145 &&
           !prev.dodge &&
           !prev.shield &&
@@ -501,7 +574,7 @@
         engine.frame % Math.max(1, Math.floor(p.reactionEvery / 2)) === 0 &&
         Math.random() < p.whiffPunishChance
       ) {
-        return this._buildWhiffPunish(input, isSonya, isCharlotte, dist, towards, self, engine, p, prev);
+        return this._buildWhiffPunish(input, isSonya, isCharlotte, dist, towards, self, engine, p, prev, isAaren);
       }
 
       // 8. Reaction defensive aux attaques adverses actives/startup (Contre Charlotte, Garde ou Roulade)
@@ -525,6 +598,33 @@
           input.down = true;
           input.special = true; // Posture de Contre reactive contre melee !
           this.cooldown = 18;
+          return input;
+        }
+        if (
+          isAaren &&
+          dist < 155 &&
+          opp.currentMove.category !== 'super' &&
+          !opp.currentMove.unblockable &&
+          !prev.special &&
+          this.cooldown === 0 &&
+          Math.random() < p.counterChance
+        ) {
+          input.down = true;
+          input.special = true; // Gueule d'Ombre (Contre Morsure & Crachat)
+          this.cooldown = 20;
+          return input;
+        }
+        if (
+          isAaren &&
+          dist >= 110 &&
+          !opp.currentMove.unblockable &&
+          !prev.special &&
+          this.cooldown === 0 &&
+          Math.random() < p.blockChance * 0.65
+        ) {
+          input[towards] = true;
+          input.special = true; // Bouclier en arc de cercle (Cote Special)
+          this.cooldown = 28;
           return input;
         }
         if (
@@ -576,6 +676,15 @@
               this.cooldown = 22;
               return input;
             }
+          } else if (isAaren) {
+            // Crocs Ascendants (Normal Haut anti-air -> Gatling)
+            if (!prev.attackA) {
+              input.up = true;
+              input.noUpJump = true;
+              input.attackA = true;
+              this.cooldown = 14;
+              return input;
+            }
           } else if (!prev.special) {
             input.up = true;
             input.special = true; // Shoryuken
@@ -592,7 +701,7 @@
           return input;
         }
         if (this.cooldown === 0 && !prev.attackA && !prev.heavy) {
-          if (isSonya || isCharlotte) {
+          if (isSonya || isCharlotte || isAaren) {
             input.attackA = true;
             input.noUpJump = true;
             if (dist > 60) input[towards] = true;
@@ -706,10 +815,12 @@
 
       // 13. Actions offensives au sol
       if (isFreeGround && this.cooldown === 0 && engine.frame % p.reactionEvery === 0) {
-        const superMaxRange = isSonya ? 230 : isCharlotte ? 320 : 520;
-        const superMinRange = isSonya ? 55 : isCharlotte ? 40 : 110;
-        const duoReady = !isCharlotte || self.doubleTimer <= 0;
-        const superProb = isCharlotte ? p.superChance * 0.85 : p.superChance * 0.45;
+        const superMaxRange = isSonya ? 230 : isCharlotte ? 320 : isAaren ? 220 : 520;
+        const superMinRange = isSonya ? 55 : isCharlotte ? 40 : isAaren ? 25 : 110;
+        const duoReady =
+          (!isCharlotte || self.doubleTimer <= 0) &&
+          (!isAaren || (self.aarenKoglogTimer || 0) <= 0);
+        const superProb = isCharlotte || isAaren ? p.superChance * 0.85 : p.superChance * 0.45;
 
         // Super Art si jauge pleine et adversaire a portee
         if (
@@ -802,6 +913,22 @@
                 input.attackA = true; // Pluie de flèches
               }
             }
+          } else if (isAaren) {
+            if (!prev.attackA) {
+              input.noUpJump = true;
+              if (r < 0.36) {
+                input.attackA = true; // Griffes / Koglog Neutre
+              } else if (r < 0.64) {
+                input.down = true;
+                input.attackA = true; // Vrille Basse / Onde Suppressive (slow!)
+              } else if (r < 0.84) {
+                input[towards] = true;
+                input.attackA = true; // Fouet d'Ombre / Charge d'Ombre
+              } else {
+                input.up = true;
+                input.attackA = true; // Crocs Ascendants
+              }
+            }
           } else {
             if (r < 0.36) {
               input.light = true;
@@ -890,6 +1017,26 @@
                 input.attackA = true; // Pluie de flèches
               }
             }
+          } else if (isAaren) {
+            if (dist < 185 && !prev.attackA) {
+              input.noUpJump = true;
+              if (r < 0.56) {
+                input[towards] = true;
+                input.attackA = true; // Masse d'encre allongee / Charge Koglog
+              } else if (r < 0.84) {
+                input.down = true;
+                input.attackA = true; // Flaque balayeuse (slow!)
+              } else {
+                input.attackA = true;
+              }
+            } else if (!engine.hasActiveProjectile(self.id) && !prev.special && r < 0.45) {
+              input.special = true; // Crachat visqueux (Neutre Special)
+            } else if (!prev.special && r < 0.78) {
+              input[towards] = true;
+              input.special = true; // Avance sous Bouclier en arc de cercle (Cote Special)
+            } else {
+              input[towards] = true;
+            }
           } else if (r < 0.55) {
             input.down = true;
             input.heavy = true; // Balayette
@@ -899,7 +1046,7 @@
           } else if (!engine.hasActiveProjectile(self.id)) {
             input.special = true; // Hadouken
           }
-          this.cooldown = isSonya || isCharlotte ? 18 : 24;
+          this.cooldown = isSonya || isCharlotte || isAaren ? 18 : 24;
           return input;
         }
 
@@ -933,6 +1080,10 @@
             input.noUpJump = true;
             input.attackA = true; // Flèche simple de zoning
             this.cooldown = 26;
+            return input;
+          } else if (isAaren && !engine.hasActiveProjectile(self.id) && !prev.special) {
+            input.special = true; // Crachat visqueux zoning (slow)
+            this.cooldown = 28;
             return input;
           } else if (!engine.hasActiveProjectile(self.id) && !prev.special) {
             input.special = true; // Hadouken zoning
@@ -1113,7 +1264,36 @@
       return 'neutral';
     }
 
-    _buildWhiffPunish(input, isSonya, isCharlotte, dist, towards, self, engine, p, prev) {
+    _pickAarenGatlingPlan(move, dist, self, opp, p) {
+      if (Math.random() > p.gatlingChance) return 'none';
+
+      if (!opp.grounded || move.normalDir === 'up') {
+        return 'launch';
+      }
+      if (self.meter >= 100 && (self.aarenKoglogTimer || 0) <= 0 && dist < 200 && Math.random() < p.superChance) {
+        return 'early_cancel';
+      }
+      const r = Math.random();
+      if (r < 0.45) return 'slow'; // -> Vrille Basse 3 (Etreinte d'Ombre slowFrames)
+      if (r < 0.78) return 'reach'; // -> Fouet / Projection d'Ombre
+      return 'launch'; // -> Crocs Ascendants
+    }
+
+    _nextAarenGatlingDir(plan, currentChain, dist, opp) {
+      if (plan === 'launch') return 'up';
+      if (plan === 'slow') {
+        if (currentChain === 1) return dist > 85 ? 'side' : 'neutral';
+        return 'down';
+      }
+      if (plan === 'reach') {
+        if (currentChain === 1) return dist < 80 && opp.grounded ? 'neutral' : 'side';
+        return 'side';
+      }
+      if (plan === 'early_cancel') return 'side';
+      return 'neutral';
+    }
+
+    _buildWhiffPunish(input, isSonya, isCharlotte, dist, towards, self, engine, p, prev, isAaren = false) {
       if (isSonya) {
         if (self.meter >= 100 && dist < 240 && !prev.super && Math.random() < p.superChance) {
           input.super = true;
@@ -1200,6 +1380,25 @@
             return input;
           }
         }
+      } else if (isAaren) {
+        if (self.meter >= 100 && (self.aarenKoglogTimer || 0) <= 0 && dist < 210 && !prev.super && Math.random() < p.superChance) {
+          input.super = true;
+          this.cooldown = 34;
+          return input;
+        }
+        if (dist < 102 && !prev.attackA) {
+          input.attackA = true; // Griffes de Bimi 1 -> Gatling
+          input.noUpJump = true;
+          this.cooldown = 12;
+          return input;
+        }
+        if (dist < 185 && !prev.attackA) {
+          input[towards] = true;
+          input.attackA = true; // Fouet d'Ombre whiff punish
+          input.noUpJump = true;
+          this.cooldown = 16;
+          return input;
+        }
       } else {
         if (self.meter >= 100 && dist < 480 && !prev.super && Math.random() < p.superChance) {
           input.super = true;
@@ -1215,6 +1414,15 @@
           if (Math.random() < 0.6 && !prev.heavy) {
             input.down = true;
             input.heavy = true; // Balayette knockdown
+          } else if (isAaren) {
+            // Crocs Ascendants (Normal Haut anti-air -> Gatling)
+            if (!prev.attackA) {
+              input.up = true;
+              input.noUpJump = true;
+              input.attackA = true;
+              this.cooldown = 14;
+              return input;
+            }
           } else if (!prev.special) {
             input.down = true;
             input.special = true; // Tatsumaki

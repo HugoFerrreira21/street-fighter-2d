@@ -12,7 +12,7 @@
   --accent-green: #34d399;
   --accent-amber: #fbbf24;
   --accent-red: #f87171;
-  --stage-bg-url: url('assets/stage_bg.webp');
+  --stage-bg-url: none;
 }
 
 * {
@@ -66,12 +66,33 @@ body {
   justify-content: center;
 }
 
-#game-canvas {
-  display: block;
+.stage-frame {
+  position: relative;
   width: min(100dvw, calc(100dvh * 16 / 9));
   height: min(100dvh, calc(100dvw * 9 / 16));
   aspect-ratio: 16 / 9;
   box-shadow: 0 0 60px rgba(0, 0, 0, 0.72);
+  overflow: hidden;
+  background: #050814;
+}
+
+#webgl-canvas,
+#hud-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+#webgl-canvas {
+  z-index: 1;
+}
+
+#hud-canvas {
+  z-index: 2;
+  pointer-events: none;
+  background: transparent;
 }
 
 /* --- Directional View Transitions (progressive enhancement) --- */
@@ -133,6 +154,12 @@ html:active-view-transition-type(backward)::view-transition-new(root) {
   background: rgba(244, 114, 182, 0.18);
   color: var(--accent);
   border: 1px solid rgba(244, 114, 182, 0.45);
+}
+
+.badge-error {
+  background: rgba(248, 113, 113, 0.18);
+  color: var(--accent-red);
+  border-color: rgba(248, 113, 113, 0.5);
 }
 
 .gamepad-badges {
@@ -446,8 +473,12 @@ html:active-view-transition-type(backward)::view-transition-new(root) {
 
 .home-menu-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 10px;
+}
+
+.menu-btn[hidden] {
+  display: none;
 }
 
 .menu-btn {
@@ -903,14 +934,16 @@ html:active-view-transition-type(backward)::view-transition-new(root) {
 
 .stage-gallery {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: clamp(8px, 1.2dvw, 14px);
   width: 100%;
+  max-width: 920px;
+  margin: 0 auto;
 }
 
-@media (max-width: 860px) {
+@media (max-width: 720px) {
   .stage-gallery {
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    grid-template-columns: 1fr;
   }
 }
 
@@ -1173,6 +1206,14 @@ dialog.app-dialog::backdrop {
   font-size: 11.5px;
   cursor: pointer;
   white-space: nowrap;
+}
+
+.dialog-select {
+  min-width: 112px;
+}
+
+.dialog-select:hover {
+  border-color: var(--accent);
 }
 
 .toggle-btn[aria-pressed='true'] {
@@ -1537,6 +1578,54 @@ input[type='range']:focus-visible {
   flex-direction: column;
   gap: 8px;
   margin-top: 6px;
+}
+
+.webgl-error-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: radial-gradient(circle at center, rgba(15, 23, 42, 0.88), rgba(5, 8, 20, 0.96));
+  backdrop-filter: blur(8px);
+}
+
+.webgl-error-overlay[hidden] {
+  display: none;
+}
+
+.webgl-error-overlay.visible {
+  display: flex;
+}
+
+.webgl-error-card {
+  width: min(520px, 100%);
+  background: var(--panel-solid);
+  border: 1.5px solid rgba(248, 113, 113, 0.65);
+  border-radius: 16px;
+  padding: 24px 26px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.85);
+}
+
+.webgl-error-card h2 {
+  margin: 2px 0 0;
+  font-size: clamp(1.2rem, 1rem + 0.9vw, 1.65rem);
+  letter-spacing: 0.06em;
+  color: #ffffff;
+}
+
+.webgl-error-card p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #cbd5e1;
 }
 
 /* --- Sliders de volume & Remapping des touches --- */

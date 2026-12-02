@@ -6,3 +6,7 @@ __pycache__/
 *.pyc
 .env
 .env.*
+dist/
+tools/screens/
+test-results/
+playwright-report/

@@ -3,17 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SF-PROTO 2D — Love Song</title>
-    <link rel="stylesheet" href="style.css?v=2" />
+    <title>SF-PROTO 3D — Love Song</title>
+    <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
     <main id="stage-wrap" class="app-shell">
       <!-- Fond ambiant assorti à l'arène pour les écrans ultra-larges -->
       <div id="stage-backdrop" class="stage-backdrop" aria-hidden="true"></div>
 
-      <!-- Canvas de jeu 16:9 plein écran -->
+      <!-- Canvas de jeu 16:9 double couche (#webgl-canvas + #hud-canvas) -->
       <div class="canvas-viewport">
-        <canvas id="game-canvas" width="960" height="540" aria-label="Arène de combat 2D"></canvas>
+        <div class="stage-frame" role="region" aria-label="Arène de combat 3D">
+          <canvas id="webgl-canvas" aria-label="Rendu 3D de l'arène et des combattants"></canvas>
+          <canvas id="hud-canvas" width="960" height="540" aria-label="Interface et HUD de combat"></canvas>
+        </div>
       </div>
 
       <!-- Pilule discrète en combat (Pause / Paramètres / Audio / Manettes) -->
@@ -60,6 +63,21 @@
         </div>
       </div>
 
+      <!-- Écran d'erreur explicite si WebGL2 est indisponible -->
+      <section id="webgl-error-overlay" class="webgl-error-overlay" role="alertdialog" aria-modal="true" aria-labelledby="webgl-error-title" hidden>
+        <div class="webgl-error-card">
+          <span class="badge badge-error">WEBGL2 REQUIS / WEBGL2 REQUIRED</span>
+          <h2 id="webgl-error-title">Accélération 3D WebGL2 indisponible</h2>
+          <p>
+            Cette vitrine 3D HD nécessite un navigateur compatible <strong>WebGL2</strong> avec l'accélération matérielle activée (aucun mode de repli 2D).
+          </p>
+          <p class="setting-desc">
+            Active l'accélération graphique dans les paramètres du navigateur ou mets à jour tes pilotes GPU, puis recharge la page.
+          </p>
+          <button id="webgl-retry-btn" type="button" class="btn-primary-sm" onclick="window.location.reload()">Réessayer</button>
+        </div>
+      </section>
+
       <!-- Écran interactif de fin de match (K.O. final / Time Over) -->
       <section id="match-end-overlay" class="match-end-overlay" aria-label="Fin de match" hidden>
         <div class="match-end-card">
@@ -100,7 +118,7 @@
               <div id="gamepad-badges-home" class="gamepad-badges" aria-live="polite"></div>
             </div>
             <h1 class="home-title">
-              SF-PROTO <span class="title-accent">2D</span>
+              SF-PROTO <span class="title-accent">3D</span>
             </h1>
             <p class="home-subtitle">
               Love Song Edition — Combats rapides Gatling 3 coups, arènes mythologiques et PvP Rollback Netcode.
@@ -120,7 +138,7 @@
                 <span class="menu-btn-meta">Frame data live, historique d'inputs &amp; mannequin</span>
               </button>
               <div class="home-menu-row">
-                <button id="home-online-btn" type="button" class="menu-btn menu-btn-online">
+                <button id="home-online-btn" type="button" class="menu-btn menu-btn-online" hidden>
                   <span class="menu-btn-label">
                     <span id="home-online-dot" class="status-dot"></span>MODE EN LIGNE
                   </span>
@@ -136,7 +154,7 @@
 
           <div class="home-showcase" aria-hidden="true">
             <div class="showcase-glow"></div>
-            <img class="showcase-art" src="assets/sprites/sonya_idle.webp" alt="" width="440" height="520" fetchpriority="high" decoding="async" />
+            <img class="showcase-art" src="./assets/sprites/sonya_idle.webp" alt="" width="440" height="520" fetchpriority="high" decoding="async" />
             <div class="showcase-plate">
               <span class="plate-name">SONYA</span>
               <span class="plate-role">Aphrodite · Whip Zoner</span>
@@ -146,7 +164,7 @@
 
         <footer class="home-footer">
           <span><kbd>Entrée</kbd> Jouer rapidement · <kbd>H</kbd> Hitboxes · <kbd>M</kbd> Son</span>
-          <span id="home-stage-pill" class="home-stage-pill">5 Arènes jouables · Manettes Xbox/PS supportées</span>
+          <span id="home-stage-pill" class="home-stage-pill">3 Arènes 3D · Manettes Xbox/PS supportées</span>
         </footer>
       </section>
 
@@ -218,14 +236,14 @@
             <span class="step-chip">3. Combat</span>
           </div>
           <div class="flow-right-controls">
-            <span id="stage-matchup-pill" class="mode-pill">SONYA vs RYU-PROTO</span>
+            <span id="stage-matchup-pill" class="mode-pill">SONYA vs CHARLOTTE</span>
             <button id="stage-settings-btn" type="button" class="flow-icon-btn" title="Paramètres">⚙</button>
           </div>
         </div>
 
         <div class="flow-body stage-flow-body">
           <div class="stage-hero-preview">
-            <img id="stage-hero-img" class="stage-hero-img" src="assets/stage_bg.webp" alt="Aperçu de l'arène sélectionnée" width="960" height="540" fetchpriority="low" loading="lazy" decoding="async" />
+            <img id="stage-hero-img" class="stage-hero-img" src="./assets/stages/love_song_arena.webp" alt="Aperçu de l'arène sélectionnée" width="960" height="540" fetchpriority="low" loading="lazy" decoding="async" />
             <div class="stage-hero-overlay">
               <span id="stage-hero-char" class="stage-hero-char">Sonya · Aphrodite</span>
               <h2 id="stage-hero-name">Love Song Arena</h2>
@@ -302,6 +320,17 @@
                 <option value="easy">Facile</option>
                 <option value="normal" selected>Normal</option>
                 <option value="hard">Difficile</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div>
+                <strong>Qualité graphique 3D</strong>
+                <span class="setting-desc">DPR, ombres temps réel, bloom et lumières de scène</span>
+              </div>
+              <select id="setting-quality" class="dialog-select" aria-label="Qualité graphique 3D">
+                <option value="bas">Bas</option>
+                <option value="moyen" selected>Moyen</option>
+                <option value="haut">Haut</option>
               </select>
             </div>
             <div class="setting-row">
@@ -456,34 +485,6 @@
       </div>
     </dialog>
 
-    <script type="importmap">
-      {
-        "imports": {
-          "three": "./node_modules/three/build/three.module.js",
-          "three/addons/": "./node_modules/three/examples/jsm/",
-          "@pixiv/three-vrm": "./node_modules/@pixiv/three-vrm/lib/three-vrm.module.js"
-        }
-      }
-    </script>
-    <script type="module" src="src/vrm_stage.mjs?v=16"></script>
-    <script defer src="src/constants.js?v=8"></script>
-    <script defer src="src/moves_yu.js?v=4"></script>
-    <script defer src="src/moves_aaren.js?v=2"></script>
-    <script defer src="src/moves.js?v=5"></script>
-    <script defer src="src/characters.js?v=5"></script>
-    <script defer src="assets/sprites/sonya_sheet.js?v=2"></script>
-    <script defer src="assets/sprites/yu_sheet.js?v=2"></script>
-    <script defer src="src/stages.js?v=2"></script>
-    <script defer src="src/engine.js?v=8"></script>
-    <script defer src="src/netcode.js?v=2"></script>
-    <script defer src="src/training.js?v=2"></script>
-    <script defer src="src/ai.js?v=5"></script>
-    <script defer src="src/input.js?v=2"></script>
-    <script defer src="src/audio.js?v=4"></script>
-    <script defer src="src/vfx2d.js?v=5"></script>
-    <script defer src="src/fighters2d.js?v=6"></script>
-    <script defer src="src/hud.js?v=7"></script>
-    <script defer src="src/renderer.js?v=7"></script>
-    <script defer src="src/main.js?v=3"></script>
+    <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

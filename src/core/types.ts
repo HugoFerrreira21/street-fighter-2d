@@ -52,43 +52,82 @@ export interface DirHistoryEntry {
 export interface HitboxRect {
   x: number;
   y: number;
-  w: number;
-  h: number;
+  width: number;
+  height: number;
+  tag?: string;
+}
+
+export interface MoveHitboxDef {
+  offsetX: number;
+  offsetY: number;
+  width: number;
+  height: number;
+}
+
+export interface ProjectileShotSpec {
+  kind?: string;
+  offsetX?: number;
+  offsetY?: number;
+  speed?: number;
+  vy?: number;
+  width?: number;
+  height?: number;
+  hits?: number;
+  lifetime?: number;
+  heavy?: number;
+  gravity?: number;
+  unblockable?: boolean;
+  illusion?: boolean;
+  homing?: { x?: number; y?: number; frames?: number };
+  fanVx?: number;
+  fanVy?: number;
 }
 
 export interface ProjectileSpawnDef {
   kind: string;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  width: number;
-  height: number;
-  lifetime: number;
+  offsetX?: number;
+  offsetY?: number;
+  x?: number;
+  y?: number;
+  speed?: number;
+  vx?: number;
+  vy?: number;
+  width?: number;
+  height?: number;
+  hits?: number;
+  hitsRemaining?: number;
+  lifetime?: number;
   color?: string;
   accent?: string;
   isSuper?: boolean;
   unblockable?: boolean;
   isIllusion?: boolean;
-  heavy?: boolean;
+  heavy?: number;
   gravity?: number;
   gravityDelay?: number;
   vanishOnGround?: boolean;
-  homing?: boolean;
+  homing?: { x?: number; y?: number; frames?: number } | boolean;
   knockbackCorner?: boolean;
   launchVy?: number;
   slamDown?: boolean;
-  groundBurst?: boolean;
+  groundBurst?: { width: number; height: number; life: number };
   antiair?: boolean;
   ghostShot?: boolean;
   decoyShot?: boolean;
   eagleMarkShot?: boolean;
-  appliesSlow?: boolean;
-  yuMask?: string;
+  appliesSlow?: number;
+  yu?: boolean;
+  yuMask?: string | null;
   maxDist?: number;
   returnSpeed?: number;
   diveSpeed?: number;
-  hitsRemaining?: number;
+  riseSpeedY?: number;
+  riseFrames?: number;
+  pauseFrames?: number;
+  miragePick?: number;
+  mirageFan?: { count: number; fromDeg: number; toDeg: number };
+  mirageRealRange?: readonly [number, number];
+  shots?: readonly ProjectileShotSpec[];
 }
 
 // ─── Move Definition ───────────────────────────────────────────────────────────
@@ -114,7 +153,7 @@ export interface MoveDef {
   meterGainBlock: number;
   meterGainWhiff: number;
   cancelable: boolean;
-  hitbox?: HitboxRect | null;
+  hitbox?: MoveHitboxDef | null;
 
   // Gatling & motion
   normalDir?: NormalDir;
@@ -154,6 +193,11 @@ export interface MoveDef {
   tripKnockdownDelay?: number;
   wrapTrip?: boolean;
   charmStunFrames?: number;
+  bewitchFrames?: number;
+  confuseFrames?: number;
+  requiresNose?: boolean;
+  blackMistExplosion?: boolean;
+  isDuoSyncHit?: boolean;
   loveSongSuperWave?: boolean;
   spawnsPinkCloud?: { duration: number; radiusX: number; height: number };
   spotlightGrapple?: { anchorOffsetY: number; launchSpeedX: number; launchSpeedY: number };
@@ -216,8 +260,8 @@ export interface FighterRuntimeState<TExtraState = Record<string, unknown>> {
   invulnFrames: number;
   airDodgeUsed: boolean;
   airSpecialUpUsed: boolean;
-  rollDir: 1 | -1;
-  currentMove: string | null;
+  rollDir: 1 | -1 | 0;
+  currentMove: MoveDef | null;
   gatlingChain: number;
   moveHasHit: boolean;
   moveConnected: boolean;
@@ -232,16 +276,29 @@ export interface FighterRuntimeState<TExtraState = Record<string, unknown>> {
   prevInput: InputState;
   dirHistory: DirHistoryEntry[];
   inputBuffer: InputBuffer;
+  counterParriedThisMove: boolean;
+  // Generic cross-fighter status effects (rollback-safe on any victim)
+  bewitchedFrames: number;
+  confusedFrames: number;
+  wrappedFrames: number;
+  charmStunActive: boolean;
+  charmComboBonus: boolean;
+  tripKnockdownTimer: number;
   slowFrames: number;
+  swallowFrames: number;
+  swallowOwnerId: PlayerSlot | null;
   extra: TExtraState;
 }
 
-export type FighterSnapshot<TExtraState = Record<string, unknown>> = FighterRuntimeState<TExtraState>;
+export interface FighterSnapshot<TExtraState = Record<string, unknown>>
+  extends Omit<FighterRuntimeState<TExtraState>, 'currentMove' | 'moveMap'> {
+  currentMoveId: string | null;
+}
 
 // ─── Projectile ────────────────────────────────────────────────────────────────
 
 export interface ProjectileState {
-  id: number;
+  id: string;
   ownerId: PlayerSlot;
   kind: string;
   x: number;
@@ -251,14 +308,14 @@ export interface ProjectileState {
   width: number;
   height: number;
   facing: 1 | -1;
-  move: string;
+  move: MoveDef | null;
   hitsRemaining: number;
   hitCooldown: number;
   lifetime: number;
   isSuper: boolean;
   color: string;
   accent: string;
-  phase: number;
+  phase: string;
   phaseTimer: number;
   originX: number;
   originY: number;
@@ -268,27 +325,30 @@ export interface ProjectileState {
   spinAngle: number;
   returnedHitDone: boolean;
   duoBoosted: boolean;
-  yuMask: string;
+  yuMask: string | null;
   unblockable: boolean;
   isIllusion: boolean;
-  heavy: boolean;
+  heavy: number;
   gravity: number;
   gravityDelay: number;
   vanishOnGround: boolean;
-  homing: boolean;
+  homing: { x: number; y: number; frames: number } | null;
   knockbackCorner: boolean;
-  launchVy: number;
+  launchVy: number | null;
   slamDown: boolean;
-  groundBurst: boolean;
+  groundBurst: { width: number; height: number; life: number } | null;
   groundBurstDone: boolean;
   antiair: boolean;
-  ghostShot: boolean;
-  decoyShot: boolean;
-  eagleMarkShot: boolean;
-  appliesSlow: boolean;
+  ghostShot?: boolean;
+  decoyShot?: boolean;
+  eagleMarkShot?: boolean;
+  appliesSlow: number;
+  dead?: boolean;
 }
 
-export type ProjectileSnapshot = ProjectileState;
+export interface ProjectileSnapshot extends Omit<ProjectileState, 'move'> {
+  moveId: string | null;
+}
 
 // ─── Pink Cloud ────────────────────────────────────────────────────────────────
 
@@ -296,18 +356,18 @@ export interface PinkCloudRipple {
   x: number;
   y: number;
   radius: number;
-  alpha: number;
-  frame: number;
+  life: number;
+  maxLife: number;
 }
 
 export interface PinkCloudZone {
+  ownerId: PlayerSlot;
   x: number;
   y: number;
   radiusX: number;
   height: number;
-  duration: number;
-  elapsed: number;
-  ownerId: PlayerSlot;
+  framesLeft: number;
+  maxFrames: number;
   ripples: PinkCloudRipple[];
 }
 
@@ -351,6 +411,8 @@ export type EngineEventType =
   | 'skid'
   | 'dodge'
   | 'land_heavy'
+  | 'fireball'
+  | 'super_fireball'
   | 'super_flash'
   | 'counter_parry'
   | 'projectile_parry'
@@ -361,6 +423,7 @@ export type EngineEventType =
   | 'black_mist'
   | 'spotlight_grapple'
   | 'pink_cloud_spawn'
+  | 'pink_mist'
   | 'blade_throw'
   | 'duo_spawn'
   | 'duo_sync_hit'

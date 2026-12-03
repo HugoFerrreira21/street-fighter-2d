@@ -64,17 +64,18 @@ export interface CharacterMeta {
 
 export interface MoveClipSpec {
   clip: string;
-  recipe: string;
-  params: Record<string, number | boolean | string>;
+  recipe?: string | null;
+  params?: Record<string, number | boolean | string>;
   impactStart: number;
   impactEnd: number;
-  crouchDrop: number;
+  crouchDrop?: number;
   hideHandMicOnActive?: boolean;
   pitchUp?: number;
   pitchForward?: number;
   singing?: boolean;
   counterPose?: boolean;
   duoPose?: boolean;
+  trapSet?: boolean;
   yawSpin?: number;
   yawTwist?: number;
   bowDraw?: boolean;
@@ -106,7 +107,64 @@ export interface CharacterFXManager {
 export interface CharacterEffectiveStats {
   walkForwardSpeed: number;
   walkBackwardSpeed: number;
+  jumpForwardSpeed?: number;
+  jumpBackwardSpeed?: number;
   damageMultiplier: number;
+}
+
+export interface EngineHookContext {
+  frame: number;
+  emit: (evt: Omit<EngineEvent, 'frame'>) => void;
+  projectiles: ProjectileState[];
+  spawnProjectile: (proj: ProjectileState) => void;
+  spawnPinkCloud: (zone: {
+    ownerId: PlayerSlot;
+    x: number;
+    y: number;
+    radiusX: number;
+    height: number;
+    duration: number;
+  }) => void;
+  addHitstop: (frames: number) => void;
+  consumeInputBuffer: <T = unknown>(
+    f: FighterRuntimeState<T>,
+    keys: readonly ('light' | 'heavy' | 'special' | 'super' | 'attackA' | 'jump' | 'dodge')[]
+  ) => void;
+  startMove: <T = unknown>(f: FighterRuntimeState<T>, move: MoveDef, gatlingStep?: number) => void;
+  applyHit: <T1 = unknown, T2 = unknown>(
+    attacker: FighterRuntimeState<T1>,
+    defender: FighterRuntimeState<T2>,
+    move: MoveDef,
+    defenderInput: InputState,
+    impactX: number,
+    impactY: number,
+    isProjectile: boolean
+  ) => void;
+  canBlock: <T = unknown>(
+    defender: FighterRuntimeState<T>,
+    defenderInput: InputState,
+    hitLevel: MoveDef['hitLevel']
+  ) => boolean;
+  getHurtbox: <T = unknown>(f: FighterRuntimeState<T>) => HitboxRect;
+  getActiveHitbox: <T = unknown>(f: FighterRuntimeState<T>) => HitboxRect | null;
+  hasActiveProjectile: (ownerId: PlayerSlot) => boolean;
+  hasActiveProjectileKind: (ownerId: PlayerSlot, kind: string) => boolean;
+  getMoveById: (id: string) => MoveDef | null;
+}
+
+export interface IncomingHitResult {
+  intercepted?: boolean;
+  zeroDamage?: boolean;
+  chipZero?: boolean;
+}
+
+export interface OutgoingHitModifier {
+  damageMultiplier?: number;
+  pushbackHit?: number;
+  pushbackBlock?: number;
+  forceKnockdown?: boolean;
+  launchVy?: number;
+  isCharlesShockwave?: boolean;
 }
 
 export interface CharacterPlugin<TExtraState = Record<string, unknown>> {
@@ -120,44 +178,120 @@ export interface CharacterPlugin<TExtraState = Record<string, unknown>> {
   restoreExtraState(target: TExtraState, snap: TExtraState): void;
 
   onRoundReset?(fighter: FighterRuntimeState<TExtraState>): void;
+  filterInput?(fighter: FighterRuntimeState<TExtraState>, input: InputState): InputState;
   onStepFighter?(
     fighter: FighterRuntimeState<TExtraState>,
     opponent: FighterRuntimeState,
     input: InputState,
-    ctx: { frame: number; emit: (evt: Omit<EngineEvent, 'frame'>) => void }
+    ctx: EngineHookContext
+  ): void;
+  onStepState?(
+    fighter: FighterRuntimeState<TExtraState>,
+    opponent: FighterRuntimeState,
+    input: InputState,
+    ctx: EngineHookContext
+  ): boolean;
+  onCanBlock?(defender: FighterRuntimeState<TExtraState>): boolean;
+  onSpecialMissingMove?(
+    fighter: FighterRuntimeState<TExtraState>,
+    ctx: EngineHookContext
   ): void;
   onSelectMove?(
     fighter: FighterRuntimeState<TExtraState>,
     slot: string,
     dir: NormalDir
   ): string | null;
+  onCanUseMove?(
+    fighter: FighterRuntimeState<TExtraState>,
+    move: MoveDef,
+    ctx: EngineHookContext
+  ): boolean;
+  onMoveStart?(
+    fighter: FighterRuntimeState<TExtraState>,
+    move: MoveDef,
+    input: InputState,
+    ctx: EngineHookContext
+  ): boolean | void;
+  onMoveFrame?(
+    fighter: FighterRuntimeState<TExtraState>,
+    opponent: FighterRuntimeState,
+    move: MoveDef,
+    input: InputState,
+    ctx: EngineHookContext
+  ): boolean | void;
+  onIncomingHit?(
+    defender: FighterRuntimeState<TExtraState>,
+    attacker: FighterRuntimeState,
+    move: MoveDef,
+    impactX: number,
+    impactY: number,
+    ctx: EngineHookContext
+  ): IncomingHitResult | void;
+  getOutgoingHitModifier?(
+    attacker: FighterRuntimeState<TExtraState>,
+    defender: FighterRuntimeState,
+    move: MoveDef,
+    isProjectile: boolean
+  ): OutgoingHitModifier | void;
   onApplyHit?(
     attacker: FighterRuntimeState<TExtraState>,
     defender: FighterRuntimeState,
     move: MoveDef,
     wasBlocked: boolean,
-    ctx: { frame: number; emit: (evt: Omit<EngineEvent, 'frame'>) => void }
+    impactX: number,
+    impactY: number,
+    isProjectile: boolean,
+    ctx: EngineHookContext
+  ): void;
+  onDamaged?(
+    defender: FighterRuntimeState<TExtraState>,
+    attacker: FighterRuntimeState,
+    move: MoveDef,
+    wasBlocked: boolean
   ): void;
   onCounterTriggered?(
     defender: FighterRuntimeState<TExtraState>,
     attacker: FighterRuntimeState,
     move: MoveDef,
-    ctx: { frame: number; emit: (evt: Omit<EngineEvent, 'frame'>) => void }
+    ctx: EngineHookContext
   ): boolean;
   onSuperActivated?(
     fighter: FighterRuntimeState<TExtraState>,
     opponent: FighterRuntimeState,
     move: MoveDef,
-    ctx: { frame: number; emit: (evt: Omit<EngineEvent, 'frame'>) => void }
+    ctx: EngineHookContext
+  ): void;
+  onSpawnProjectile?(
+    fighter: FighterRuntimeState<TExtraState>,
+    move: MoveDef,
+    ctx: EngineHookContext
+  ): boolean | void;
+  onModifySpawnedProjectile?(
+    proj: ProjectileState,
+    fighter: FighterRuntimeState<TExtraState>,
+    move: MoveDef
   ): void;
   onProjectileTick?(
     proj: ProjectileState,
     owner: FighterRuntimeState<TExtraState>,
     opponent: FighterRuntimeState,
-    ctx: { frame: number; emit: (evt: Omit<EngineEvent, 'frame'>) => void }
+    ctx: EngineHookContext
   ): void;
   getEffectiveStats?(fighter: FighterRuntimeState<TExtraState>): CharacterEffectiveStats;
+  getHurtboxExtension?(fighter: FighterRuntimeState<TExtraState>): number;
   getExtraHurtboxes?(fighter: FighterRuntimeState<TExtraState>): HitboxRect[];
+  onExtraHurtboxHit?(
+    defender: FighterRuntimeState<TExtraState>,
+    attacker: FighterRuntimeState,
+    move: MoveDef,
+    impactX: number,
+    impactY: number,
+    box: HitboxRect,
+    ctx: EngineHookContext
+  ): boolean;
+  shouldIgnorePushbox?(fighter: FighterRuntimeState<TExtraState>): boolean;
+  getTargetFaceX?(fighter: FighterRuntimeState<TExtraState>, selfX: number): number | null;
+  getHitboxWidthBonus?(fighter: FighterRuntimeState<TExtraState>, move: MoveDef): number;
 
   createClips(vrm: unknown): Record<string, THREE.AnimationClip>;
   createFXManager(scene: THREE.Scene, assets?: Record<string, unknown>): CharacterFXManager;

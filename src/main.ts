@@ -1,6 +1,7 @@
 import { DEMO_CONFIG } from './core/constants';
-import type { AIDifficulty, FighterId, GameMode, QualityPresetId, StageId } from './core/types';
+import type { AIDifficulty, FighterId, GameMode, PlayerSlot, QualityPresetId, StageId } from './core/types';
 import { STAGES, STAGE_MAP, resolveStageId } from './stages/stages.data';
+import { GameOrchestrator } from './game';
 
 const SETTINGS_STORAGE_KEY = 'sf_proto_2d_settings_v1';
 
@@ -386,6 +387,36 @@ function bootstrap(): void {
   }
   renderStageSelect();
 
+  // Orchestrateur de combat (branche moteur core + rendu 3D + boucle RAF)
+  let game: GameOrchestrator | null = null;
+
+  function showMatchEnd(winner: PlayerSlot | null, score: { p1: number; p2: number }): void {
+    const overlay = document.getElementById('match-end-overlay');
+    const badge = document.getElementById('end-mode-badge');
+    const title = document.getElementById('end-winner-title');
+    const scoreLine = document.getElementById('end-score-line');
+    if (badge) badge.textContent = mode === 'training' ? 'ENTRAÎNEMENT TERMINÉ' : 'FIN DE MATCH';
+    if (title) {
+      title.textContent =
+        winner === null
+          ? 'ÉGALITÉ !'
+          : `${ROSTER_INFO[winner === 'p1' ? selectedP1 : selectedP2].name} GAGNE !`;
+    }
+    if (scoreLine) scoreLine.textContent = `${score.p1} — ${score.p2}`;
+    if (overlay) overlay.hidden = false;
+  }
+
+  function hideMatchEnd(): void {
+    const overlay = document.getElementById('match-end-overlay');
+    if (overlay) overlay.hidden = true;
+  }
+
+  function quitFight(): void {
+    game?.stop();
+    game = null;
+    hideMatchEnd();
+  }
+
   // Navigation & Dialogs
   installDialogLightDismissFallback();
 
@@ -416,6 +447,21 @@ function bootstrap(): void {
   });
   document.getElementById('start-fight-btn')?.addEventListener('click', () => {
     showScreen('fight');
+    hideMatchEnd();
+    if (!game) {
+      game = new GameOrchestrator({
+        webglCanvas,
+        hudCanvas,
+        mode,
+        p1Char: selectedP1,
+        p2Char: selectedP2,
+        stageId: selectedStageId,
+        difficulty,
+        quality,
+        onMatchEnd: (winner, score) => showMatchEnd(winner, score),
+      });
+    }
+    game.start();
   });
 
   const openSettings = () => settingsModal?.showModal();
@@ -428,20 +474,48 @@ function bootstrap(): void {
     openSettings();
   });
 
-  document.getElementById('hud-pause-btn')?.addEventListener('click', () => pauseModal?.showModal());
-  document.getElementById('pause-resume-btn')?.addEventListener('click', () => pauseModal?.close());
+  document.getElementById('hud-pause-btn')?.addEventListener('click', () => {
+    game?.setPaused(true);
+    pauseModal?.showModal();
+  });
+  document.getElementById('pause-resume-btn')?.addEventListener('click', () => {
+    pauseModal?.close();
+    game?.setPaused(false);
+  });
   document.getElementById('pause-stage-btn')?.addEventListener('click', () => {
     pauseModal?.close();
+    quitFight();
     renderStageSelect();
     showScreen('stage');
   });
   document.getElementById('pause-char-btn')?.addEventListener('click', () => {
     pauseModal?.close();
+    quitFight();
     renderCharSelect();
     showScreen('char');
   });
   document.getElementById('pause-home-btn')?.addEventListener('click', () => {
     pauseModal?.close();
+    quitFight();
+    showScreen('home');
+  });
+
+  document.getElementById('end-rematch-btn')?.addEventListener('click', () => {
+    hideMatchEnd();
+    game?.restart();
+  });
+  document.getElementById('end-stage-btn')?.addEventListener('click', () => {
+    quitFight();
+    renderStageSelect();
+    showScreen('stage');
+  });
+  document.getElementById('end-char-btn')?.addEventListener('click', () => {
+    quitFight();
+    renderCharSelect();
+    showScreen('char');
+  });
+  document.getElementById('end-home-btn')?.addEventListener('click', () => {
+    quitFight();
     showScreen('home');
   });
 }

@@ -1,81 +1,106 @@
 # AGENTS.md
 
-Jeu de combat 2D/3D dans le navigateur (« SF-PROTO 2D — Love Song ») : 5 personnages jouables
-(Sonya/Aphrodite, Charlotte/Apollon, Yù/Artémis, Aaren X Bimi/Koglog, Ryu), 5 arènes, modes PvE / 2 joueurs local /
-Entraînement / PvP en ligne (WebRTC rollback). Interface et commentaires en français.
+Jeu de combat 3D dans le navigateur (« SF-PROTO 3D ») : 4 personnages jouables
+(Sonya/Aphrodite, Charlotte/Apollon, Yù/Artémis, Aaren X Bimi/Koglog), 3 arènes 3D Blender, modes
+PvE / 2 joueurs local / Entraînement / PvP en ligne (WebRTC rollback, désactivé en démo).
+Interface et commentaires en français. Rendu **WebGL2 obligatoire** (pas de repli 2D).
 
 ## Stack & commandes
 
-- JavaScript vanilla, **aucun bundler ni transpileur**. Canvas 2D + Three.js `0.187` et
-  `@pixiv/three-vrm` `3.6` (VRM 1.0) chargés via `<script type="importmap">` depuis `node_modules`.
-- Node 22 (serveur et tests uniquement : `node:test`, `http`, `fs`). Aucune CI : « c'est vert »
-  signifie que `npm test` passe.
-- `npm install` — obligatoire : `node_modules/` est ignoré par git mais sert le jeu.
-- `npm start` → http://localhost:8080 (sert le jeu **et** le signaling WebRTC, zéro dépendance).
-  Variantes : `npm run signal` (port 8787), `node tools/signaling_server.js --port=9000`.
-- `npm test` — toutes les suites listées dans le script `test` de `package.json`.
-  Une seule suite : `node --test tests/<fichier>.test.mjs`. Sous-ensemble 3D : `npm run test:3d`.
-- Aucune étape de build : ouvrir le jeu via le serveur (ES modules + importmap ; `file://` ne
-  fonctionne pas). `npm run optimize-assets` convertit jpg/png → webp et génère les `*.opt.vrm`
-  (exige `ffmpeg`).
+- **Vite + TypeScript strict + Vitest**. Three.js `0.187` et `@pixiv/three-vrm` `3.6` (VRM 1.0).
+- `npm install` — obligatoire (`node_modules/` est ignoré par git).
+- `npm run dev` → serveur Vite sur http://localhost:5173.
+- `npm run build` → `tsc --noEmit && vite build` → `dist/` prêt pour itch.io / Cloudflare Pages.
+- `npm run preview` → sert le build `dist/` localement.
+- `npm test` → Vitest (`vitest run`), 15 fichiers `.test.ts`. Aucune CI.
+- E2E headless (Playwright, sert `dist/`) : `E2E_GPU=1 node tests/e2e/run_e2e.mjs --tier=all`
+  (`--filter=<id>`, `--timeout=<ms>`). `E2E_GPU=1` rend via le vrai GPU (D3D11) au lieu de
+  SwiftShader — indispensable, ~49 fps en combat contre 0,3 fps en SwiftShader.
+  Hook de debug exposé par l'app : `window.__sfGame` (orchestrateur, `fightEngine`, `debugStep(n)`).
+- E2E parallèle (recommandé, ~2-2,5× plus rapide) : `E2E_GPU=1 npm run e2e:parallel -- --workers=3`
+  (`--report=<json>`, `--deadline-min=<m>`). `tests/e2e/run_parallel.mjs` lance N shards round-robin
+  de `run_e2e.mjs` (`--shard=i/N`), chacun avec son serveur éphémère + Chromium ; logs préfixés
+  `[W<i>]`, rapports fusionnés par le driver, exit != 0 dès qu'un test échoue. Un shard vide
+  n'est pas un échec. 3 workers = compromis optimal sur GPU intégré (rendu D3D11 partagé).
+- `npm start` / `npm run signal` → serveur statique + signaling WebRTC zéro dépendance
+  (`tools/signaling_server.js`, port 8080/8787).
+- `npm run optimize-assets` → `tools/optimize_assets.mjs` : recompression Meshopt + WebP des
+  VRM/FX/stages (préserve les extensions `VRMC_*`, jamais de Draco).
 
 ## Architecture
 
-- `index.html` : shell UI complet, importmap, et **ordre de chargement** des 20 scripts avec
-  cache-busting `?v=N`. Incrémenter le `?v=` du fichier touché (des tests le vérifient).
-- Scripts classiques (namespace `window.SF`, ordre imposé par les `defer`) :
-  `constants` → `moves_yu` → `moves_aaren` → `moves` → `characters` → `stages` → `engine` → `netcode` →
-  `training` → `ai` → `input` → `audio` → `vfx2d` → `fighters2d` → `hud` → `renderer` → `main`
-  (`main.js` démarre sur `DOMContentLoaded`).
-- Modules ESM (Three.js) : `src/vrm_stage.mjs` (scène multi-VRM, acteurs, `MOVE_MOCAP_MAP`
-  agrégé), `src/{sonya,charlotte,yu,aaren}_fx3d.mjs` (FX d'armes, masques et Bimi), `src/clips_kit.mjs`
-  + `src/clips_{sonya,charlotte,yu,aaren}.mjs` (animation procédurale d'un clip par coup : 95 clips uniques).
-- `src/vrm_stage.mjs` charge aussi la clé `charles` (`CharlesV1.opt.vrm`) pendant les 10 s du
-  Super de Charlotte : ce n'est pas un personnage sélectionnable, il ne doit pas entrer dans
-  `characters.js` ni dans `SUPPORTED_VRM_CHARS`.
-- `style.css` : toute l'UI hors Canvas. `debug.html` : page de diagnostic standalone (charge un
-  sous-ensemble de scripts, versions `?v=` propres — ne pas la prendre pour référence).
-- `assets/` : VRM (`.vrm` complet + `.opt.vrm` allégé), GLB de FX, sprites (`*.png|webp` +
-  `*_sheet.js`), arènes, motions de capture `ual_*.glb|gltf`. Les 5 VRM (`SonyaV2`,
-  `CharlotteV1`, `CharlesV1`, `YUV1`, `Aaren`) ont chacun leur `.opt.vrm` généré par
-  `npm run optimize-assets`, avec repli sur le `.vrm` complet.
-- `tools/` : `signaling_server.js` (statique + signaling SSE), `optimize_assets.js`, scripts
-  Blender Python de génération/rendu des FX et sprite sheets.
+```
+index.html                  → un seul <script type="module" src="/src/main.ts">
+src/
+├── main.ts                 → bootstrap UI (sélection perso/arène, navigation écrans, settings)
+├── core/                   → moteur de jeu TypeScript (logique pure, déterministe 60 FPS)
+│   ├── constants.ts        → 88 constantes (physique, règles, mécaniques par perso)
+│   ├── types.ts            → tous les types (InputState, HitboxRect, MoveDef, FighterRuntimeState…)
+│   ├── engine.ts           → simulation combat (hitboxes, projectiles, phases, snapshots rollback)
+│   ├── netcode.ts          → rollback WebRTC (encode binaire inputs, RollbackSession)
+│   ├── ai.ts               → IA tactique (3 niveaux)
+│   ├── input.ts            → clavier/souris/manette + buffer d'inputs
+│   ├── audio.ts            → Web Audio (SFX procéduraux + BGM)
+│   └── training.ts         → mode entraînement (mannequin configurable)
+├── characters/             → architecture plugin par personnage
+│   ├── types.ts            → contrat CharacterPlugin<TExtraState>
+│   ├── registry.ts         → registre central (CHARACTER_PLUGINS, ALL_MOVES, ALL_MOVE_CLIP_MAP)
+│   ├── clips_kit.ts        → construction procédurale de clips d'animation
+│   ├── fx3d_kit.ts         → kit FX 3D partagé
+│   └── {sonya,charlotte,yu,aaren}/
+│       ├── data.ts         → métadonnées + MoveDef (frame data pure)
+│       ├── logic.ts        → hooks de gameplay spécifiques au perso
+│       ├── clips.ts        → clips d'animation dédiés (un clip par coup, 95 au total)
+│       ├── fx3d.ts        → gestionnaire FX 3D (armes, masques, compagnon Bimi)
+│       └── index.ts        → assemblage du plugin
+├── render/                 → moteur de rendu 3D « Vitrine Anime » HD
+│   ├── quality.ts          → presets Bas/Moyen/Haut (DPR, ombres, bloom, particules)
+│   ├── camera_director.ts  → camera 2.5D (FOV 18°, PIXELS_PER_METER=114) + cinématique Super
+│   ├── post_fx.ts          → EffectComposer + UnrealBloomPass (threshold 0.88) + OutputPass
+│   ├── stage3d_manager.ts  → chargement GLB arène (cache, ombres, FogExp2, spots)
+│   ├── vrm_stage.ts        → chargement des assets et gestion de la scène MultiVRMStage
+│   ├── vrm_stage_actors.ts → combattants VRM, compagnon de Charlotte et clones de Yù
+│   ├── vrm_stage_animation.ts → cartes mocap, retargeting UAL et accessoires procéduraux
+│   ├── vrm_stage_types.ts  → types partagés entre les acteurs et la scène
+│   ├── hud_overlay.ts      → HUD 2D sur canvas overlay (barres, roue masques Yù, debug)
+│   └── index.ts
+└── stages/
+    └── stages.data.ts      → 3 arènes (métadonnées, lighting 3D, modèle GLB, vignette WebP)
+public/assets/              → assets runtime optimisés (VRM .opt.vrm, GLB stages/FX, WebP sprites)
+assets_src/                 → sources brutes (VRM non optimisés, GLB _raw, JPG, sprites PNG)
+tools/
+├── signaling_server.js     → serveur statique + signaling SSE WebRTC (zéro dépendance)
+├── optimize_assets.mjs     → pipeline gltf-transform (meshopt + WebP, préserve VRMC_*)
+├── stages/                 → scripts Blender 5.3 de génération des 3 arènes
+└── *.py                    → scripts Blender FX/personnages/sprites
+tests/                      → 15 fichiers .test.ts (Vitest) + e2e/ (Playwright)
+```
 
 ## Invariants à ne pas casser
 
-- `SUPPORTED_VRM_CHARS = {'sonya','charlotte','yu','aaren'}` : ces quatre-là restent rendus en VRM 3D.
-  `ryu` est volontairement un combattant 2D procédural. La sprite 2D n'est qu'un **repli** si
-  WebGL/GLB est indisponible — ne jamais rétablir un rendu 2D par défaut.
-- Chaque coup possède son clip dédié dans `clips_<perso>.mjs` ; aucun clip de combat partagé
-  entre deux coups ou deux personnages (`tests/clips_3d.test.mjs`).
-- `MOVE_MOCAP_MAP` doit rester exhaustif ; les props d'arme sont repositionnés **après**
-  `mixer.update()` / `vrm.update()`. La mocap UAL est réservée aux états neutres (idle, marche,
-  saut, hitstun, KO, victoire), jamais aux coups.
-- Une URL VRM absente ne se voit qu'à l'exécution (repli sprite ou mannequin stylisé), pas au
-  test : vérifier l'existence du fichier dans `assets/models/` avant de changer les chemins.
+- `DEMO_CONFIG.roster = ['sonya','charlotte','yu','aaren']` : 4 persos, **pas de Ryu** (supprimé en M1).
+  `DEMO_CONFIG.onlineEnabled = false` : le bouton « En ligne » est masqué en démo.
+- `SUPPORTED_VRM_CHARS = {'sonya','charlotte','yu','aaren'}` : rendus en VRM 3D temps réel.
+  **Aucun repli 2D** : si WebGL2 est indisponible, afficher `#webgl-error-overlay`.
+- Chaque coup possède son clip dédié dans `clips.ts` du perso ; aucun clip partagé
+  (`tests/clips_3d.test.ts` le vérifie).
+- `MOVE_MOCAP_MAP` exhaustif ; props d'arme repositionnés **après** `mixer.update()` / `vrm.update()`.
+  La mocap UAL (`ual_combat.glb`) est réservée aux états neutres (idle, marche, saut, hitstun, KO, victoire).
+- `PIXELS_PER_METER = 114` : toute conversion monde 3D ↔ HUD 2D passe par cette constante
+  (`CameraDirector.worldToHudScreen`).
+- Charles (`CharlesV1.opt.vrm`) n'est pas sélectionnable : PNJ invoqué par le Super de Charlotte (10 s).
 
 ## Recette : ajouter un coup
 
-1. Entrée dans le `MOVE_CLIP_MAP` du personnage (`src/clips_<perso>.mjs`) + sa recette de poses.
-2. Entrée dans les moves du personnage (`src/moves.js`, `src/moves_yu.js` ou `src/moves_aaren.js`).
-3. `npm test` — `tests/clips_3d.test.mjs` refuse un clip partagé ou manquant.
+1. Entrée dans le `MOVE_CLIP_MAP` du perso (`src/characters/<perso>/clips.ts`) + recette de poses.
+2. Entrée dans les moves du perso (`src/characters/<perso>/data.ts`).
+3. `npm test` — `tests/clips_3d.test.ts` refuse un clip partagé ou manquant.
 
 ## Conventions
 
-- Les règles d'animation détaillées (poses asymétriques Blender, anticipation/smear/follow-through,
-  squash & stretch, after-images, hitstop, `spriteTimeline`) sont dans **`GEMINI.md`** : les
-  respecter pour tout travail sur le rendu ou les clips.
-- Toute nouvelle suite `tests/*.test.{js,mjs}` doit être ajoutée au script `test` de
-  `package.json`. Plusieurs tests lisent les sources avec `fs.readFileSync` (pas d'import réel
-  des modules Three) : les assertions portent souvent sur le texte du fichier.
-- `tests/headless_debug.js` et `tests/sim_yu_combat.js` sont des harnais manuels
-  (`node tests/<fichier>`), pas des suites : ne pas les brancher dans `npm test`.
-- Ne pas ajouter de dépendance runtime ; garder `tools/signaling_server.js` sans dépendance.
-
-## État courant (à vérifier avec `git status`)
-
-Refactorisation en cours et non commitée : les clips de combat ont été extraits de
-`vrm_stage.mjs` vers `clips_kit.mjs` + `clips_<perso>.mjs`. Ces 4 modules et
-`tests/clips_3d.test.mjs` sont encore **non suivis par git** : les committer avant toute
-opération de nettoyage (`git clean`, clone), sinon le jeu ne démarre plus.
+- Les règles d'animation (poses asymétriques, anticipation/smear/follow-through, squash & stretch,
+  after-images, hitstop) sont dans **`GEMINI.md`** : les respecter pour tout travail sur le rendu.
+- TypeScript **strict** (`noUnusedLocals`, `noUnusedParameters`) : `npm run build` fait `tsc --noEmit`.
+- `tests/` est exclu du `tsconfig.json` (build) mais inclus dans `vitest.config.ts`.
+- Ne pas ajouter de dépendance runtime ; `tools/signaling_server.js` reste zéro dépendance.
+- Les assets runtime vont dans `public/assets/` ; les sources brutes dans `assets_src/` (hors `public/`).

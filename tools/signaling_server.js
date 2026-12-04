@@ -17,12 +17,16 @@
  *   POST /api/signal/send     { roomCode, peerId, type, payload } -> { ok }
  */
 
-const http = require('node:http');
-const fs = require('node:fs');
-const path = require('node:path');
-const crypto = require('node:crypto');
-const os = require('node:os');
-const zlib = require('node:zlib');
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import os from 'node:os';
+import zlib from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -450,7 +454,8 @@ function getLanIPv4s() {
   return ips;
 }
 
-if (require.main === module) {
+const isDirectEntry = Boolean(process.argv[1]) && path.resolve(process.argv[1]) === __filename;
+if (isDirectEntry) {
   const argv = process.argv.slice(2);
   const port = parsePort(argv);
   const host = parseHost(argv);
@@ -467,4 +472,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createServer };
+export { createServer };

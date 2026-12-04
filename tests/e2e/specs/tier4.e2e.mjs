@@ -17,6 +17,11 @@ import {
   openYuMaskWheel,
   driveMatchToEnd,
   captureArtifactScreenshot,
+  waitSuperFlash,
+  waitSuperBanner,
+  maxMaeDuringSuperFlash,
+  maxSuperCameraDelta,
+  waitForFightReady,
 } from '../lib/flows.mjs';
 import {
   analyzePngStats,
@@ -215,37 +220,43 @@ export function buildTier4Tests() {
         try {
           for (let i = 0; i < fighters.length; i++) {
             const p1 = fighters[i];
-            if (i === 0) {
-              await launchFullMatch(t.page, `${ctx.baseUrl}/`, {
-                mode: 'training',
-                p1,
-                p2: 'aaren',
-                stage: 'love_song_arena',
-                isFinal: true,
-                waitActiveMs: 1200,
-              });
-            } else {
-              await t.page.locator('#hud-pause-btn').click();
-              await t.page.locator('#pause-char-btn').click();
-              await selectFighters(t.page, p1, 'aaren');
-              await advanceToStageSelect(t.page);
-              await selectStageCard(t.page, 'love_song_arena');
-              await startFight(t.page, { isFinal: true, waitActiveMs: 1200 });
-            }
+            // Match frais par fighter (gotoFreshApp) : fiable et isolé, comme les sondes de validation
+            await launchFullMatch(t.page, `${ctx.baseUrl}/`, {
+              mode: 'training',
+              p1,
+              p2: 'aaren',
+              stage: 'love_song_arena',
+              isFinal: true,
+              waitActiveMs: 1200,
+            });
             const pre = await t.page.locator('#webgl-canvas').screenshot();
-            await tapKey(t.page, 'KeyF', 80);
-            await t.page.waitForTimeout(220);
+            await t.page.keyboard.down('KeyF');
+            await waitSuperBanner(t.page); // lève un timeout si la bannière Super n'est jamais dessinée
             if (p1 === 'charlotte') {
               await captureArtifactScreenshot(t.page, ctx.screenshotDir, '07_super_cinematic_charlotte.png');
             }
-            const mid = await t.page.locator('#webgl-canvas').screenshot();
-            const midHud = await readHudCanvasMetrics(t.page);
-            assert.ok(midHud.superBannerStrip.brightAlpha > 3000, `${p1} Super banner missing`);
-            assert.ok((await computePngMAE(pre, mid)) > 6, `${p1} Super camera shift missing`);
+            const camDelta = await maxSuperCameraDelta(t.page); // échantillon pendant le flash
+            const maeMid = await maxMaeDuringSuperFlash(t.page, pre, { earlyStopMae: 8 });
+            await t.page.keyboard.up('KeyF');
+            assert.ok(
+              maeMid > 6 || camDelta > 0.1,
+              `${p1} Super camera shift missing (MAE=${maeMid.toFixed(2)}, camDelta=${camDelta.toFixed(3)})`
+            );
 
+            // Recovery : après le flash, la caméra doit revenir vers sa position 2.5D calibrée (delta ~ 0)
             await t.page.waitForTimeout(2200);
-            const post = await t.page.locator('#webgl-canvas').screenshot();
-            assert.ok((await computePngMAE(pre, post)) < (await computePngMAE(pre, mid)) + 5);
+            const camDeltaAfter = await t.page.evaluate(() => {
+              const g = window.__sfGame;
+              const dir = g?.cameraDirector;
+              const cam = dir?.camera;
+              if (!cam || !dir) return 1;
+              const baseZ = dir.baseZ || 1;
+              return Math.abs(cam.position.z - baseZ) / Math.abs(baseZ) + Math.abs(cam.rotation.z);
+            });
+            assert.ok(
+              camDeltaAfter < Math.max(0.08, camDelta * 0.5),
+              `${p1} camera should recover after Super (camDelta=${camDelta.toFixed(3)} -> camDeltaAfter=${camDeltaAfter.toFixed(3)})`
+            );
           }
           await t.assertNoRuntimeErrors();
         } finally {

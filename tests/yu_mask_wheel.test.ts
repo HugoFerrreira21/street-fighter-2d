@@ -1,45 +1,14 @@
 /**
  * Roue radiale 2D des masques de Yu : suite comportementale headless.
  *
- * hud.js est un script navigateur (IIFE attachee a window) : on fournit un
- * window global avec les VRAIES constantes du moteur, puis on enregistre tous
- * les appels Canvas 2D produits par HUD.drawYuMaskWheel sur un contexte
- * fantome — on verifie donc le dessin reel (disque gris, quartiers, survol,
- * masque porte, masque brise), pas seulement le texte de la source.
- *
- * Porté de tests/yu_mask_wheel.test.mjs (node:test) vers Vitest.
+ * On importe la VRAIE fonction drawYuMaskWheel de src/render/hud_overlay.ts et
+ * on enregistre tous les appels Canvas 2D produits sur un contexte fantome — on
+ * verifie donc le dessin reel (disque gris, quartiers, survol, masque porte,
+ * masque brise), pas seulement le texte de la source.
  */
 import { describe, it, expect } from 'vitest';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const ROOT = path.resolve(__dirname, '..');
-
-/** Charge un module UMD CommonJS legacy (src/*.js) comme le faisait require(). */
-const cjsCache = new Map<string, any>();
-function loadCjs(file: string): any {
-  const resolved = fs.existsSync(file) && fs.statSync(file).isFile() ? file : `${file}.js`;
-  if (cjsCache.has(resolved)) return cjsCache.get(resolved);
-  const code = fs.readFileSync(resolved, 'utf8');
-  const mod: any = { exports: {} };
-  cjsCache.set(resolved, mod.exports);
-  const req = (p: string) => loadCjs(path.resolve(path.dirname(resolved), p));
-  new Function('module', 'exports', 'require', code)(mod, mod.exports, req);
-  cjsCache.set(resolved, mod.exports);
-  return mod.exports;
-}
-
-const C = loadCjs(path.join(ROOT, 'src', 'constants'));
-
-// hud.js s'attache a window.SF (IIFE navigateur) : window doit exister AVANT
-const g = globalThis as any;
-g.window = g.window || {};
-g.window.SF = g.window.SF || { CONSTANTS: C };
-new Function(fs.readFileSync(path.join(ROOT, 'src', 'hud.js'), 'utf8'))();
-const HUD = g.window.SF.HUD;
+import { CONSTANTS as C } from '../src/core/constants';
+import { drawYuMaskWheel } from '../src/render/hud_overlay';
 
 const R = 62;
 const ICON_R = R * 0.62;
@@ -83,26 +52,26 @@ function yuFighter(over: any = {}) {
     ...over,
   };
 }
-const ryuFighter = () => ({ id: 'p2', charId: 'ryu', x: 700, y: C.GROUND_Y, state: 'IDLE' });
+const otherFighter = () => ({ id: 'p2', charId: 'sonya', x: 700, y: C.GROUND_Y, state: 'IDLE' });
 
-describe('Yu — Roue 2D des masques (HUD.drawYuMaskWheel)', () => {
+describe('Yu — Roue 2D des masques (drawYuMaskWheel)', () => {
   it('Roue 2D : disque gris translucide centre sur le buste, uniquement pendant MASK_WHEEL', () => {
     const idle = makeRecordingCtx();
-    HUD.drawYuMaskWheel(idle.ctx, {
+    drawYuMaskWheel(idle.ctx, {
       p1: yuFighter({ state: C.STATE.IDLE }),
-      p2: ryuFighter(),
+      p2: otherFighter(),
     });
     expect(idle.log).toHaveLength(0);
 
     const nonYu = makeRecordingCtx();
-    HUD.drawYuMaskWheel(nonYu.ctx, {
+    drawYuMaskWheel(nonYu.ctx, {
       p1: yuFighter({ charId: 'sonya' }),
-      p2: ryuFighter(),
+      p2: otherFighter(),
     });
     expect(nonYu.log).toHaveLength(0);
 
     const { ctx, log } = makeRecordingCtx();
-    HUD.drawYuMaskWheel(ctx, { p1: yuFighter(), p2: ryuFighter() });
+    drawYuMaskWheel(ctx, { p1: yuFighter(), p2: otherFighter() });
     expect(has(log, 'set:fillStyle', 'rgba(55, 65, 81, 0.9)')).toBeTruthy();
     expect(
       log.some(([op, x, y, r]) => op === 'arc' && r === R && x === 480 && y === C.GROUND_Y - 115)
@@ -111,8 +80,8 @@ describe('Yu — Roue 2D des masques (HUD.drawYuMaskWheel)', () => {
 
     // Miroir : la roue de P2 suit aussi son propre buste
     const m = makeRecordingCtx();
-    HUD.drawYuMaskWheel(m.ctx, {
-      p1: ryuFighter(),
+    drawYuMaskWheel(m.ctx, {
+      p1: otherFighter(),
       p2: yuFighter({ id: 'p2', x: 700 }),
     });
     expect(
@@ -122,7 +91,7 @@ describe('Yu — Roue 2D des masques (HUD.drawYuMaskWheel)', () => {
 
   it('Roue 2D : 2 diagonales nettes a 45 et 135 degres (4 quartiers egaux)', () => {
     const { ctx, log } = makeRecordingCtx();
-    HUD.drawYuMaskWheel(ctx, { p1: yuFighter(), p2: ryuFighter() });
+    drawYuMaskWheel(ctx, { p1: yuFighter(), p2: otherFighter() });
 
     const cx = 480;
     const cy = C.GROUND_Y - 115;
@@ -143,7 +112,7 @@ describe('Yu — Roue 2D des masques (HUD.drawYuMaskWheel)', () => {
 
   it('Roue 2D : HAUT = Ours (0), DROITE = Loup (1), BAS = Aigle (2), GAUCHE = Renard (3)', () => {
     const { ctx, log } = makeRecordingCtx();
-    HUD.drawYuMaskWheel(ctx, { p1: yuFighter(), p2: ryuFighter() });
+    drawYuMaskWheel(ctx, { p1: yuFighter(), p2: otherFighter() });
 
     const cx = 480;
     const cy = C.GROUND_Y - 115;
@@ -165,7 +134,7 @@ describe('Yu — Roue 2D des masques (HUD.drawYuMaskWheel)', () => {
 
     // Le quartiers survole est rempli de la teinte du masque + bordure blanche
     const hover = makeRecordingCtx();
-    HUD.drawYuMaskWheel(hover.ctx, { p1: yuFighter({ yuWheelHover: 1 }), p2: ryuFighter() });
+    drawYuMaskWheel(hover.ctx, { p1: yuFighter({ yuWheelHover: 1 }), p2: otherFighter() });
     expect(has(hover.log, 'set:fillStyle', C.YU_MASK_COLORS.wolf)).toBeTruthy();
     expect(
       hover.log.some(
@@ -181,7 +150,7 @@ describe('Yu — Roue 2D des masques (HUD.drawYuMaskWheel)', () => {
 
     // Le masque deja porte est marque d un anneau discret autour de son icone
     const worn = makeRecordingCtx();
-    HUD.drawYuMaskWheel(worn.ctx, { p1: yuFighter({ yuMask: 0 }), p2: ryuFighter() });
+    drawYuMaskWheel(worn.ctx, { p1: yuFighter({ yuMask: 0 }), p2: otherFighter() });
     const topIconX = cx + Math.cos(quarterMid(0)) * ICON_R;
     const topIconY = cy + Math.sin(quarterMid(0)) * ICON_R;
     expect(
@@ -197,9 +166,9 @@ describe('Yu — Roue 2D des masques (HUD.drawYuMaskWheel)', () => {
     const { ctx, log } = makeRecordingCtx();
     const cx = 480;
     const cy = C.GROUND_Y - 115;
-    HUD.drawYuMaskWheel(ctx, {
+    drawYuMaskWheel(ctx, {
       p1: yuFighter({ yuMaskBroken: [false, false, true, false] }),
-      p2: ryuFighter(),
+      p2: otherFighter(),
     });
 
     expect(has(log, 'set:fillStyle', 'rgba(2, 6, 12, 0.55)')).toBeTruthy();

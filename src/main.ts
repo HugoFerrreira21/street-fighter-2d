@@ -2,6 +2,17 @@ import { DEMO_CONFIG } from './core/constants';
 import type { AIDifficulty, FighterId, GameMode, PlayerSlot, QualityPresetId, StageId } from './core/types';
 import { STAGES, STAGE_MAP, resolveStageId } from './stages/stages.data';
 import { GameOrchestrator } from './game';
+import { KeyboardController, formatKeyCode } from './core/input';
+import type { GamepadStatusInfo, KeybindConfig, PlayerKeybinds } from './core/input';
+import { SoundFX } from './core/audio';
+import type { UiClickKind } from './core/audio';
+
+declare global {
+  interface Window {
+    /** Hook de debug / tests E2E : orchestrateur du combat en cours. */
+    __sfGame?: GameOrchestrator | null;
+  }
+}
 
 const SETTINGS_STORAGE_KEY = 'sf_proto_2d_settings_v1';
 
@@ -76,9 +87,23 @@ interface StoredSettings {
   selectedP1?: string;
   selectedP2?: string;
   quality?: QualityPresetId;
-  keybinds?: Record<string, unknown>;
+  keybinds?: Partial<KeybindConfig>;
   [key: string]: unknown;
 }
+
+/** Actions remappables affichees dans la grille du dialogue Parametres. */
+const REMAP_ACTIONS: ReadonlyArray<{ key: keyof PlayerKeybinds; label: string }> = [
+  { key: 'left', label: 'Gauche' },
+  { key: 'right', label: 'Droite' },
+  { key: 'up', label: 'Haut / Viser' },
+  { key: 'down', label: 'Bas / Accroupi' },
+  { key: 'jump', label: 'Saut' },
+  { key: 'dodge', label: 'Roulade / Air Dodge' },
+  { key: 'light', label: 'Normal Léger' },
+  { key: 'heavy', label: 'Normal Lourd' },
+  { key: 'special', label: 'Spécial' },
+  { key: 'super', label: 'Super Art' },
+];
 
 function isValidFighterId(id: unknown): id is FighterId {
   return typeof id === 'string' && (DEMO_CONFIG.roster as readonly string[]).includes(id);
@@ -140,7 +165,29 @@ function installDialogLightDismissFallback(): void {
   }
 }
 
+/** Met a jour la pilule de chargement 3D (#vrm-loading) depuis la progression du MultiVRMStage. */
+function updateVrmLoadingPill(p: { pct: number; label: string; done: boolean; failed: boolean }): void {
+  const pill = document.getElementById('vrm-loading');
+  if (!pill) return;
+  if (p.done || p.failed) {
+    pill.hidden = true;
+    return;
+  }
+  pill.hidden = false;
+  const fill = document.getElementById('vrm-loading-fill');
+  if (fill) (fill as HTMLElement).style.width = `${p.pct}%`;
+  const pct = document.getElementById('vrm-loading-pct');
+  if (pct) pct.textContent = `${p.pct}%`;
+  const label = document.getElementById('vrm-loading-label');
+  if (label) label.textContent = p.label;
+}
+
 function bootstrap(): void {
+  // Bouton "Réessayer" de l'overlay d'erreur WebGL2 (câblé avant le early-return WebGL).
+  document.getElementById('webgl-retry-btn')?.addEventListener('click', () => {
+    window.location.reload();
+  });
+
   const webglErrorOverlay = document.getElementById('webgl-error-overlay');
   const webglCanvas = document.getElementById('webgl-canvas') as HTMLCanvasElement | null;
   const hudCanvas = document.getElementById('hud-canvas') as HTMLCanvasElement | null;
@@ -152,6 +199,9 @@ function bootstrap(): void {
     }
     return;
   }
+  // Alias non-null après le garde-fou WebGL2 (utilisables dans les fonctions déclarées)
+  const glCanvas: HTMLCanvasElement = webglCanvas;
+  const hudCv: HTMLCanvasElement = hudCanvas;
 
   // Online UI gating
   const homeOnlineBtn = document.getElementById('home-online-btn');
@@ -170,11 +220,28 @@ function bootstrap(): void {
       : 'normal';
   let quality: QualityPresetId = isValidQualityPreset(stored.quality) ? stored.quality : 'moyen';
   let mode: GameMode = 'pve';
+  let showDebug = typeof stored.showDebug === 'boolean' ? stored.showDebug : false;
+
+  // Audio & clavier partagés entre l'UI (menus) et le combat (injectés dans GameOrchestrator),
+  // comme dans l'ancien main.js : un seul SoundFX / un seul KeyboardController.
+  const audio = new SoundFX();
+  const input = new KeyboardController();
+  if (typeof stored.sfxVolume === 'number') audio.setSfxVolume(stored.sfxVolume);
+  if (typeof stored.musicLevel === 'number') audio.setMusicVolume(stored.musicLevel);
+  if (typeof stored.muted === 'boolean') audio.setMuted(stored.muted);
+  if (typeof stored.musicMuted === 'boolean') audio.setMusicMuted(stored.musicMuted);
+  if (stored.keybinds) input.setAllKeybinds(stored.keybinds);
 
   function persistSettings(): void {
     const latest = loadStoredSettings();
     saveStoredSettings({
       ...latest,
+      muted: audio.muted,
+      musicMuted: audio.musicMuted,
+      sfxVolume: audio.sfxVolume,
+      musicLevel: audio.musicLevel,
+      showDebug,
+      keybinds: input.getKeybinds(),
       difficulty,
       quality,
       selectedP1,
@@ -183,7 +250,7 @@ function bootstrap(): void {
     });
   }
 
-  // Persist migrated defaults if legacy values ('ryu', old stage IDs) were present
+  // Persist migrated defaults if legacy values (old char IDs, old stage IDs) were present
   persistSettings();
 
   // DOM references
@@ -213,11 +280,45 @@ function bootstrap(): void {
   const stageHeroName = document.getElementById('stage-hero-name');
   const stageHeroSub = document.getElementById('stage-hero-sub');
 
+  // Boutons HUD flottant & pause
+  const hudMuteBtn = document.getElementById('hud-mute-btn');
+  const hudMusicBtn = document.getElementById('hud-music-btn');
+  const pauseRestartBtn = document.getElementById('pause-restart-btn');
+
+  // Barre d'outils entraînement
+  const trainDummySelect = document.getElementById('train-dummy-select') as HTMLSelectElement | null;
+  const trainRegenBtn = document.getElementById('train-regen-btn');
+  const trainMeterBtn = document.getElementById('train-meter-btn');
+  const trainFrameDataBtn = document.getElementById('train-framedata-btn');
+  const trainInputsBtn = document.getElementById('train-inputs-btn');
+  const trainResetBtn = document.getElementById('train-reset-btn');
+
+  // Dialogue Paramètres : audio, debug, plein écran, remapping, manettes
+  const setMuteBtn = document.getElementById('set-mute-btn');
+  const setMusicBtn = document.getElementById('set-music-btn');
+  const setSfxVol = document.getElementById('set-sfx-vol') as HTMLInputElement | null;
+  const setSfxVolVal = document.getElementById('set-sfx-vol-val');
+  const setMusicVol = document.getElementById('set-music-vol') as HTMLInputElement | null;
+  const setMusicVolVal = document.getElementById('set-music-vol-val');
+  const setDebugBtn = document.getElementById('set-debug-btn');
+  const setFullscreenBtn = document.getElementById('set-fullscreen-btn');
+  const remapTabP1 = document.getElementById('remap-tab-p1');
+  const remapTabP2 = document.getElementById('remap-tab-p2');
+  const remapGrid = document.getElementById('remap-grid');
+  const remapHint = document.getElementById('remap-hint');
+  const remapResetBtn = document.getElementById('remap-reset-btn');
+
+  // Badges manettes (accueil + HUD combat + statut dans les paramètres)
+  const gpBadgesHome = document.getElementById('gamepad-badges-home');
+  const gpBadgesFight = document.getElementById('gamepad-badges-fight');
+  const settingsGpStatus = document.getElementById('settings-gp-status');
+
   if (qualitySelect) {
     qualitySelect.value = quality;
     qualitySelect.addEventListener('change', () => {
       if (isValidQualityPreset(qualitySelect.value)) {
         quality = qualitySelect.value;
+        game?.setQuality(quality); // applique a chaud si un combat tourne
         persistSettings();
       }
     });
@@ -248,12 +349,25 @@ function bootstrap(): void {
   }
   applyStageVisuals(selectedStageId);
 
+  let currentScreen: 'home' | 'char' | 'stage' | 'fight' = 'home';
+
   function showScreen(target: 'home' | 'char' | 'stage' | 'fight'): void {
+    currentScreen = target;
     if (screenHome) screenHome.hidden = target !== 'home';
     if (screenChar) screenChar.hidden = target !== 'char';
     if (screenStage) screenStage.hidden = target !== 'stage';
     if (fightHudBar) fightHudBar.hidden = target !== 'fight';
     if (trainingToolbar) trainingToolbar.hidden = !(target === 'fight' && mode === 'training');
+    // Mode menu du clavier/manette : la navigation directionnelle n'agit que hors combat
+    input.menuMode = target !== 'fight' || Boolean(settingsModal?.open || pauseModal?.open);
+    if (target === 'fight') syncTrainingToolbar();
+  }
+
+  function getActiveScreenEl(): HTMLElement | null {
+    if (currentScreen === 'home') return screenHome;
+    if (currentScreen === 'char') return screenChar;
+    if (currentScreen === 'stage') return screenStage;
+    return null;
   }
 
   // Roster DOM
@@ -387,6 +501,195 @@ function bootstrap(): void {
   }
   renderStageSelect();
 
+  // ── Paramètres : synchro UI, bascules audio/debug/pause ──────────────────
+
+  function playUiSfx(kind: UiClickKind): void {
+    audio.playUiClick(kind);
+  }
+
+  function isMatchEndActive(): boolean {
+    const overlay = document.getElementById('match-end-overlay');
+    return currentScreen === 'fight' && Boolean(overlay && !overlay.hidden);
+  }
+
+  /** Recopie l'état audio/debug/plein écran vers les boutons du HUD et du dialogue. */
+  function syncSettingsUI(): void {
+    const soundOn = !audio.muted;
+    const musicOn = !audio.musicMuted;
+    const sfxPct = Math.round(audio.sfxVolume * 100);
+    const musPct = Math.round(audio.musicLevel * 100);
+
+    if (setMuteBtn) {
+      setMuteBtn.setAttribute('aria-pressed', String(soundOn));
+      setMuteBtn.textContent = soundOn ? 'Son : ON' : 'Son : OFF';
+    }
+    if (hudMuteBtn) {
+      hudMuteBtn.setAttribute('aria-pressed', String(soundOn));
+      hudMuteBtn.textContent = soundOn ? '🔊' : '🔇';
+    }
+    if (setSfxVol) setSfxVol.value = String(sfxPct);
+    if (setSfxVolVal) setSfxVolVal.textContent = `${sfxPct}%`;
+
+    if (setMusicBtn) {
+      setMusicBtn.setAttribute('aria-pressed', String(musicOn));
+      setMusicBtn.textContent = musicOn ? 'Musique : ON' : 'Musique : OFF';
+    }
+    if (hudMusicBtn) {
+      hudMusicBtn.setAttribute('aria-pressed', String(musicOn));
+      hudMusicBtn.style.opacity = musicOn ? '1' : '0.45';
+    }
+    if (setMusicVol) setMusicVol.value = String(musPct);
+    if (setMusicVolVal) setMusicVolVal.textContent = `${musPct}%`;
+
+    if (setDebugBtn) {
+      setDebugBtn.setAttribute('aria-pressed', String(showDebug));
+      setDebugBtn.textContent = showDebug ? 'Hitboxes : ON' : 'Hitboxes : OFF';
+    }
+
+    const isFs = Boolean(document.fullscreenElement);
+    if (setFullscreenBtn) {
+      setFullscreenBtn.setAttribute('aria-pressed', String(isFs));
+      setFullscreenBtn.textContent = isFs ? 'Quitter plein écran' : 'Plein écran';
+    }
+
+    input.menuMode = currentScreen !== 'fight' || Boolean(settingsModal?.open || pauseModal?.open);
+  }
+
+  function toggleMute(): void {
+    audio.unlock();
+    audio.toggleMute();
+    persistSettings();
+    syncSettingsUI();
+  }
+
+  function toggleMusic(): void {
+    audio.unlock();
+    audio.toggleMusic();
+    persistSettings();
+    syncSettingsUI();
+  }
+
+  function toggleDebug(): void {
+    showDebug = !showDebug;
+    if (game) game.debugHitboxes = showDebug;
+    persistSettings();
+    syncSettingsUI();
+  }
+
+  function togglePause(): void {
+    if (currentScreen !== 'fight' || isMatchEndActive()) return;
+    if (settingsModal?.open) return;
+    if (pauseModal?.open) {
+      pauseModal.close();
+      game?.setPaused(false);
+    } else {
+      game?.setPaused(true);
+      pauseModal?.showModal();
+    }
+  }
+
+  // ── Badges manettes (accueil, HUD combat, statut dans les paramètres) ──
+
+  function renderGamepadBadges(info?: GamepadStatusInfo): void {
+    const gp = info ?? input.getConnectedGamepads();
+    for (const container of [gpBadgesHome, gpBadgesFight]) {
+      if (!container) continue;
+      container.innerHTML = '';
+      if (gp.p1) {
+        const span = document.createElement('span');
+        span.className = 'gp-badge p1';
+        span.title = gp.p1;
+        span.textContent = '🎮 P1';
+        container.appendChild(span);
+      }
+      if (gp.p2) {
+        const span = document.createElement('span');
+        span.className = 'gp-badge p2';
+        span.title = gp.p2;
+        span.textContent = '🎮 P2';
+        container.appendChild(span);
+      }
+    }
+    if (settingsGpStatus) {
+      if (gp.count === 0) {
+        settingsGpStatus.textContent =
+          'Aucune manette détectée (branchez une manette Xbox/PS et appuyez sur un bouton)';
+      } else {
+        const parts: string[] = [];
+        if (gp.p1) parts.push(`P1: ${gp.p1}`);
+        if (gp.p2) parts.push(`P2: ${gp.p2}`);
+        settingsGpStatus.textContent = `Manettes connectées — ${parts.join(' · ')}`;
+      }
+    }
+  }
+
+  // ── Remapping clavier (onglets P1/P2, capture de touche) ────────────────
+
+  let remapPlayer: 'p1' | 'p2' = 'p1';
+  let pendingRemapAction: keyof PlayerKeybinds | null = null;
+
+  function cancelKeybindCapture(): void {
+    pendingRemapAction = null;
+    input.capturingKeybind = false;
+    if (remapHint) {
+      remapHint.textContent = 'Clique sur une action puis appuie sur la touche souhaitée (Échap pour annuler).';
+    }
+    renderRemapGrid();
+  }
+
+  function renderRemapGrid(): void {
+    if (!remapGrid) return;
+    const binds = input.getKeybinds();
+    const playerBinds = binds[remapPlayer];
+    if (remapTabP1) {
+      remapTabP1.classList.toggle('active', remapPlayer === 'p1');
+      remapTabP1.setAttribute('aria-pressed', String(remapPlayer === 'p1'));
+    }
+    if (remapTabP2) {
+      remapTabP2.classList.toggle('active', remapPlayer === 'p2');
+      remapTabP2.setAttribute('aria-pressed', String(remapPlayer === 'p2'));
+    }
+    remapGrid.innerHTML = '';
+    for (const act of REMAP_ACTIONS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const isCapturing = pendingRemapAction === act.key;
+      btn.className = 'remap-btn' + (isCapturing ? ' capturing' : '');
+      const keyLabel = isCapturing ? 'Appuie...' : formatKeyCode(playerBinds[act.key]);
+      btn.innerHTML = `<span>${act.label}</span><span class="remap-key-pill">${keyLabel}</span>`;
+      btn.addEventListener('click', () => {
+        playUiSfx('select');
+        if (pendingRemapAction === act.key) {
+          cancelKeybindCapture();
+          return;
+        }
+        pendingRemapAction = act.key;
+        input.capturingKeybind = true;
+        if (remapHint) {
+          remapHint.textContent = `Appuie sur une touche clavier pour « ${act.label} » (${remapPlayer.toUpperCase()})… (Échap pour annuler)`;
+        }
+        renderRemapGrid();
+      });
+      remapGrid.appendChild(btn);
+    }
+  }
+
+  // ── Barre d'outils Entraînement (mannequin, options, reset) ─────────────
+
+  function syncTrainingToolbar(): void {
+    const tr = game ? game.training : null;
+    if (trainDummySelect && tr) trainDummySelect.value = tr.dummyMode;
+    const bindToggle = (btn: HTMLElement | null, on: boolean, onLabel: string, offLabel: string): void => {
+      if (!btn) return;
+      btn.setAttribute('aria-pressed', String(on));
+      btn.textContent = on ? onLabel : offLabel;
+    };
+    bindToggle(trainRegenBtn, tr?.autoRegen ?? true, 'Regen PV: ON', 'Regen PV: OFF');
+    bindToggle(trainMeterBtn, tr?.infiniteMeter ?? true, 'Jauge ∞: ON', 'Jauge ∞: OFF');
+    bindToggle(trainFrameDataBtn, tr?.showFrameData ?? true, 'Frame Data: ON', 'Frame Data: OFF');
+    bindToggle(trainInputsBtn, tr?.showInputHistory ?? true, 'Inputs: ON', 'Inputs: OFF');
+  }
+
   // Orchestrateur de combat (branche moteur core + rendu 3D + boucle RAF)
   let game: GameOrchestrator | null = null;
 
@@ -412,8 +715,9 @@ function bootstrap(): void {
   }
 
   function quitFight(): void {
-    game?.stop();
+    game?.dispose(); // libere le contexte WebGL + la scene 3D (evite la fuite de contextes GL)
     game = null;
+    window.__sfGame = null;
     hideMatchEnd();
   }
 
@@ -445,26 +749,46 @@ function bootstrap(): void {
     renderCharSelect();
     showScreen('char');
   });
-  document.getElementById('start-fight-btn')?.addEventListener('click', () => {
+  function startFight(): void {
+    playUiSfx('confirm');
     showScreen('fight');
     hideMatchEnd();
     if (!game) {
       game = new GameOrchestrator({
-        webglCanvas,
-        hudCanvas,
+        webglCanvas: glCanvas,
+        hudCanvas: hudCv,
         mode,
         p1Char: selectedP1,
         p2Char: selectedP2,
         stageId: selectedStageId,
         difficulty,
         quality,
+        input, // instance partagée : le remapping des menus s'applique en combat
+        audio, // instance partagée : les réglages audio des menus s'appliquent en combat
         onMatchEnd: (winner, score) => showMatchEnd(winner, score),
+        onLoadingProgress: updateVrmLoadingPill,
       });
+      game.debugHitboxes = showDebug;
+      window.__sfGame = game;
     }
     game.start();
+    syncTrainingToolbar();
+  }
+
+  document.getElementById('start-fight-btn')?.addEventListener('click', (e) => {
+    startFight();
+    (e.currentTarget as HTMLElement).blur();
   });
 
-  const openSettings = () => settingsModal?.showModal();
+  const openSettings = (): void => {
+    audio.unlock();
+    playUiSfx('select');
+    cancelKeybindCapture();
+    renderGamepadBadges();
+    renderRemapGrid();
+    syncSettingsUI();
+    if (settingsModal && !settingsModal.open) settingsModal.showModal();
+  };
   document.getElementById('home-settings-btn')?.addEventListener('click', openSettings);
   document.getElementById('char-settings-btn')?.addEventListener('click', openSettings);
   document.getElementById('stage-settings-btn')?.addEventListener('click', openSettings);
@@ -474,13 +798,35 @@ function bootstrap(): void {
     openSettings();
   });
 
+  // Échap pendant la capture de touche annule la capture sans fermer le dialogue
+  settingsModal?.addEventListener('cancel', (e) => {
+    if (pendingRemapAction) {
+      e.preventDefault();
+      cancelKeybindCapture();
+    }
+  });
+  settingsModal?.addEventListener('close', () => {
+    cancelKeybindCapture();
+    syncSettingsUI();
+  });
+
+  // Fermeture du dialogue pause (Échap / ✕) = reprise du combat
+  pauseModal?.addEventListener('close', () => {
+    game?.setPaused(false);
+    syncSettingsUI();
+  });
+
   document.getElementById('hud-pause-btn')?.addEventListener('click', () => {
-    game?.setPaused(true);
-    pauseModal?.showModal();
+    togglePause();
   });
   document.getElementById('pause-resume-btn')?.addEventListener('click', () => {
     pauseModal?.close();
     game?.setPaused(false);
+  });
+  pauseRestartBtn?.addEventListener('click', () => {
+    pauseModal?.close();
+    hideMatchEnd();
+    game?.restart();
   });
   document.getElementById('pause-stage-btn')?.addEventListener('click', () => {
     pauseModal?.close();
@@ -518,6 +864,189 @@ function bootstrap(): void {
     quitFight();
     showScreen('home');
   });
+
+  // ── Boutons audio du HUD flottant ───────────────────────────────────────
+  hudMuteBtn?.addEventListener('click', () => {
+    toggleMute();
+    hudMuteBtn.blur();
+  });
+  hudMusicBtn?.addEventListener('click', () => {
+    toggleMusic();
+    hudMusicBtn.blur();
+  });
+
+  // ── Dialogue Paramètres : audio, debug, plein écran ─────────────────────
+  setMuteBtn?.addEventListener('click', () => toggleMute());
+  setMusicBtn?.addEventListener('click', () => toggleMusic());
+  setDebugBtn?.addEventListener('click', () => toggleDebug());
+
+  setSfxVol?.addEventListener('input', () => {
+    audio.unlock();
+    const val01 = Number(setSfxVol.value) / 100;
+    audio.setSfxVolume(val01);
+    if (setSfxVolVal) setSfxVolVal.textContent = `${Math.round(val01 * 100)}%`;
+    persistSettings();
+  });
+  setSfxVol?.addEventListener('change', () => playUiSfx('confirm'));
+
+  setMusicVol?.addEventListener('input', () => {
+    audio.unlock();
+    const val01 = Number(setMusicVol.value) / 100;
+    audio.setMusicVolume(val01);
+    if (setMusicVolVal) setMusicVolVal.textContent = `${Math.round(val01 * 100)}%`;
+    persistSettings();
+  });
+  setMusicVol?.addEventListener('change', () => playUiSfx('confirm'));
+
+  setFullscreenBtn?.addEventListener('click', async () => {
+    try {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen();
+      } else if (document.fullscreenElement && document.exitFullscreen) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // ignore fullscreen rejection
+    }
+    syncSettingsUI();
+  });
+  document.addEventListener('fullscreenchange', () => syncSettingsUI());
+
+  // ── Remapping : onglets P1/P2 & bouton Défaut ───────────────────────────
+  remapTabP1?.addEventListener('click', () => {
+    playUiSfx('select');
+    remapPlayer = 'p1';
+    cancelKeybindCapture();
+  });
+  remapTabP2?.addEventListener('click', () => {
+    playUiSfx('select');
+    remapPlayer = 'p2';
+    cancelKeybindCapture();
+  });
+  remapResetBtn?.addEventListener('click', () => {
+    playUiSfx('cancel');
+    input.resetKeybinds();
+    persistSettings();
+    cancelKeybindCapture();
+  });
+
+  // ── Barre d'outils Entraînement ─────────────────────────────────────────
+  trainDummySelect?.addEventListener('change', () => {
+    if (game) game.training.setDummyMode(trainDummySelect.value);
+    syncTrainingToolbar();
+    trainDummySelect.blur();
+  });
+  trainRegenBtn?.addEventListener('click', () => {
+    if (game) game.training.autoRegen = !game.training.autoRegen;
+    syncTrainingToolbar();
+    trainRegenBtn.blur();
+  });
+  trainMeterBtn?.addEventListener('click', () => {
+    if (game) game.training.infiniteMeter = !game.training.infiniteMeter;
+    syncTrainingToolbar();
+    trainMeterBtn.blur();
+  });
+  trainFrameDataBtn?.addEventListener('click', () => {
+    if (game) game.training.showFrameData = !game.training.showFrameData;
+    syncTrainingToolbar();
+    trainFrameDataBtn.blur();
+  });
+  trainInputsBtn?.addEventListener('click', () => {
+    if (game) game.training.showInputHistory = !game.training.showInputHistory;
+    syncTrainingToolbar();
+    trainInputsBtn.blur();
+  });
+  trainResetBtn?.addEventListener('click', () => {
+    playUiSfx('select');
+    if (game) game.training.resetPositions(game.fightEngine);
+    syncTrainingToolbar();
+    trainResetBtn.blur();
+  });
+
+  // ── Raccourcis globaux clavier & manette (H debug, M son, P pause, R restart) ──
+  input.onHotkey = (action) => {
+    if (pendingRemapAction) return; // aucun raccourci pendant la capture de touche
+    if (action === 'toggle_debug') toggleDebug();
+    else if (action === 'mute') toggleMute();
+    else if (action === 'pause') togglePause();
+    else if (action === 'restart') {
+      if (currentScreen === 'fight' && !isMatchEndActive()) {
+        hideMatchEnd();
+        game?.restart();
+      }
+    }
+  };
+  input.onGamepadChange = (info) => renderGamepadBadges(info);
+  // Le clavier écoute au niveau window ; la souris/roue sur la zone de combat (.stage-frame)
+  input.attach(document.querySelector('.stage-frame'));
+
+  // ── Clavier : capture remapping + Entrée (avancer) / Échap (retour) ──────
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      // 1. Capture d'une nouvelle touche pendant le remapping
+      if (pendingRemapAction) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.code === 'Escape') {
+          playUiSfx('cancel');
+          cancelKeybindCapture();
+          return;
+        }
+        input.setKeybind(remapPlayer, pendingRemapAction, e.code);
+        persistSettings();
+        playUiSfx('confirm');
+        cancelKeybindCapture();
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName ? target.tagName.toUpperCase() : '';
+      const typing =
+        tag === 'TEXTAREA' || (tag === 'INPUT' && (target as HTMLInputElement).type !== 'range');
+      if (typing) return;
+
+      // 2. Entrée / Échap ne naviguent que hors dialogue (les dialogues ont leur propre gestion)
+      if (settingsModal?.open || pauseModal?.open) return;
+
+      if (e.code === 'Enter') {
+        const active = document.activeElement;
+        if (
+          active instanceof HTMLElement &&
+          active.tagName === 'BUTTON' &&
+          getActiveScreenEl()?.contains(active)
+        ) {
+          return; // Laisse le bouton focalisé recevoir le clic natif Entrée
+        }
+        e.preventDefault();
+        if (currentScreen === 'home') {
+          mode = 'pve';
+          renderCharSelect();
+          showScreen('char');
+        } else if (currentScreen === 'char') {
+          renderStageSelect();
+          showScreen('stage');
+        } else if (currentScreen === 'stage') {
+          startFight();
+        }
+      } else if (e.code === 'Escape') {
+        if (currentScreen === 'char') {
+          e.preventDefault();
+          showScreen('home');
+        } else if (currentScreen === 'stage') {
+          e.preventDefault();
+          renderCharSelect();
+          showScreen('char');
+        }
+      }
+    },
+    true
+  );
+
+  // ── État initial dérivé des réglages restaurés ──────────────────────────
+  renderGamepadBadges();
+  renderRemapGrid();
+  syncSettingsUI();
 }
 
 if (typeof document !== 'undefined') {

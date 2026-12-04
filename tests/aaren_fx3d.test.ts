@@ -6,30 +6,16 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
+import { CONSTANTS } from '../src/core/constants';
+import { ALL_MOVES } from '../src/characters/registry';
+import { AarenFX3DManager, TEMPLATE_NAMES } from '../src/characters/aaren/fx3d';
+
 await MeshoptDecoder.ready;
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
-// ---------------------------------------------------------------------------
-// Modules UMD legacy : evaluation avec `module`/`require` indefinis -> branche
-// globalThis.SF. aaren_fx3d.mjs lit globalThis.SF.MOVES a l'execution.
-// ---------------------------------------------------------------------------
-function loadUmd(rel: string): void {
-  const code = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-  new Function(code)();
-}
-
-loadUmd('src/moves_aaren.js');
-loadUmd('src/constants.js');
-loadUmd('src/moves.js');
-loadUmd('src/characters.js');
-loadUmd('src/engine.js');
-
-const SF = (globalThis as any).SF;
-const C = SF.CONSTANTS;
-const MOVES = SF.MOVES;
-
-const { AarenFX3DManager, TEMPLATE_NAMES } = await import('../src/aaren_fx3d.mjs');
+const C = CONSTANTS;
+const MOVES = ALL_MOVES;
 
 function loadAarenFxGlb(): Promise<any> {
   const buf = fs.readFileSync(path.join(ROOT, 'public/assets/models/aaren_fx.glb'));

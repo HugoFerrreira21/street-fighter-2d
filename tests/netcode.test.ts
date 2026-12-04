@@ -1,42 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import http from 'node:http';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 // @ts-expect-error -- module JS legacy (tools/signaling_server.js) sans declarations TS (allowJs: false)
 import { createServer } from '../tools/signaling_server.js';
-
-// ---------------------------------------------------------------------------
-// Chargement des modules UMD legacy (src/*.js) : equivalent aux require() CJS
-// d'origine. Les imports ESM directs ne fonctionnent pas car les require()
-// internes de ces fichiers UMD ne sont pas resolus par le runner Vitest.
-// ---------------------------------------------------------------------------
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(__dirname, '..');
-
-const legacyCache = new Map<string, any>();
-
-function loadLegacy(rel: string): any {
-  const abs = path.join(ROOT, rel);
-  if (legacyCache.has(abs)) return legacyCache.get(abs);
-  const module = { exports: {} as any };
-  legacyCache.set(abs, module.exports);
-  const localRequire = (p: string): any => {
-    let resolved = path.posix.normalize(path.posix.join(path.posix.dirname(rel), p));
-    if (!resolved.endsWith('.js')) resolved += '.js';
-    return loadLegacy(resolved);
-  };
-  const src = fs.readFileSync(abs, 'utf8');
-  const fn = new Function('module', 'exports', 'require', src);
-  fn(module, module.exports, localRequire);
-  legacyCache.set(abs, module.exports);
-  return module.exports;
-}
-
-const C = loadLegacy('src/constants.js');
-const MOVES = loadLegacy('src/moves.js');
-const { FightEngine, emptyInput } = loadLegacy('src/engine.js');
-const {
+import { CONSTANTS } from '../src/core/constants';
+import { ALL_MOVES } from '../src/characters/registry';
+import { FightEngine, emptyInput } from '../src/core/engine';
+import {
   RollbackSession,
   WebRTCPeerTransport,
   SignalingClient,
@@ -44,8 +13,11 @@ const {
   decodeInput,
   encodeInputPacketBinary,
   decodeInputPacketBinary,
-} = loadLegacy('src/netcode.js');
+} from '../src/core/netcode';
 
+// Modules TypeScript natifs (plus de chargeur UMD/CJS legacy).
+const C = CONSTANTS;
+const MOVES = ALL_MOVES;
 const { PHASE } = C;
 
 function skipIntro(engine: any): void {
@@ -121,8 +93,8 @@ describe('Encodage des inputs & snapshots saveState()/loadState()', () => {
     for (let i = 0; i < 36; i++) {
       engine.step({ right: true }, {});
     }
-    // Now Sonya is free in IDLE inside her Pink Cloud -> trigger Spotlight Grapple while Ryu fires Hadouken
-    engine.step({ up: true, noUpJump: true, special: true }, { special: true });
+    // Now Sonya is free in IDLE inside her Pink Cloud -> trigger Spotlight Grapple while P2 fires a projectile (Boomerang)
+    engine.step({ up: true, noUpJump: true, special: true }, { right: true, special: true });
     for (let i = 0; i < 15; i++) {
       engine.step({}, {});
     }
@@ -130,7 +102,7 @@ describe('Encodage des inputs & snapshots saveState()/loadState()', () => {
     expect(engine.pinkClouds).toHaveLength(1);
     expect(engine.pinkClouds[0].ripples.length).toBeGreaterThan(0); // Le nuage doit contenir des ripples
     expect(engine.projectiles).toHaveLength(1);
-    expect(engine.p1.spotlightAnchor).not.toBeNull(); // spotlightAnchor doit etre actif
+    expect(engine.p1.extra.spotlightAnchor).not.toBeNull(); // spotlightAnchor doit etre actif
     expect(engine.p1.currentMove).not.toBeNull(); // currentMove doit etre actif
 
     const expectedMoveId = engine.p1.currentMove.id;
@@ -511,14 +483,14 @@ describe('Serveur statique : compression gzip/brotli, ETag 304 et Cache-Control'
           req.on('error', reject);
         });
 
-      const jsRes = await getRaw('/src/engine.js', { 'Accept-Encoding': 'br, gzip' });
+      const jsRes = await getRaw('/package.json', { 'Accept-Encoding': 'br, gzip' });
       expect(jsRes.status).toBe(200);
       expect(jsRes.headers['content-encoding']).toBe('br');
       expect(jsRes.headers.etag).toBeTruthy(); // ETag doit etre present
       expect(jsRes.headers['cache-control']).toBe('no-cache');
 
       // Revalidation 304 via If-None-Match
-      const notMod = await getRaw('/src/engine.js', {
+      const notMod = await getRaw('/package.json', {
         'Accept-Encoding': 'br, gzip',
         'If-None-Match': jsRes.headers.etag,
       });
@@ -555,10 +527,10 @@ describe('Rollback projectiles Yu', () => {
     eng.p2.x = 1000;
 
     // Equiper Aigle (2) et tirer fleche guidee (homing), puis Ours (0) pour launcher (groundBurst) et anti-air
-    truth.p1.yuMask = 2;
-    truth.p1.yuMaskTimer = C.YU_MASK_DURATION_FRAMES;
-    eng.p1.yuMask = 2;
-    eng.p1.yuMaskTimer = C.YU_MASK_DURATION_FRAMES;
+    truth.p1.extra.yuMask = 2;
+    truth.p1.extra.yuMaskTimer = C.YU_MASK_DURATION_FRAMES;
+    eng.p1.extra.yuMask = 2;
+    eng.p1.extra.yuMaskTimer = C.YU_MASK_DURATION_FRAMES;
 
     truth.step({ special: true }, {});
     eng.step({ special: true }, {});
@@ -570,10 +542,10 @@ describe('Rollback projectiles Yu', () => {
     expect(eng.projectiles[0].homing && eng.projectiles[0].homing.frames > 0).toBeTruthy(); // homing actif
 
     // Ajouter aussi une fleche Ours au sol + anti-air via masque Ours
-    truth.p1.yuMask = 0;
-    truth.p1.yuMaskTimer = C.YU_MASK_DURATION_FRAMES;
-    eng.p1.yuMask = 0;
-    eng.p1.yuMaskTimer = C.YU_MASK_DURATION_FRAMES;
+    truth.p1.extra.yuMask = 0;
+    truth.p1.extra.yuMaskTimer = C.YU_MASK_DURATION_FRAMES;
+    eng.p1.extra.yuMask = 0;
+    eng.p1.extra.yuMaskTimer = C.YU_MASK_DURATION_FRAMES;
 
     truth.step({ down: true, special: true }, {});
     eng.step({ down: true, special: true }, {});

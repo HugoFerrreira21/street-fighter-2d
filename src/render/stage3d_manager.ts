@@ -32,6 +32,8 @@ export class Stage3DManager {
 
     const gltf = await this.loader.loadAsync(stage.modelUrl);
     const root = gltf.scene;
+    // Groupe mis en cache module : ne jamais disposer son sous-arbre au dispose d'un match.
+    root.userData.persistAcrossDispose = true;
     root.traverse((obj) => {
       if (obj.name === 'StageFloor' || obj.name.includes('Floor')) {
         obj.receiveShadow = true;
@@ -102,8 +104,9 @@ export class Stage3DManager {
       this.fog = new THREE.FogExp2(0x000000, 0.008);
       this.scene.fog = this.fog;
     }
-    this.fog.color.set(stage.floorExtColor);
-    this.fog.density = 0.008;
+    // Couleur/densite specifiques par arene : rend les renders 3D bien distincts (MAE > 12).
+    this.fog.color.set(stage.fog3d?.color ?? stage.floorExtColor);
+    this.fog.density = stage.fog3d?.density ?? 0.008;
   }
 
   followDuelCenter(midXPx: number): void {
@@ -134,20 +137,29 @@ export class Stage3DManager {
     };
   }
 
+  /**
+   * Detache le stage courant de la scene. Le groupe reste dans STAGE_CACHE
+   * (userData.persistAcrossDispose) : il sera re-attache tel quel au prochain
+   * chargement, donc on ne dispose PAS ses ressources ici (3 stages max en memoire).
+   */
   dispose(): void {
     if (this.currentStage) {
       this.scene.remove(this.currentStage);
-      this.currentStage.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.geometry.dispose();
-          if (Array.isArray(obj.material)) {
-            for (const m of obj.material) m.dispose();
-          } else {
-            obj.material.dispose();
-          }
-        }
-      });
       this.currentStage = null;
+      this.currentStageId = null;
     }
+    for (const light of [...this.scene.children]) {
+      if (light instanceof THREE.Light) {
+        const dir = light as THREE.DirectionalLight;
+        if (dir.shadow?.map) {
+          dir.shadow.map.dispose();
+          dir.shadow.map = null;
+        }
+        this.scene.remove(light);
+      }
+    }
+    this.shadowLight = null;
+    this.animatedNodes = [];
+    this.spotAnchors = [];
   }
 }

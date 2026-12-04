@@ -13,6 +13,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "e2e": "node tests/e2e/run_e2e.mjs",
+    "e2e:parallel": "node tests/e2e/run_parallel.mjs",
     "start": "node tools/signaling_server.js",
     "signal": "node tools/signaling_server.js --port 8787",
     "optimize-assets": "node tools/optimize_assets.mjs"

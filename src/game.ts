@@ -40,6 +40,7 @@ import type {
   StageId,
 } from './core/types';
 import { MultiVRMStage } from './render/vrm_stage';
+import type { LoadProgress } from './render/vrm_stage';
 import { HUDOverlay } from './render/hud_overlay';
 import type { HUDDrawEngine, HUDDrawFighter } from './render/hud_overlay';
 import { CameraDirector } from './render/camera_director';
@@ -57,7 +58,19 @@ export interface GameOrchestratorOptions {
   stageId: StageId;
   difficulty: AIDifficulty;
   quality: QualityPresetId;
+  /**
+   * Instance de KeyboardController partagee avec l'UI (remapping, badges manette,
+   * raccourcis globaux). Si absent, l'orchestrateur en cree une et la branche
+   * lui-meme sur le canvas WebGL.
+   */
+  input?: KeyboardController;
+  /**
+   * Instance de SoundFX partagee avec l'UI (reglages audio du menu Parametres).
+   * Si absent, l'orchestrateur en cree une (et la detruit au dispose).
+   */
+  audio?: SoundFX;
   onMatchEnd?: (winner: PlayerSlot | null, score: { p1: number; p2: number }) => void;
+  onLoadingProgress?: (p: LoadProgress) => void;
 }
 
 /** Contrat interne (non exporte) de MultiVRMStage.renderFrame, recupere par introspection. */
@@ -77,9 +90,11 @@ export class GameOrchestrator {
   // ── Moteur (core) ──
   private readonly engine: FightEngine;
   private readonly ai: FighterAI;
-  private readonly input: KeyboardController;
-  private readonly audio: SoundFX;
-  private readonly training: TrainingController;
+  private readonly _input: KeyboardController;
+  private readonly _audio: SoundFX;
+  private readonly _training: TrainingController;
+  private readonly ownsInput: boolean;
+  private readonly ownsAudio: boolean;
 
   // ── Rendu (render) ──
   private readonly vrmStage: MultiVRMStage;
@@ -92,6 +107,7 @@ export class GameOrchestrator {
   private quality: QualityPreset;
   private stageFrame: HTMLElement | null = null;
   private resizeObserver: ResizeObserver | null = null;
+  private _debugHitboxes = false;
 
   // ── Boucle ──
   private rafId: number | null = null;
@@ -100,6 +116,7 @@ export class GameOrchestrator {
   private running = false;
   private paused = false;
   private matchEndShown = false;
+  private disposed = false;
 
   // ── Camera 2.5D (comme renderer.js) ──
   private camX = STAGE_WIDTH / 2;
@@ -116,15 +133,18 @@ export class GameOrchestrator {
   constructor(opts: GameOrchestratorOptions) {
     this.opts = opts;
 
-    // Moteur + entites peripheriques
+    // Moteur + entites peripheriques (input/audio peuvent etre injectes par l'UI)
     this.engine = new FightEngine({ p1Char: opts.p1Char, p2Char: opts.p2Char });
     this.engine.setCharacters(opts.p1Char, opts.p2Char);
     this.ai = new FighterAI('p2', opts.difficulty);
-    this.input = new KeyboardController();
-    this.audio = new SoundFX();
-    this.training = new TrainingController();
+    this.ownsInput = !opts.input;
+    this.ownsAudio = !opts.audio;
+    this._input = opts.input ?? new KeyboardController();
+    this._audio = opts.audio ?? new SoundFX();
+    if (this.ownsInput) this._input.attach(opts.webglCanvas);
+    this._training = new TrainingController();
     if (opts.mode === 'training') {
-      this.training.enter(this.engine);
+      this._training.enter(this.engine);
     }
 
     // Rendu 3D : le MultiVRMStage possede son propre WebGLRenderer/canvas,
@@ -142,6 +162,7 @@ export class GameOrchestrator {
     const stage = STAGE_MAP[opts.stageId] ?? STAGE_MAP.love_song_arena;
     this.vrmStage.setStageLighting(stage.lighting3d);
     this.vrmStage.preloadMatchup(opts.p1Char, opts.p2Char);
+    if (opts.onLoadingProgress) this.vrmStage.onProgress = opts.onLoadingProgress;
 
     // Vues "live" sur le moteur (getters : resetMatch() remplace p1/p2, jamais capture statique)
     this.hudView = this.buildHudView();
@@ -155,7 +176,7 @@ export class GameOrchestrator {
   /** Configure le moteur, charge le stage 3D, precharge les VRM et lance la boucle RAF. */
   start(): void {
     if (this.running) return;
-    this.audio.unlock();
+    this._audio.unlock();
     const stage = STAGE_MAP[this.opts.stageId] ?? STAGE_MAP.love_song_arena;
     void this.stage3d.loadStage(stage, this.quality).catch((err: unknown) => {
       console.warn('Chargement du stage 3D echoue, decor de repli conserve:', err);
@@ -174,7 +195,68 @@ export class GameOrchestrator {
     }
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
-    this.audio.setMusicState(null, true, false);
+    this._audio.setMusicState(null, true, false);
+  }
+
+  /**
+   * Arret + liberation de toutes les ressources (contexte WebGL, scene 3D,
+   * AudioContext) : a appeler au changement de match / retour menu, sinon
+   * chaque combat fuirait un contexte GL (crash navigateur apres ~16 matchs).
+   */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.stop();
+    this.stage3d.dispose();
+    this.vrmStage.onProgress = null;
+    this.vrmStage.dispose();
+    // Les instances injectees par l'UI (menu) restent vivantes apres le combat.
+    if (this.ownsInput) this._input.detach();
+    if (this.ownsAudio) this._audio.destroy();
+  }
+
+  /** Moteur de combat (lecture seule, utile pour les tests E2E via window.__sfGame). */
+  get fightEngine(): FightEngine {
+    return this.engine;
+  }
+
+  /**
+   * Hook de test/debug : avance la simulation de `steps` pas fixes SYNCHRONOUSEMENT
+   * (poll input + engine.step, sans rendu). Permet aux tests E2E headless de progresser
+   * dans le match meme quand le rendu SwiftShader tourne a quelques fps seulement.
+   */
+  debugStep(steps: number): void {
+    if (this.disposed || !this.running) return;
+    this.input.poll();
+    const n = Math.max(0, Math.min(600, Math.floor(steps)));
+    for (let i = 0; i < n; i++) {
+      this.stepSimulation();
+      if (this.engine.phase === CONSTANTS.PHASE.MATCH_END) break;
+    }
+  }
+
+  /** Controleur clavier (partage avec l'UI quand injecte via les options). */
+  get input(): KeyboardController {
+    return this._input;
+  }
+
+  /** Moteur audio SoundFX (partage avec l'UI quand injecte via les options). */
+  get audio(): SoundFX {
+    return this._audio;
+  }
+
+  /** Controleur d'entrainement : mannequin, frame data, options (regen, jauge...). */
+  get training(): TrainingController {
+    return this._training;
+  }
+
+  /** Hitboxes/hurtboxes de debug affichees par-dessus le HUD (raccourci H / bouton Hitboxes). */
+  get debugHitboxes(): boolean {
+    return this._debugHitboxes;
+  }
+
+  set debugHitboxes(v: boolean) {
+    this._debugHitboxes = Boolean(v);
   }
 
   setPaused(paused: boolean): void {
@@ -213,8 +295,8 @@ export class GameOrchestrator {
     this.engine.setCharacters(this.opts.p1Char, this.opts.p2Char);
     this.ai.setDifficulty(this.opts.difficulty);
     if (this.opts.mode === 'training') {
-      this.training.enter(this.engine);
-      this.training.resetPositions(this.engine);
+      this._training.enter(this.engine);
+      this._training.resetPositions(this.engine);
     }
     this.accumulator = 0;
     this.lastTime = 0;
@@ -253,8 +335,11 @@ export class GameOrchestrator {
     renderer.shadowMap.enabled = this.quality.shadowMapType !== 'off';
     if (this.quality.shadowMapType === 'basic') renderer.shadowMap.type = THREE.BasicShadowMap;
     else if (this.quality.shadowMapType === 'pcf') renderer.shadowMap.type = THREE.PCFShadowMap;
-    else if (this.quality.shadowMapType === 'pcfsoft') renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // three r187 a retire PCFSoftShadowMap : 'pcfsoft' retombe sur PCFShadowMap (le plus doux disponible)
+    else if (this.quality.shadowMapType === 'pcfsoft') renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.shadowMap.needsUpdate = true;
+    // Bloom (PostFX) selon le preset : bas = off, moyen/haut = on
+    this.vrmStage.setQualityPreset(this.quality);
   }
 
   private applySize(width: number, height: number): void {
@@ -264,7 +349,8 @@ export class GameOrchestrator {
     this.vrmStage.camera.aspect = aspect;
     this.vrmStage.camera.updateProjectionMatrix();
     // Le canvas est etire en CSS (setSize(..., false)) : le buffer suit la taille reelle.
-    this.vrmStage.renderer?.setSize(width, height, false);
+    // setSize propage aussi au composer post-FX (bloom).
+    this.vrmStage.setSize(width, height);
   }
 
   private observeResize(): void {
@@ -287,19 +373,26 @@ export class GameOrchestrator {
     let events: EngineEvent[];
 
     if (mode === 'training') {
-      p1Input = this.input.getP1Input(true);
-      p2Input = this.training.getDummyInput(this.engine);
+      p1Input = this._input.getP1Input(true);
+      p2Input = this._training.getDummyInput(this.engine);
       events = this.engine.step(p1Input, p2Input);
-      this.training.afterStep(this.engine, p1Input, events);
+      this._training.afterStep(this.engine, p1Input, events);
     } else {
       const vsAi = mode !== 'local2p'; // 'online' non active en demo : repli IA
-      p1Input = this.input.getP1Input(mode === 'pve');
-      p2Input = vsAi ? this.ai.getInput(this.engine) : this.input.getP2Input();
+      p1Input = this._input.getP1Input(mode === 'pve');
+      p2Input = vsAi ? this.ai.getInput(this.engine) : this._input.getP2Input();
       events = this.engine.step(p1Input, p2Input);
     }
 
     this.vrmStage.ingestEvents(events, CONSTANTS);
-    this.audio.playEvents(events);
+    for (const ev of events) {
+      if (ev.type === 'super_flash') {
+        const owner = ev.ownerId as PlayerSlot;
+        const subject = this.vrmStage.actors[owner]?.root ?? null;
+        if (subject) this.cameraDirector.startSuperFlash(subject, this.engine.superFlashFrames);
+      }
+    }
+    this._audio.playEvents(events);
   }
 
   /** Camera 2.5D : midpoint des deux combattants, clampé, lerp + shake (comme renderer.js). */
@@ -335,7 +428,7 @@ export class GameOrchestrator {
     const elapsed = Math.min(0.1, (now - this.lastTime) / 1000);
     this.lastTime = now;
 
-    this.input.poll();
+    this._input.poll();
 
     const simBlocked = this.paused || this.matchEndShown;
     if (!simBlocked) {
@@ -355,10 +448,10 @@ export class GameOrchestrator {
         });
       }
     } else {
-      this.input.wheelSuperPulse = false;
+      this._input.wheelSuperPulse = false;
     }
 
-    this.audio.setMusicState(this.engine, this.matchEndShown, this.paused);
+    this._audio.setMusicState(this.engine, this.matchEndShown, this.paused);
 
     this.updateCamera(elapsed);
     this.stage3d.update(elapsed, now / 1000);
@@ -367,10 +460,25 @@ export class GameOrchestrator {
     const fighterFx: FighterFxMap = { p1: null, p2: null };
     this.vrmStage.renderFrame(this.vrmView, this.paused, this.camState, fighterFx, this.getHitJitter, CONSTANTS);
 
-    // HUD 2D par-dessus
+    // HUD 2D par-dessus. Le canvas overlay est persistant : clearRect obligatoire
+    // a chaque frame, sinon la banniere INTRO reste gravee (artefact plein centre).
+    const hudCtx = this.hud.getContext();
+    if (hudCtx) hudCtx.clearRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
+
+    // Roue des masques de Yu (espace monde, auto-filtree sur l'etat MASK_WHEEL)
+    if (this.opts.p1Char === 'yu' || this.opts.p2Char === 'yu') {
+      this.hud.drawYuMaskWheel(this.hudView);
+    }
     this.hud.drawHUD(STAGE_WIDTH, STAGE_HEIGHT, this.hudView);
+    if (this._debugHitboxes) {
+      this.hud.drawDebugOverlay(this.hudView);
+    }
     if (this.opts.mode === 'training') {
-      this.hud.drawTrainingOverlay(STAGE_WIDTH, STAGE_HEIGHT, this.training.getHudState());
+      this.hud.drawTrainingOverlay(STAGE_WIDTH, STAGE_HEIGHT, this._training.getHudState());
+    }
+    if (this.engine.superFlashFrames > 0) {
+      this.hud.drawSuperFlashBackdrop(STAGE_WIDTH, STAGE_HEIGHT, this.hudView, this.camState);
+      this.hud.drawSuperFlashBanner(STAGE_WIDTH, STAGE_HEIGHT, this.hudView);
     }
     this.hud.drawPhaseBanner(STAGE_WIDTH, STAGE_HEIGHT, this.hudView, this.paused);
 
@@ -384,9 +492,29 @@ export class GameOrchestrator {
     return (Math.random() * 2 - 1) * 3;
   };
 
+  // Cache de proxies fighter : merge extra.* au top level (contrat HUDDrawFighter
+  // et acteurs VRM lisent doubleTimer/yuMask/aarenShieldFrames en top-level).
+  private readonly _fighterViewCache = new WeakMap<object, unknown>();
+
+  private _fighterView<T>(f: T): T {
+    let v = this._fighterViewCache.get(f as object);
+    if (!v) {
+      v = new Proxy(f as object, {
+        get: (target, key) => {
+          const top = (target as Record<string | symbol, unknown>)[key];
+          if (top !== undefined) return top;
+          return (target as { extra?: Record<string | symbol, unknown> }).extra?.[key];
+        },
+      });
+      this._fighterViewCache.set(f as object, v);
+    }
+    return v as T;
+  }
+
   /** Vue HUDDrawEngine "live" sur le FightEngine (ajoute getPushbox absent du moteur TS). */
   private buildHudView(): HUDDrawEngine {
     const engine = this.engine;
+    const self = this;
     return {
       get frame() {
         return engine.frame;
@@ -416,10 +544,10 @@ export class GameOrchestrator {
         return engine.winnerId;
       },
       get p1(): HUDDrawFighter {
-        return engine.p1;
+        return self._fighterView(engine.p1) as HUDDrawFighter;
       },
       get p2(): HUDDrawFighter {
-        return engine.p2;
+        return self._fighterView(engine.p2) as HUDDrawFighter;
       },
       get projectiles() {
         return engine.projectiles;
@@ -450,6 +578,7 @@ export class GameOrchestrator {
    */
   private buildVrmView(): VrmEngineView {
     const engine = this.engine;
+    const self = this;
     const view = {
       get frame() {
         return engine.frame;
@@ -461,10 +590,10 @@ export class GameOrchestrator {
         return engine.superFlashFrames;
       },
       get p1() {
-        return engine.p1;
+        return self._fighterView(engine.p1);
       },
       get p2() {
-        return engine.p2;
+        return self._fighterView(engine.p2);
       },
       get projectiles() {
         return engine.projectiles;

@@ -3,14 +3,19 @@ import path from 'node:path';
 import os from 'node:os';
 import { chromium } from 'playwright';
 
-const WEBGL2_ON_ARGS = [
-  '--use-gl=angle',
-  '--use-angle=swiftshader',
-  '--enable-webgl',
-  '--enable-unsafe-swiftshader',
-  '--ignore-gpu-blocklist',
-  '--mute-audio',
-];
+// E2E_GPU=1 -> vrai GPU via D3D11 (Intel UHD, etc.) au lieu de SwiftShader (CPU).
+// 5-20x plus rapide en rendu 3D ; utile quand la machine a un GPU integre/disponible.
+const WEBGL2_ON_ARGS =
+  process.env.E2E_GPU === '1'
+    ? ['--use-angle=d3d11', '--enable-webgl', '--ignore-gpu-blocklist', '--mute-audio']
+    : [
+        '--use-gl=angle',
+        '--use-angle=swiftshader',
+        '--enable-webgl',
+        '--enable-unsafe-swiftshader',
+        '--ignore-gpu-blocklist',
+        '--mute-audio',
+      ];
 
 const WEBGL2_OFF_ARGS = ['--disable-webgl', '--disable-webgl2', '--mute-audio'];
 
@@ -98,7 +103,11 @@ export async function openTrackedPage(
   });
 
   page.on('requestfailed', (req) => {
-    failedRequests.push(`${req.method()} ${req.url()} -> ${req.failure()?.errorText || 'failed'}`);
+    const errText = req.failure()?.errorText || 'failed';
+    // Un reload (ex: bouton retry WebGL) annule la navigation en cours : ERR_ABORTED
+    // sur le document n'est pas une erreur applicative.
+    if (errText.includes('ERR_ABORTED') && req.resourceType() === 'document') return;
+    failedRequests.push(`${req.method()} ${req.url()} -> ${errText}`);
   });
 
   page.on('response', (res) => {

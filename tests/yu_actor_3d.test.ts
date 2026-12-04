@@ -15,38 +15,22 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
+import { CONSTANTS } from '../src/core/constants';
+import { ALL_MOVES, CHARACTER_PLUGINS } from '../src/characters/registry';
+import { FightEngine } from '../src/core/engine';
+import { YuFX3DManager } from '../src/characters/yu/fx3d';
+
 await MeshoptDecoder.ready;
 
-// vrm_stage.mjs expose une instance partagee sur window (script navigateur) : on fournit le global.
+// vrm_stage.ts expose une instance partagee sur window (script navigateur) : on fournit le global.
 (globalThis as any).window = (globalThis as any).window || {};
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
-// ---------------------------------------------------------------------------
-// Modules UMD legacy : evaluation avec `module`/`require` indefinis -> branche
-// globalThis.SF (identique au navigateur, une seule instance par module).
-// ---------------------------------------------------------------------------
-function loadUmd(rel: string): void {
-  const code = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-  new Function(code)();
-}
+const C = CONSTANTS;
+const MOVES = ALL_MOVES;
 
-loadUmd('src/moves_yu.js');
-loadUmd('src/moves_aaren.js');
-loadUmd('src/constants.js');
-loadUmd('src/moves.js');
-loadUmd('src/characters.js');
-loadUmd('src/engine.js');
-
-const SF = (globalThis as any).SF;
-const C = SF.CONSTANTS;
-const MOVES = SF.MOVES;
-const CHARACTERS = SF.CHARACTERS;
-const { FightEngine } = SF.Engine;
-
-const stage = await import('../src/vrm_stage.mjs');
-const { YuFX3DManager } = await import('../src/yu_fx3d.mjs');
-
+const stage = await import('../src/render/vrm_stage');
 const { VRMFighterActor, VRMYuFoxCloneActor, UAL_TO_VRM_BONES, MOVE_MOCAP_MAP } = stage as any;
 
 function loadUalCombat(): Promise<any> {
@@ -249,7 +233,8 @@ describe('VRMFighterActor Yu 3D', () => {
   it('Sans masque : arc et fleche encochee en style neutre, puis retour au masque animal', async () => {
     const actor = await makeActor(new YuFX3DManager(new THREE.Scene()));
     const engine = startFight();
-    expect(engine.p1.yuMask, 'Yu ne porte aucun masque au depart').toBe(-1);
+    // Moteur TS : l'etat par perso de Yu vit dans fighter.extra (plugin yu).
+    expect((engine.p1 as any).extra.yuMask, 'Yu ne porte aucun masque au depart').toBe(-1);
 
     actor.update(engine.p1, engine.p2, engine, fx, 0, 1 / 60, C);
     expect(actor.bowProp.userData.yuMask, 'arc de bois neutre sans masque').toBe('normal');
@@ -386,8 +371,8 @@ describe('VRMFighterActor Yu 3D', () => {
   });
 
   it('Le roster de Yu reste coherent avec le moteur', () => {
-    expect(CHARACTERS.yu.id).toBe('yu');
-    expect(CHARACTERS.yu.maxHealth).toBe(880);
+    expect(CHARACTER_PLUGINS.yu.meta.id).toBe('yu');
+    expect(CHARACTER_PLUGINS.yu.meta.maxHp).toBe(880);
     expect(C.YU_MASKS).toHaveLength(4);
   });
 });

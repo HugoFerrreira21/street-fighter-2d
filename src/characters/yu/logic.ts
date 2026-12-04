@@ -820,6 +820,9 @@ export function onYuStepState(
   ctx: EngineHookContext
 ): boolean {
   if (fighter.state !== STATE.MASK_WHEEL) return false;
+  // Le moteur ne fait pas stateFrame++ quand onStepState retourne true : on le fait ici,
+  // sinon la fermeture auto de la roue (YU_MASK_WHEEL_FRAMES) ne serait jamais atteinte.
+  fighter.stateFrame++;
   const ex = fighter.extra;
   const slots = YU_MASK_WHEEL_SLOTS;
   const holdFrame = YU_MASK_WHEEL_HOLD_FRAME;

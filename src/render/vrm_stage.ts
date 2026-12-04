@@ -3,7 +3,7 @@
  *
  * - Supporte simultanement Sonya (SonyaV2.vrm + SonyaFX3DManager) et Charlotte
  *   (CharlotteV1.vrm + CharlesV1.vrm + CharlotteFX3DManager) dans n'importe quel matchup
- *   (Sonya vs Charlotte, miroir Charlotte vs Charlotte, miroir Sonya vs Sonya, vs Ryu).
+ *   (Sonya vs Charlotte, miroir Charlotte vs Charlotte, miroir Sonya vs Sonya).
  * - Cache les ArrayBuffers par chemin de modele afin que les miroirs ne re-telechargent jamais.
  * - Retargete automatiquement les animations humaines CC0 (Quaternius Universal Animation
  *   Library : ual_standard.gltf) sur les os normalises VRM 1.0 (zero glissement, appuis realistes).
@@ -16,6 +16,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { PostFX } from './post_fx';
+import type { QualityPreset } from './quality';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import type { VRM, VRMHumanBoneName } from '@pixiv/three-vrm';
 import { SonyaFX3DManager } from '../characters/sonya/fx3d';
@@ -103,14 +106,14 @@ interface FighterFxState {
 }
 
 /** Progression de chargement emise vers le HUD. */
-interface LoadProgress {
+export interface LoadProgress {
   pct: number;
   label: string;
   done: boolean;
   failed: boolean;
 }
 
-type ProgressCallback = (p: LoadProgress) => void;
+export type ProgressCallback = (p: LoadProgress) => void;
 
 /** Options de telechargement avec barre de progression. */
 interface ProgressOpts {
@@ -245,7 +248,7 @@ const MODEL_FALLBACK_PATHS: Record<string, string> = {
 };
 
 const ANIM_LIB_PATH = 'assets/animations/ual_combat.glb';
-const ANIM_LIB_FALLBACK_PATH = 'assets/animations/ual_standard.gltf';
+const ANIM_LIB_FALLBACK_PATH = 'assets/animations/ual_combat.glb';
 
 // FX 3D (arc + fleches + masques animaux sculptes dans Blender, un jeu de meshes par masque)
 const YU_BOW_PATH = 'assets/models/yu_bow.glb';
@@ -272,7 +275,7 @@ async function yieldToMain(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-// Sonya, Charlotte et Yu sont rendus en VRM 3D temps reel (Ryu-Proto reste en sprites 2D).
+// Sonya, Charlotte et Yu sont rendus en VRM 3D temps reel (personnage legacy 2D supprimé).
 const SUPPORTED_VRM_CHARS = new Set<string>(['sonya', 'charlotte', 'yu', 'aaren']);
 
 // Correspondance exacte des 52 os humains de ual_standard.gltf (Rigify) vers VRM 1.0 Humanoid
@@ -2711,6 +2714,8 @@ export class MultiVRMStage {
   declare scene: THREE.Scene;
   declare camera: THREE.PerspectiveCamera;
   declare renderer: THREE.WebGLRenderer | null;
+  /** Composer post-FX (bloom) — null si le renderer a echoue. */
+  postfx: PostFX | null = null;
 
   declare keyLight: THREE.DirectionalLight;
   declare ambientLight: THREE.AmbientLight;
@@ -2778,6 +2783,9 @@ export class MultiVRMStage {
       return;
     }
 
+    // Composer post-FX (bloom UnrealBloomPass threshold 0.88) pour le rendu "Vitrine Anime"
+    this.postfx = new PostFX(this.renderer, this.scene, this.camera);
+
     // Eclairage calibre MToon VRM 1.0
     this.keyLight = new THREE.DirectionalLight(0xfffaf5, 0.92);
     this.keyLight.position.set(1.8, 2.8, 3.8);
@@ -2811,7 +2819,7 @@ export class MultiVRMStage {
     this.aarenFxReady = false;
     this.fxReady = false;
 
-    this._lastMatchChars = { p1: 'sonya', p2: 'ryu' };
+    this._lastMatchChars = { p1: 'sonya', p2: 'charlotte' };
     this._lastRenderMs = 0;
 
     this._initAssets();
@@ -2826,6 +2834,85 @@ export class MultiVRMStage {
     if (this._onProgressCallback) {
       this._onProgressCallback({ ...this.loadProgress });
     }
+  }
+
+  /**
+   * Libere toutes les ressources GPU du stage : geometries, materiaux, textures,
+   * puis le contexte WebGL lui-meme (renderer.dispose + forceContextLoss).
+   * A appeler au changement de match / quit (sinon fuite de contextes GL).
+   * Le cache d'ArrayBuffers VRM (_vrmBuffers) est conserve : reutilise au prochain match.
+   */
+  dispose(): void {
+    this._onProgressCallback = null;
+    this._progressListeners = [];
+
+    // Le groupe de stage mis en cache par Stage3DManager (userData.persistAcrossDispose)
+    // est reutilise au match suivant : on ne dispose pas son sous-arbre.
+    const disposeTree = (root: THREE.Object3D): void => {
+      for (const child of [...root.children]) {
+        if ((child as THREE.Object3D & { userData: Record<string, unknown> }).userData?.persistAcrossDispose) {
+          continue;
+        }
+        disposeTree(child);
+      }
+      const mesh = root as THREE.Mesh;
+      if (mesh.geometry) mesh.geometry.dispose();
+      const material = mesh.material as THREE.Material | THREE.Material[] | undefined;
+      if (Array.isArray(material)) {
+        for (const m of material) this._disposeMaterial(m);
+      } else if (material) {
+        this._disposeMaterial(material);
+      }
+    };
+    disposeTree(this.scene);
+    this.scene.clear();
+
+    this.actors = { p1: null, p2: null };
+    this.doubleActors = { p1: null, p2: null };
+    this.yuFoxActors = { p1: null, p2: null };
+    this.actorPool = { p1: {}, p2: {} };
+    this._loadingActorKeys.clear();
+    this._loadingDoubleSlots.clear();
+    this._loadingYuFoxSlots.clear();
+    this.fx3d = null;
+    this.charlotteFx3d = null;
+    this.yuFx3d = null;
+    this.aarenFx3d = null;
+    this.sonyaFxReady = false;
+    this.charlotteFxReady = false;
+    this.yuFxReady = false;
+    this.aarenFxReady = false;
+    this.fxReady = false;
+    this._ualGltf = null;
+    this.ready = false;
+
+    this.postfx?.dispose();
+    this.postfx = null;
+
+    if (this.renderer) {
+      this.renderer.dispose();
+      this.renderer.forceContextLoss();
+      this.renderer.domElement.remove();
+      this.renderer = null;
+    }
+  }
+
+  private _disposeMaterial(material: THREE.Material): void {
+    for (const value of Object.values(material)) {
+      if (value && (value as THREE.Texture).isTexture) (value as THREE.Texture).dispose();
+    }
+    material.dispose();
+  }
+
+  /** Applique un preset qualite au composer post-FX (bloom on/off, force, demi-res). */
+  setQualityPreset(preset: QualityPreset): void {
+    this.postfx?.applyPreset(preset);
+  }
+
+  /** Propage la taille du buffer au renderer ET au composer post-FX. */
+  setSize(width: number, height: number): void {
+    this.renderer?.setSize(width, height, false);
+    this.postfx?.setSize(width, height);
   }
 
   addProgressListener(fn: ProgressCallback): void {
@@ -2962,6 +3049,7 @@ export class MultiVRMStage {
   async _parseVrmFromBuffer(buf: ArrayBuffer): Promise<VRM> {
     await yieldToMain();
     const loader = new GLTFLoader();
+    loader.setMeshoptDecoder(MeshoptDecoder); // VRM .opt.vrm = EXT_meshopt_compression
     loader.register((parser) => new VRMLoaderPlugin(parser));
     const gltf = await loader.parseAsync(buf, 'assets/models/');
     const vrm = gltf.userData.vrm as VRM;
@@ -2977,6 +3065,7 @@ export class MultiVRMStage {
 
   async _initAssets(): Promise<void> {
     const loader = new GLTFLoader();
+    loader.setMeshoptDecoder(MeshoptDecoder); // ual_combat.glb + *_fx.glb sont compresses Meshopt
     loader.register((parser) => new VRMLoaderPlugin(parser));
 
     try {
@@ -3196,7 +3285,7 @@ export class MultiVRMStage {
       } else if (isAarenMove || attackerChar === 'aaren' || ownerChar === 'aaren') {
         aarenEvents.push(ev);
       } else {
-        // Repli generique si un autre personnage (ex: Ryu) declenche un hit/block/super_flash
+        // Repli generique si un autre personnage (ex: perso legacy) declenche un hit/block/super_flash
         // Un seul gestionnaire recoit l'evenement pour eviter tout double-burst
         if (matchChars.p1 === 'sonya' || matchChars.p2 === 'sonya') {
           sonyaEvents.push(ev);
@@ -3589,7 +3678,8 @@ export class MultiVRMStage {
       if (this.aarenFx3d && (anyAaren || hasAarenSpit || this.aarenFx3d.bursts.length > 0)) {
         this.aarenFx3d.update(engine, this.actors, dt, C);
       }
-      this.renderer.render(this.scene, this.camera);
+      if (this.postfx) this.postfx.render();
+      else this.renderer.render(this.scene, this.camera);
     }
 
     return rendered;
@@ -3619,4 +3709,14 @@ declare global {
 
 window.SF = window.SF || {};
 window.SF.VRMStage = MultiVRMStage;
-window.SF.vrmStage = new MultiVRMStage(960, 540);
+// Instance partagee en lazy getter : ne construit aucun WebGLRenderer au chargement
+// du module, sinon le probe WebGL2 de main.ts ne suffit pas a garder l'ecran
+// d'erreur #webgl-error-overlay propre (pas de console.error de Three.js).
+let sharedVRMStage: MultiVRMStage | null = null;
+Object.defineProperty(window.SF, 'vrmStage', {
+  configurable: true,
+  get(): MultiVRMStage {
+    if (!sharedVRMStage) sharedVRMStage = new MultiVRMStage(960, 540);
+    return sharedVRMStage;
+  },
+});

@@ -5,6 +5,9 @@ import {
   launchFullMatch,
   holdKey,
   tapKey,
+  waitSuperFlash,
+  waitSuperBanner,
+  maxMaeDuringSuperFlash,
 } from '../lib/flows.mjs';
 import {
   analyzePngStats,
@@ -93,12 +96,12 @@ export function buildTier3Tests() {
 
         // 6. Super check (Training has infinite meter; PvE/2P test verifies clean input handling or Super if charged)
         if (cfg.doSuper && cfg.mode === 'training') {
-          await tapKey(t.page, 'KeyF', 80);
-          await t.page.waitForTimeout(220);
-          const hudSuper = await readHudCanvasMetrics(t.page);
-          const shotSuper = await t.page.locator('#webgl-canvas').screenshot();
-          assert.ok(hudSuper.superBannerStrip.brightAlpha > 3000, `${cfg.id}: Expected Super Flash banner`);
-          assert.ok((await computePngMAE(shotBefore, shotSuper)) > 6, `${cfg.id}: Expected 3D camera shift on Super`);
+          // Bannière lue in-page (waitSuperBanner jette si absente) + screenshot pendant le flash pour le MAE caméra
+          await t.page.keyboard.down('KeyF');
+          await waitSuperBanner(t.page);
+          const maeSuper = await maxMaeDuringSuperFlash(t.page, shotBefore, { earlyStopMae: 8 });
+          await t.page.keyboard.up('KeyF');
+          assert.ok(maeSuper > 6, `${cfg.id}: Expected 3D camera shift on Super (MAE=${maeSuper.toFixed(2)})`);
         }
 
         // 7. Reload persistence check

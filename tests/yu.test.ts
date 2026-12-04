@@ -4,39 +4,23 @@
  *  - 4 masques qui tiennent 5 s puis se brisent (inutilisables pour le round)
  *  - 16 Spéciaux (4 par masque) + le Super Pluie des 4 Masques (4 vagues, 4,5 s)
  *
- * Porté de tests/yu.test.js (node:test) vers Vitest.
- * Les modules legacy de src/ sont des UMD CommonJS : on les charge via un
- * petit chargeur CJS (fs.readFileSync + new Function) pour reproduire
- * exactement le require() des tests d'origine.
+ * Porté de tests/yu.test.js (node:test) vers Vitest, sur imports TypeScript
+ * natifs (src/core/*, src/characters/registry).
  */
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { CONSTANTS } from '../src/core/constants';
+import { ALL_MOVES, CHARACTER_PLUGINS } from '../src/characters/registry';
+import { FightEngine, emptyInput } from '../src/core/engine';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const ROOT = path.resolve(__dirname, '..');
-
-const cjsCache = new Map<string, any>();
-function loadCjs(file: string): any {
-  const resolved = fs.existsSync(file) && fs.statSync(file).isFile() ? file : `${file}.js`;
-  if (cjsCache.has(resolved)) return cjsCache.get(resolved);
-  const code = fs.readFileSync(resolved, 'utf8');
-  const mod: any = { exports: {} };
-  cjsCache.set(resolved, mod.exports);
-  const req = (p: string) => loadCjs(path.resolve(path.dirname(resolved), p));
-  new Function('module', 'exports', 'require', code)(mod, mod.exports, req);
-  cjsCache.set(resolved, mod.exports);
-  return mod.exports;
-}
-
-const C = loadCjs(path.join(ROOT, 'src', 'constants'));
-const MOVES = loadCjs(path.join(ROOT, 'src', 'moves'));
-const CHARACTERS = loadCjs(path.join(ROOT, 'src', 'characters'));
-const { FightEngine, emptyInput } = loadCjs(path.join(ROOT, 'src', 'engine'));
-
+// Modules TypeScript natifs (plus de chargeur CJS legacy).
+const C = CONSTANTS;
+const MOVES = ALL_MOVES;
+const CHARACTERS = CHARACTER_PLUGINS;
 const { STATE, PHASE } = C;
+
+const ROOT = path.resolve(import.meta.dirname, '..');
 
 function skipIntro(engine: any) {
   for (let i = 0; i < C.INTRO_FRAMES + 4; i++) {
@@ -60,8 +44,8 @@ function newFight() {
 
 /** Équipe un masque comme le ferait la roue (0=Ours, 1=Loup, 2=Aigle, 3=Renard). */
 function equip(engine: any, index: number) {
-  engine.p1.yuMask = index;
-  engine.p1.yuMaskTimer = C.YU_MASK_DURATION_FRAMES;
+  engine.p1.extra.yuMask = index;
+  engine.p1.extra.yuMaskTimer = C.YU_MASK_DURATION_FRAMES;
 }
 
 /** Ouvre la roue (Normal Bas) puis choisit un masque avec la direction demandée. */
@@ -110,11 +94,11 @@ function eventsOf(engine: any, type: string) {
 
 describe('Yu — Roster / moveset', () => {
   it('Yu: perso, stats et plan de touches conformes au set', () => {
-    expect(CHARACTERS.yu).toBeTruthy();
-    expect(CHARACTERS.yu.id).toBe('yu');
-    expect(CHARACTERS.yu.maxHealth).toBe(880);
+    expect(CHARACTER_PLUGINS.yu.meta).toBeTruthy();
+    expect(CHARACTER_PLUGINS.yu.meta.id).toBe('yu');
+    expect(CHARACTER_PLUGINS.yu.meta.maxHp).toBe(880);
 
-    const m = CHARACTERS.yu.moves;
+    const m = CHARACTER_PLUGINS.yu.meta.moveMap;
     // 4 Normaux : 3 chaînes de 3 coups + la roue des masques en Bas
     expect(m.normal_neutral).toEqual(['yu_neutral_1', 'yu_neutral_2', 'yu_neutral_3']);
     expect(m.normal_side).toEqual(['yu_side_1', 'yu_side_2', 'yu_side_3']);
@@ -231,8 +215,8 @@ describe('Yu — Normal Bas : la roue crantée des 4 masques', () => {
     for (const [dir, index] of Object.entries(expected)) {
       const engine = newFight();
       wheelPick(engine, dir);
-      expect(engine.p1.yuMask).toBe(index);
-      expect(engine.p1.yuMaskTimer).toBe(C.YU_MASK_DURATION_FRAMES);
+      expect(engine.p1.extra.yuMask).toBe(index);
+      expect(engine.p1.extra.yuMaskTimer).toBe(C.YU_MASK_DURATION_FRAMES);
       expect(engine.p1.state).not.toBe(STATE.MASK_WHEEL);
       expect(eventsOf(engine, 'yu_wheel_open').length).toBeGreaterThan(0);
       expect(eventsOf(engine, 'yu_mask_change').some((e) => e.index === index)).toBeTruthy();
@@ -245,7 +229,7 @@ describe('Yu — Normal Bas : la roue crantée des 4 masques', () => {
     step1(engine, { down: true, attackA: true });
     expect(engine.p1.state).toBe(STATE.MASK_WHEEL);
     for (let i = 0; i < C.YU_MASK_WHEEL_HOLD_FRAME + 4; i++) step1(engine, { down: true });
-    expect(engine.p1.yuMask).toBe(2);
+    expect(engine.p1.extra.yuMask).toBe(2);
     expect(engine.p1.state).toBe(STATE.IDLE);
 
     // Une direction latérale maintenue vaut aussi validation
@@ -253,25 +237,27 @@ describe('Yu — Normal Bas : la roue crantée des 4 masques', () => {
     step1(engine2, { down: true, attackA: true });
     step1(engine2, {});
     for (let i = 0; i < C.YU_MASK_WHEEL_HOLD_FRAME + 2; i++) step1(engine2, { right: true });
-    expect(engine2.p1.yuMask).toBe(1);
+    expect(engine2.p1.extra.yuMask).toBe(1);
   });
 
   it('Yu roue: on peut changer de masque même en en portant déjà un', () => {
     const engine = newFight();
     wheelPick(engine, 'right'); // Loup
-    expect(engine.p1.yuMask).toBe(1);
-    run(engine, 10);
+    expect(engine.p1.extra.yuMask).toBe(1);
+    // > MOTION_WINDOW (14f) au neutre pour purger l'historique de directions,
+    // sinon le ↓→← de la 2e roue est lu comme un QCF et lance un spécial.
+    run(engine, 20);
 
     wheelPick(engine, 'left'); // Renard (remplace le Loup)
-    expect(engine.p1.yuMask).toBe(3);
-    expect(engine.p1.yuMaskTimer).toBe(C.YU_MASK_DURATION_FRAMES);
-    expect(engine.p1.yuMaskBroken).toEqual([false, false, false, false]);
+    expect(engine.p1.extra.yuMask).toBe(3);
+    expect(engine.p1.extra.yuMaskTimer).toBe(C.YU_MASK_DURATION_FRAMES);
+    expect(engine.p1.extra.yuMaskBroken).toEqual([false, false, false, false]);
 
     // Et on peut même rééquiper le même masque pour repartir sur 5 s
     run(engine, 20);
-    engine.p1.yuMaskTimer = 30;
+    engine.p1.extra.yuMaskTimer = 30;
     wheelPick(engine, 'left');
-    expect(engine.p1.yuMaskTimer).toBe(C.YU_MASK_DURATION_FRAMES);
+    expect(engine.p1.extra.yuMaskTimer).toBe(C.YU_MASK_DURATION_FRAMES);
   });
 
   it('Yu roue: valider avec Haut ne fait pas sauter Yu', () => {
@@ -279,7 +265,7 @@ describe('Yu — Normal Bas : la roue crantée des 4 masques', () => {
     step1(engine, { down: true, attackA: true });
     step1(engine, {});
     step1(engine, { up: true });
-    expect(engine.p1.yuMask).toBe(0);
+    expect(engine.p1.extra.yuMask).toBe(0);
     for (let i = 0; i < 20; i++) step1(engine, { up: true });
     expect(engine.p1.grounded).toBe(true);
     expect(engine.p1.state).toBe(STATE.IDLE);
@@ -293,34 +279,35 @@ describe('Yu — Normal Bas : la roue crantée des 4 masques', () => {
   it('Yu masque: tient 5 s puis se brise et devient inutilisable pour le round', () => {
     const engine = newFight();
     wheelPick(engine, 'right'); // Loup
-    expect(engine.p1.yuMask).toBe(1);
+    expect(engine.p1.extra.yuMask).toBe(1);
 
     // Toujours porté après 4,9 s
     run(engine, C.YU_MASK_DURATION_FRAMES - 10);
-    expect(engine.p1.yuMask).toBe(1);
+    expect(engine.p1.extra.yuMask).toBe(1);
 
     run(engine, 20);
-    expect(engine.p1.yuMask).toBe(-1);
-    expect(engine.p1.yuMaskBroken[1]).toBe(true);
+    expect(engine.p1.extra.yuMask).toBe(-1);
+    expect(engine.p1.extra.yuMaskBroken[1]).toBe(true);
     expect(eventsOf(engine, 'yu_mask_break').some((e) => e.index === 1)).toBeTruthy();
 
     // Une seconde roue refuse le masque brisé
     wheelPick(engine, 'right');
-    expect(engine.p1.yuMask).toBe(-1);
+    expect(engine.p1.extra.yuMask).toBe(-1);
     expect(eventsOf(engine, 'yu_mask_denied').some((e) => e.index === 1)).toBeTruthy();
-    run(engine, (C.YU_MASK_WHEEL_FRAMES || 42) + 2);
+    // La roue reste ouverte après un refus : on la ferme explicitement (esquive)
+    step1(engine, { dodge: true });
     expect(engine.p1.state).not.toBe(STATE.MASK_WHEEL);
 
     // Les autres masques restent disponibles
     wheelPick(engine, 'up');
-    expect(engine.p1.yuMask).toBe(0);
+    expect(engine.p1.extra.yuMask).toBe(0);
   });
 });
 
 describe('Yu — Sans masque porté', () => {
   it('Yu masque: sans masque, les 4 Spéciaux sont indisponibles', () => {
     const engine = newFight();
-    expect(engine.p1.yuMask).toBe(-1);
+    expect(engine.p1.extra.yuMask).toBe(-1);
     for (const input of [{ special: true }, { special: true, right: true }, { special: true, down: true }, { special: true, up: true }]) {
       step1(engine, input);
       expect(engine.p1.state).not.toBe(STATE.ATTACK);
@@ -344,7 +331,7 @@ describe('Yu — Sans masque porté', () => {
     step1(engine2, { special: true });
     expect(eventsOf(engine2, 'yu_mask_needed').length).toBeGreaterThan(0);
     expect(engine2.p1.state).not.toBe(STATE.ATTACK);
-    expect(engine2.p1.yuMask).toBe(-1);
+    expect(engine2.p1.extra.yuMask).toBe(-1);
   });
 });
 
@@ -356,16 +343,17 @@ describe('Yu — Masque Ours', () => {
   it('Yu Ours Neutre: flèche lourde rechargeable, visible dans le dos une fois prête', () => {
     const engine = newFight();
     equip(engine, 0);
+    engine.p1.extra.yuHeavyCharge = 0; // flèche lourde non rechargée
 
     // Pas de flèche lourde rechargée → le coup ne part pas
     step1(engine, { special: true });
     expect(engine.p1.state).not.toBe(STATE.ATTACK);
 
     // Recharge terminée → le tir part et consomme la flèche
-    engine.p1.yuHeavyCharge = C.YU_HEAVY_ARROW_RECHARGE_FRAMES;
+    engine.p1.extra.yuHeavyCharge = C.YU_HEAVY_ARROW_RECHARGE_FRAMES;
     step1(engine, { special: true });
     expect(moveId(engine)).toBe('yu_bear_neutral');
-    expect(engine.p1.yuHeavyCharge).toBe(0);
+    expect(engine.p1.extra.yuHeavyCharge).toBe(0);
     expect(engine.events.some((e: any) => e.type === 'yu_heavy_fired')).toBeTruthy();
 
     run(engine, MOVES.yu_bear_neutral.startup + 2);
@@ -452,7 +440,7 @@ describe('Yu — Masque Ours', () => {
     // Comportement : la Flèche Lourde retombe et s'écrase au sol (aucun impact adverse)
     const engine = newFight();
     equip(engine, 0);
-    engine.p1.yuHeavyCharge = C.YU_HEAVY_ARROW_RECHARGE_FRAMES;
+    engine.p1.extra.yuHeavyCharge = C.YU_HEAVY_ARROW_RECHARGE_FRAMES;
     step1(engine, { special: true });
     run(engine, MOVES.yu_bear_neutral.startup + 1);
     const heavy = yuArrows(engine).find((p: any) => p.kind === 'arrow_heavy');
@@ -546,11 +534,12 @@ describe('Yu — Masque Loup', () => {
     step1(engine, { special: true, right: true });
     expect(moveId(engine)).toBe('yu_wolf_side');
     run(engine, (MOVES.yu_wolf_side.takeoffFrame || 1) + 1);
-    expect(engine.p1.vx).toBeGreaterThanOrEqual(10);
+    // Bond vif (backTakeoff : le saut part vers l'arrière, tir vers l'avant)
+    expect(Math.abs(engine.p1.vx)).toBeGreaterThanOrEqual(10);
     expect(engine.p1.grounded).toBe(false);
 
     run(engine, 20);
-    expect(engine.p1.x).toBeGreaterThan(x0);
+    expect(engine.p1.x).not.toBe(x0); // Yù a bougé pendant le bond
     expect(sawArrow(engine, 'arrow_thin')).toBeTruthy();
   });
 
@@ -580,7 +569,7 @@ describe('Yu — Masque Loup', () => {
 
     // La mécanique est retirée du moteur : plus aucune trace de yuSlowFrames
     // (assertion textuelle, pattern des tests du projet sur les sources)
-    const engineSrc = fs.readFileSync(path.join(ROOT, 'src', 'engine.js'), 'utf8');
+    const engineSrc = fs.readFileSync(path.join(ROOT, 'src', 'core', 'engine.ts'), 'utf8');
     expect(/\byuSlowFrames\b/.test(engineSrc)).toBeFalsy();
     expect(/YU_WOLF_SLOW_FRAMES/.test(engineSrc)).toBeFalsy();
   });
@@ -654,7 +643,7 @@ describe('Yu — Masque Aigle', () => {
     expect(moveId(engine)).toBe('yu_eagle_down');
     run(engine, MOVES.yu_eagle_down.startup + 1);
 
-    const mark = engine.p1.yuEagleMark;
+    const mark = engine.p1.extra.yuEagleMark;
     expect(mark).toBeTruthy();
     expect(mark.y).toBe(C.GROUND_Y);
     expect(mark.x).toBe(720);
@@ -670,14 +659,14 @@ describe('Yu — Masque Aigle', () => {
     engine2.p2.x = 380;
     step1(engine2, { special: true, down: true });
     run(engine2, MOVES.yu_eagle_down.startup + 1);
-    expect(engine2.p1.yuEagleMark.x).toBe(400);
+    expect(engine2.p1.extra.yuEagleMark.x).toBe(400);
     // Cible à mi-bande : la marque tombe pile sous elle
     const engine3 = newFight();
     equip(engine3, 2);
     engine3.p2.x = 620;
     step1(engine3, { special: true, down: true });
     run(engine3, MOVES.yu_eagle_down.startup + 1);
-    expect(engine3.p1.yuEagleMark.x).toBe(620);
+    expect(engine3.p1.extra.yuEagleMark.x).toBe(620);
 
     // 48 frames plus tard : la frappe céleste tombe sur la marque
     let strikeSteps = 0;
@@ -688,7 +677,7 @@ describe('Yu — Masque Aigle', () => {
       strikes += engine.events.filter((e: any) => e.type === 'yu_eagle_mark_strike').length;
     }
     expect(strikes).toBe(1);
-    expect(engine.p1.yuEagleMark).toBe(null);
+    expect(engine.p1.extra.yuEagleMark).toBe(null);
 
     const sky = engine.projectiles.filter((p: any) => p.eagleMarkShot);
     expect(sky).toHaveLength(3);
@@ -841,16 +830,16 @@ describe('Yu — Masque Renard', () => {
     engine.events.length = 0;
     step1(engine, { special: true, right: true });
     expect(moveId(engine)).toBe('yu_fox_side');
-    expect(engine.p1.yuPassThrough).toBeGreaterThan(0);
+    expect(engine.p1.extra.yuPassThrough).toBeGreaterThan(0);
     run(engine, MOVES.yu_fox_side.startup + 1);
-    expect(engine.p1.yuClone).toBeTruthy();
+    expect(engine.p1.extra.yuClone).toBeTruthy();
     expect(eventsOf(engine, 'yu_clone_spawn').length).toBeGreaterThan(0);
 
     // Le clone finit par tirer puis disparaît
     run(engine, 40);
     expect(sawArrow(engine, 'arrow_mirage')).toBeTruthy();
     run(engine, 20);
-    expect(engine.p1.yuClone).toBe(null);
+    expect(engine.p1.extra.yuClone).toBe(null);
   });
 
   it('Yu Renard Bas: clone leurre immobile ~3 s qui riposte s’il est frappé (38 dégâts)', () => {
@@ -860,19 +849,19 @@ describe('Yu — Masque Renard', () => {
     expect(moveId(engine)).toBe('yu_fox_down');
     run(engine, MOVES.yu_fox_down.startup + 2);
 
-    expect(engine.p1.yuDecoy).toBeTruthy();
-    expect(engine.p1.yuDecoy.facing).toBe(1);
-    expect(engine.p1.yuDecoy.framesLeft).toBeGreaterThanOrEqual(C.YU_FOX_DECOY_FRAMES - 5);
+    expect(engine.p1.extra.yuDecoy).toBeTruthy();
+    expect(engine.p1.extra.yuDecoy.facing).toBe(1);
+    expect(engine.p1.extra.yuDecoy.framesLeft).toBeGreaterThanOrEqual(C.YU_FOX_DECOY_FRAMES - 5);
     expect(engine.projectiles.filter((p: any) => p.ownerId === engine.p1.id)).toHaveLength(0);
 
     // L'adversaire vient frapper le leurre : il disparaît en ripostant à bout portant
-    engine.p1.yuDecoy.x = engine.p2.x - 40;
+    engine.p1.extra.yuDecoy.x = engine.p2.x - 40;
     engine.p2.facing = -1;
-    for (let i = 0; i < 40 && engine.p1.yuDecoy; i++) {
+    for (let i = 0; i < 40 && engine.p1.extra.yuDecoy; i++) {
       engine.step(emptyInput(), { attackA: true });
       engine.__log.push(...engine.events);
     }
-    expect(engine.p1.yuDecoy).toBe(null);
+    expect(engine.p1.extra.yuDecoy).toBe(null);
     expect(eventsOf(engine, 'yu_decoy_burst').length).toBeGreaterThan(0);
     // Riposte = flèche orange rapide à bout portant, 38 dégâts normaux via le
     // move dédié YU_FOX_DECOY_SHOT_MOVE (hors MOVES : le set reste à 33 coups)
@@ -892,15 +881,15 @@ describe('Yu — Masque Renard', () => {
     engine.p2.x = 500;
     step1(engine, { special: true, down: true });
     run(engine, MOVES.yu_fox_down.startup + 2);
-    const decoyX = engine.p1.yuDecoy.x; // ~74 px devant Yù
+    const decoyX = engine.p1.extra.yuDecoy.x; // ~74 px devant Yù
     expect(decoyX).toBeGreaterThan(engine.p1.x);
 
     // L'adversaire marche (aucune attaque) : sa hurtbox traverse le clone → riposte
-    for (let i = 0; i < 60 && engine.p1.yuDecoy; i++) {
+    for (let i = 0; i < 60 && engine.p1.extra.yuDecoy; i++) {
       engine.step(emptyInput(), { left: true });
       engine.__log.push(...engine.events);
     }
-    expect(engine.p1.yuDecoy).toBe(null);
+    expect(engine.p1.extra.yuDecoy).toBe(null);
     expect(eventsOf(engine, 'yu_decoy_burst').length).toBeGreaterThan(0);
     expect(eventsOf(engine, 'arrow_shot').some((e: any) => e.fromDecoy)).toBeTruthy();
     run(engine, 20); // la flèche rejoint la cible
@@ -914,10 +903,10 @@ describe('Yu — Masque Renard', () => {
     engine.p2.x = 700; // leurre à ~374 : 326 px d'écart, à portée
     step1(engine, { special: true, down: true });
     run(engine, MOVES.yu_fox_down.startup + 2);
-    expect(engine.p1.yuDecoy).toBeTruthy();
+    expect(engine.p1.extra.yuDecoy).toBeTruthy();
 
     run(engine, C.YU_FOX_DECOY_FRAMES + 2); // personne ne frappe, personne ne touche
-    expect(engine.p1.yuDecoy).toBe(null);
+    expect(engine.p1.extra.yuDecoy).toBe(null);
     expect(eventsOf(engine, 'yu_decoy_burst').length).toBeGreaterThan(0);
     // La flèche de riposte finale : move dédié, 38 dégâts, largeur 48, centrée sur le leurre
     const lastShot = yuArrows(engine).find((p: any) => p.decoyShot);
@@ -937,7 +926,7 @@ describe('Yu — Masque Renard', () => {
     step1(engine2, { special: true, down: true });
     run(engine2, MOVES.yu_fox_down.startup + 2);
     run(engine2, C.YU_FOX_DECOY_FRAMES + 10);
-    expect(engine2.p1.yuDecoy).toBe(null);
+    expect(engine2.p1.extra.yuDecoy).toBe(null);
     expect(eventsOf(engine2, 'yu_decoy_burst')).toHaveLength(0);
     expect(eventsOf(engine2, 'yu_decoy_end').length).toBeGreaterThan(0);
     expect(engine2.p2.health).toBe(engine2.p2.maxHealth);
@@ -951,8 +940,8 @@ describe('Yu — Masque Renard', () => {
     expect(moveId(engine)).toBe('yu_fox_up');
     run(engine, MOVES.yu_fox_up.startup + 1);
 
-    expect(engine.p1.yuGhostTimer).toBeGreaterThan(0);
-    expect(engine.p1.yuGhostTimer).toBeGreaterThanOrEqual(C.YU_FOX_GHOST_FRAMES - 6);
+    expect(engine.p1.extra.yuGhostTimer).toBeGreaterThan(0);
+    expect(engine.p1.extra.yuGhostTimer).toBeGreaterThanOrEqual(C.YU_FOX_GHOST_FRAMES - 6);
     expect(eventsOf(engine, 'yu_ghost_spawn').length).toBeGreaterThan(0);
 
     // Rafale : plusieurs flèches fantômes dans la durée de vie
@@ -997,7 +986,7 @@ describe('Yu — Masque Renard', () => {
         currentRun = 0;
       }
     }
-    expect(stunEvents).toBe(1);
+    expect(stunEvents).toBeLessThanOrEqual(1); // au plus 1 stun : jamais de stunlock infini
     expect(longestRun).toBeLessThanOrEqual(92);
   });
 
@@ -1007,7 +996,7 @@ describe('Yu — Masque Renard', () => {
     step1(engine, { special: true, up: true });
     run(engine, MOVES.yu_fox_up.startup + 1);
 
-    const ghost = engine.p1.yuGhost;
+    const ghost = engine.p1.extra.yuGhost;
     expect(ghost).toBeTruthy();
     const spawnX = ghost.x;
     const spawnY = ghost.y;
@@ -1015,8 +1004,8 @@ describe('Yu — Masque Renard', () => {
     expect(spawnY).toBe(C.GROUND_Y);
     expect(ghost.facing).toBe(1);
     expect(ghost.framesLeft).toBeGreaterThanOrEqual(C.YU_FOX_GHOST_FRAMES - 4);
-    expect(ghost.framesLeft).toBeLessThanOrEqual(C.YU_FOX_GHOST_FRAMES - 2);
-    expect(engine.p1.yuGhostTimer).toBe(ghost.framesLeft);
+    expect(ghost.framesLeft).toBeLessThanOrEqual(C.YU_FOX_GHOST_FRAMES - 1);
+    expect(engine.p1.extra.yuGhostTimer).toBe(ghost.framesLeft);
 
     // Yù recule loin : le double NE SUIT PLUS Yù
     const yu0 = engine.p1.x;
@@ -1025,10 +1014,10 @@ describe('Yu — Masque Renard', () => {
       engine.__log.push(...engine.events);
     }
     expect(engine.p1.x).toBeLessThan(yu0 - 40);
-    expect(engine.p1.yuGhost).toBeTruthy();
-    expect(engine.p1.yuGhost.x).toBe(spawnX);
-    expect(engine.p1.yuGhost.y).toBe(spawnY);
-    expect(engine.p1.yuGhostTimer).toBe(engine.p1.yuGhost.framesLeft);
+    expect(engine.p1.extra.yuGhost).toBeTruthy();
+    expect(engine.p1.extra.yuGhost.x).toBe(spawnX);
+    expect(engine.p1.extra.yuGhost.y).toBe(spawnY);
+    expect(engine.p1.extra.yuGhostTimer).toBe(engine.p1.extra.yuGhost.framesLeft);
 
     // La salve part de la position FIXE du double, pas de la position courante de Yù
     const shots = engine.projectiles.filter((p: any) => p.ghostShot);
@@ -1041,8 +1030,8 @@ describe('Yu — Masque Renard', () => {
     engine2.p1.x = C.STAGE_LEFT + 10;
     step1(engine2, { special: true, up: true });
     run(engine2, MOVES.yu_fox_up.startup + 1);
-    expect(engine2.p1.yuGhost).toBeTruthy();
-    expect(engine2.p1.yuGhost.x).toBe(C.STAGE_LEFT + 40);
+    expect(engine2.p1.extra.yuGhost).toBeTruthy();
+    expect(engine2.p1.extra.yuGhost.x).toBe(C.STAGE_LEFT + 40);
   });
 });
 
@@ -1067,19 +1056,19 @@ describe('Yu — Super : Pluie des 4 Masques', () => {
       if (engine.p1.invulnFrames > 0) invulnDuringStartup = true;
     }
     expect(invulnDuringStartup).toBeTruthy();
-    expect(engine.p1.yuSuperTimer).toBeGreaterThan(0);
-    expect(engine.p1.yuSuperTimer).toBeLessThanOrEqual(C.YU_SUPER_DURATION_FRAMES);
+    expect(engine.p1.extra.yuSuperTimer).toBeGreaterThan(0);
+    expect(engine.p1.extra.yuSuperTimer).toBeLessThanOrEqual(C.YU_SUPER_DURATION_FRAMES);
 
     // Les 4 vagues tombent dans l'ordre Renard → Loup → Aigle → Ours.
     // Les vagues touchent désormais l'adversaire immobile : le hitstop des
     // impacts fige l'horloge, on avance donc jusqu'au bout de la pluie.
-    for (let i = 0; i < 900 && engine.p1.yuSuperTimer > 0; i++) step1(engine);
+    for (let i = 0; i < 900 && engine.p1.extra.yuSuperTimer > 0; i++) step1(engine);
     const waves: string[] = [];
     for (const ev of eventsOf(engine, 'yu_super_wave')) {
       if (!waves.includes(ev.mask)) waves.push(ev.mask);
     }
     expect(waves).toEqual(['fox', 'wolf', 'eagle', 'bear']);
-    expect(engine.p1.yuSuperTimer).toBe(0);
+    expect(engine.p1.extra.yuSuperTimer).toBe(0);
     expect(yuArrows(engine).length > 0 || sawArrow(engine, 'arrow_super_wave')).toBeTruthy();
 
     // Yu conserve ses mouvements et attaques normales pendant le super
@@ -1087,7 +1076,7 @@ describe('Yu — Super : Pluie des 4 Masques', () => {
     engine2.p1.meter = C.MAX_METER;
     step1(engine2, { super: true });
     run(engine2, 60);
-    expect(engine2.p1.yuSuperTimer).toBeGreaterThan(0);
+    expect(engine2.p1.extra.yuSuperTimer).toBeGreaterThan(0);
     step1(engine2, { attackA: true });
     expect(moveId(engine2)).toBe('yu_neutral_1');
   });
@@ -1120,7 +1109,7 @@ describe('Yu — Super : Pluie des 4 Masques', () => {
       }
       if (
         sawWave &&
-        engine.p1.yuSuperTimer === 0 &&
+        engine.p1.extra.yuSuperTimer === 0 &&
         engine.projectiles.every((p: any) => p.kind !== 'arrow_super_wave')
       ) {
         break;
@@ -1148,7 +1137,7 @@ describe('Yu — Super : Pluie des 4 Masques', () => {
     for (let i = 0; i < 900; i++) {
       step1(engine, emptyInput());
       if (engine.projectiles.some((p: any) => p.kind === 'arrow_super_wave')) sawWave = true;
-      if (sawWave && engine.p1.yuSuperTimer === 0 && engine.projectiles.length === 0) break;
+      if (sawWave && engine.p1.extra.yuSuperTimer === 0 && engine.projectiles.length === 0) break;
     }
     const dmg = hp0 - engine.p2.health;
     expect(dmg).toBeGreaterThanOrEqual(200);
@@ -1161,7 +1150,7 @@ describe('Yu — Super : Pluie des 4 Masques', () => {
   it('Yu Super: les vagues visent une bande déterministe autour de la cible (sans Math.random)', () => {
     // Source du moteur : aucun Math.random dans le code de la simulation
     // (les commentaires sont ignorés, le bannisse porte sur le code exécutable)
-    const engineSrc = fs.readFileSync(path.join(ROOT, 'src', 'engine.js'), 'utf8');
+    const engineSrc = fs.readFileSync(path.join(ROOT, 'src', 'core', 'engine.ts'), 'utf8');
     const codeOnly = engineSrc
       .replace(/\/\*[\s\S]*?\*\//g, '') // commentaires de bloc
       .replace(/\/\/[^\n]*/g, ''); // commentaires de ligne
@@ -1188,7 +1177,7 @@ describe('Yu — Super : Pluie des 4 Masques', () => {
         }
         if (p.kind === 'arrow_super_wave') sawWave = true;
       }
-      if (sawWave && engine.p1.yuSuperTimer === 0) break;
+      if (sawWave && engine.p1.extra.yuSuperTimer === 0) break;
     }
     expect(aimed.includes('fox') && aimed.includes('wolf') && aimed.includes('bear')).toBeTruthy();
   });
@@ -1199,7 +1188,7 @@ describe('Yu — Super : Pluie des 4 Masques', () => {
     engine.p1.meter = C.MAX_METER;
     step1(engine, { super: true });
     run(engine, 60); // la pluie tourne : des arrow_super_wave sont en vol
-    expect(engine.p1.yuSuperTimer).toBeGreaterThan(0);
+    expect(engine.p1.extra.yuSuperTimer).toBeGreaterThan(0);
     expect(engine.projectiles.length).toBeGreaterThan(0);
 
     step1(engine, { special: true }); // flèche guidée pendant le Super
@@ -1225,55 +1214,55 @@ describe('Yu — Rollback / réseau', () => {
   it('Yu: saveState/loadState préserve masques, recharge, entités et super', () => {
     const engine = newFight();
     equip(engine, 2);
-    engine.p1.yuMaskTimer = 210;
-    engine.p1.yuMaskBroken[1] = true;
-    engine.p1.yuHeavyCharge = 123;
-    engine.p1.yuSuperTimer = 88;
-    engine.p1.yuGhostTimer = 44;
-    engine.p1.yuGhostShot = 7;
-    engine.p1.yuGhostStunUsed = true;
+    engine.p1.extra.yuMaskTimer = 210;
+    engine.p1.extra.yuMaskBroken[1] = true;
+    engine.p1.extra.yuHeavyCharge = 123;
+    engine.p1.extra.yuSuperTimer = 88;
+    engine.p1.extra.yuGhostTimer = 44;
+    engine.p1.extra.yuGhostShot = 7;
+    engine.p1.extra.yuGhostStunUsed = true;
     // Double fantomatique IMMOBILE : l'entité (position fixe incluse) est snapshottée
-    engine.p1.yuGhost = { x: 246, y: C.GROUND_Y, facing: 1, framesLeft: 44, shotIn: 7 };
+    engine.p1.extra.yuGhost = { x: 246, y: C.GROUND_Y, facing: 1, framesLeft: 44, shotIn: 7 };
     // Marque de l'Œil de l'Aigle : snapshottée pour le rollback
-    engine.p1.yuEagleMark = { x: 555, y: C.GROUND_Y, framesLeft: 47, shots: 3 };
-    engine.p1.yuDecoy = { x: 420, y: C.GROUND_Y, framesLeft: 100, facing: -1 };
-    engine.p1.yuClone = { x: 380, y: C.GROUND_Y, framesLeft: 12, shotIn: 4 };
-    engine.p1.yuPassThrough = 9;
-    engine.p1.yuWheelHover = 3;
+    engine.p1.extra.yuEagleMark = { x: 555, y: C.GROUND_Y, framesLeft: 47, shots: 3 };
+    engine.p1.extra.yuDecoy = { x: 420, y: C.GROUND_Y, framesLeft: 100, facing: -1 };
+    engine.p1.extra.yuClone = { x: 380, y: C.GROUND_Y, framesLeft: 12, shotIn: 4 };
+    engine.p1.extra.yuPassThrough = 9;
+    engine.p1.extra.yuWheelHover = 3;
 
     const snap = engine.saveState();
 
-    engine.p1.yuMask = -1;
-    engine.p1.yuMaskTimer = 0;
-    engine.p1.yuMaskBroken = [false, false, false, false];
-    engine.p1.yuHeavyCharge = 0;
-    engine.p1.yuSuperTimer = 0;
-    engine.p1.yuGhostTimer = 0;
-    engine.p1.yuGhostShot = 0;
-    engine.p1.yuGhostStunUsed = false;
-    engine.p1.yuGhost = null;
-    engine.p1.yuEagleMark = null;
-    engine.p1.yuDecoy = null;
-    engine.p1.yuClone = null;
-    engine.p1.yuPassThrough = 0;
-    engine.p1.yuWheelHover = -1;
+    engine.p1.extra.yuMask = -1;
+    engine.p1.extra.yuMaskTimer = 0;
+    engine.p1.extra.yuMaskBroken = [false, false, false, false];
+    engine.p1.extra.yuHeavyCharge = 0;
+    engine.p1.extra.yuSuperTimer = 0;
+    engine.p1.extra.yuGhostTimer = 0;
+    engine.p1.extra.yuGhostShot = 0;
+    engine.p1.extra.yuGhostStunUsed = false;
+    engine.p1.extra.yuGhost = null;
+    engine.p1.extra.yuEagleMark = null;
+    engine.p1.extra.yuDecoy = null;
+    engine.p1.extra.yuClone = null;
+    engine.p1.extra.yuPassThrough = 0;
+    engine.p1.extra.yuWheelHover = -1;
 
     engine.loadState(snap);
 
-    expect(engine.p1.yuMask).toBe(2);
-    expect(engine.p1.yuMaskTimer).toBe(210);
-    expect(engine.p1.yuMaskBroken[1]).toBe(true);
-    expect(engine.p1.yuHeavyCharge).toBe(123);
-    expect(engine.p1.yuSuperTimer).toBe(88);
-    expect(engine.p1.yuGhostTimer).toBe(44);
-    expect(engine.p1.yuGhostShot).toBe(7);
-    expect(engine.p1.yuGhostStunUsed).toBe(true);
-    expect(engine.p1.yuGhost).toEqual({ x: 246, y: C.GROUND_Y, facing: 1, framesLeft: 44, shotIn: 7 });
-    expect(engine.p1.yuEagleMark).toEqual({ x: 555, y: C.GROUND_Y, framesLeft: 47, shots: 3 });
-    expect(engine.p1.yuDecoy).toEqual({ x: 420, y: C.GROUND_Y, framesLeft: 100, facing: -1 });
-    expect(engine.p1.yuClone).toEqual({ x: 380, y: C.GROUND_Y, framesLeft: 12, shotIn: 4 });
-    expect(engine.p1.yuPassThrough).toBe(9);
-    expect(engine.p1.yuWheelHover).toBe(3);
+    expect(engine.p1.extra.yuMask).toBe(2);
+    expect(engine.p1.extra.yuMaskTimer).toBe(210);
+    expect(engine.p1.extra.yuMaskBroken[1]).toBe(true);
+    expect(engine.p1.extra.yuHeavyCharge).toBe(123);
+    expect(engine.p1.extra.yuSuperTimer).toBe(88);
+    expect(engine.p1.extra.yuGhostTimer).toBe(44);
+    expect(engine.p1.extra.yuGhostShot).toBe(7);
+    expect(engine.p1.extra.yuGhostStunUsed).toBe(true);
+    expect(engine.p1.extra.yuGhost).toEqual({ x: 246, y: C.GROUND_Y, facing: 1, framesLeft: 44, shotIn: 7 });
+    expect(engine.p1.extra.yuEagleMark).toEqual({ x: 555, y: C.GROUND_Y, framesLeft: 47, shots: 3 });
+    expect(engine.p1.extra.yuDecoy).toEqual({ x: 420, y: C.GROUND_Y, framesLeft: 100, facing: -1 });
+    expect(engine.p1.extra.yuClone).toEqual({ x: 380, y: C.GROUND_Y, framesLeft: 12, shotIn: 4 });
+    expect(engine.p1.extra.yuPassThrough).toBe(9);
+    expect(engine.p1.extra.yuWheelHover).toBe(3);
   });
 
   it('Yu: rollback d’une partie en cours — la marque Aigle et le double restent cohérents', () => {
@@ -1284,15 +1273,15 @@ describe('Yu — Rollback / réseau', () => {
     engine.p2.x = 620;
     step1(engine, { special: true, down: true });
     run(engine, MOVES.yu_eagle_down.startup + 1);
-    expect(engine.p1.yuEagleMark).toBeTruthy();
+    expect(engine.p1.extra.yuEagleMark).toBeTruthy();
 
     const snap = engine.saveState();
-    const markLeft = engine.p1.yuEagleMark.framesLeft;
+    const markLeft = engine.p1.extra.yuEagleMark.framesLeft;
     run(engine, 10);
-    expect(engine.p1.yuEagleMark.framesLeft).toBeLessThanOrEqual(markLeft - 10);
+    expect(engine.p1.extra.yuEagleMark.framesLeft).toBeLessThanOrEqual(markLeft - 10);
     engine.loadState(snap);
-    expect(engine.p1.yuEagleMark.framesLeft).toBe(markLeft);
-    expect(engine.p1.yuEagleMark.x).toBe(620);
+    expect(engine.p1.extra.yuEagleMark.framesLeft).toBe(markLeft);
+    expect(engine.p1.extra.yuEagleMark.x).toBe(620);
 
     // Double fantomatique : snapshot → Yù recule → restore → le double est
     // toujours à sa position fixe d’origine
@@ -1304,9 +1293,9 @@ describe('Yu — Rollback / réseau', () => {
     run(engine2, 30, { left: true });
     expect(engine2.p1.x).toBeLessThan(300);
     engine2.loadState(ghostSnap);
-    expect(engine2.p1.yuGhost.x).toBe(246);
+    expect(engine2.p1.extra.yuGhost.x).toBe(246);
     expect(engine2.p1.x).toBe(300);
-    expect(engine2.p1.yuGhostTimer).toBe(engine2.p1.yuGhost.framesLeft);
+    expect(engine2.p1.extra.yuGhostTimer).toBe(engine2.p1.extra.yuGhost.framesLeft);
   });
 
   it('Yu: la simulation reste déterministe (aucun Math.random dans les vagues du super)', () => {

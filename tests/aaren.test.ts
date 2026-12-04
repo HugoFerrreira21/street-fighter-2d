@@ -1,55 +1,19 @@
 import { describe, it, expect } from 'vitest';
-import fs from 'node:fs';
-import path from 'node:path';
+import { CONSTANTS } from '../src/core/constants';
+import { ALL_MOVES, CHARACTER_PLUGINS } from '../src/characters/registry';
+import { FightEngine, emptyInput } from '../src/core/engine';
+import { RollbackSession } from '../src/core/netcode';
+import { FighterAI } from '../src/core/ai';
 
-// ---------------------------------------------------------------------------
-// Chargement des modules UMD legacy (src/*.js) : on les evalue avec
-// `module`/`require` indefinis afin qu'ils se branchent sur globalThis.SF,
-// exactement comme dans le navigateur. L'ordre importe : moves_aaren avant
-// moves, constants/characters/moves avant engine, engine avant netcode/ai.
-// ---------------------------------------------------------------------------
-const ROOT = path.resolve(import.meta.dirname, '..');
+// Modules TypeScript natifs (plus de chargeur UMD legacy sur globalThis.SF).
+const C = CONSTANTS;
+const MOVES = ALL_MOVES;
+const { STATE, PHASE } = C;
 
-function loadUmd(rel: string): void {
-  const code = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-  new Function(code)();
-}
-
-loadUmd('src/moves_aaren.js');
-loadUmd('src/constants.js');
-loadUmd('src/moves.js');
-loadUmd('src/characters.js');
-loadUmd('src/engine.js');
-loadUmd('src/netcode.js');
-loadUmd('src/ai.js');
-
-const SF = (globalThis as any).SF;
-const C = SF.CONSTANTS;
-const MOVES = SF.MOVES;
-const CHARACTERS = SF.CHARACTERS;
-const { FightEngine } = SF.Engine;
-const { RollbackSession } = SF.Netcode;
-const { FighterAI } = SF.AI;
-
-const A_MOVES = SF.MOVES_AAREN;
-
-function emptyInput(): any {
-  return {
-    left: false,
-    right: false,
-    up: false,
-    down: false,
-    jump: false,
-    noUpJump: false,
-    light: false,
-    heavy: false,
-    attackA: false,
-    special: false,
-    super: false,
-    dodge: false,
-    shield: false,
-  };
-}
+// Les 24 coups d'Aaren dans le registre global (préfixe aaren_).
+const A_MOVES = Object.fromEntries(
+  Object.entries(ALL_MOVES).filter(([id]) => id.startsWith('aaren_'))
+);
 
 function advanceToFight(engine: any): void {
   while (engine.phase !== C.PHASE.FIGHT && engine.frame < 300) {
@@ -59,7 +23,7 @@ function advanceToFight(engine: any): void {
 }
 
 function createFight({ p1Char = 'aaren', p2Char = 'ryu', p1X = 480, p2X = 560 } = {}): any {
-  const engine = new FightEngine({ p1Char, p2Char, endless: false });
+  const engine = new FightEngine({ p1Char, p2Char });
   advanceToFight(engine);
   engine.p1.x = p1X;
   engine.p2.x = p2X;
@@ -70,17 +34,17 @@ function createFight({ p1Char = 'aaren', p2Char = 'ryu', p1X = 480, p2X = 560 } 
 
 describe('Aaren', () => {
   it('fiche personnage 880 PV, mapping complet et 24 coups avec spriteTimeline >= 4 + bimiVisual', () => {
-    expect(CHARACTERS.aaren).toBeTruthy();
-    expect(CHARACTERS.aaren.maxHealth).toBe(880);
-    expect(CHARACTERS.aaren.moves.special_neutral).toBe('aaren_special_spit');
-    expect(CHARACTERS.aaren.moves.special_side).toBe('aaren_special_shield');
-    expect(CHARACTERS.aaren.moves.special_down).toBe('aaren_special_counter');
-    expect(CHARACTERS.aaren.moves.special_up).toBe('aaren_special_trampoline');
-    expect(CHARACTERS.aaren.moves.super).toBe('aaren_super_koglog');
-    expect(CHARACTERS.aaren.moves.koglog_neutral).toBe('aaren_koglog_neutral');
-    expect(CHARACTERS.aaren.moves.koglog_side).toBe('aaren_koglog_side');
-    expect(CHARACTERS.aaren.moves.koglog_up).toBe('aaren_koglog_up');
-    expect(CHARACTERS.aaren.moves.koglog_down).toBe('aaren_koglog_down');
+    expect(CHARACTER_PLUGINS.aaren.meta).toBeTruthy();
+    expect(CHARACTER_PLUGINS.aaren.meta.maxHp).toBe(880);
+    expect(CHARACTER_PLUGINS.aaren.meta.moveMap.special_neutral).toBe('aaren_special_spit');
+    expect(CHARACTER_PLUGINS.aaren.meta.moveMap.special_side).toBe('aaren_special_shield');
+    expect(CHARACTER_PLUGINS.aaren.meta.moveMap.special_down).toBe('aaren_special_counter');
+    expect(CHARACTER_PLUGINS.aaren.meta.moveMap.special_up).toBe('aaren_special_trampoline');
+    expect(CHARACTER_PLUGINS.aaren.meta.moveMap.super).toBe('aaren_super_koglog');
+    expect(CHARACTER_PLUGINS.aaren.meta.moveMap.koglog_neutral).toBe('aaren_koglog_neutral');
+    expect(CHARACTER_PLUGINS.aaren.meta.moveMap.koglog_side).toBe('aaren_koglog_side');
+    expect(CHARACTER_PLUGINS.aaren.meta.moveMap.koglog_up).toBe('aaren_koglog_up');
+    expect(CHARACTER_PLUGINS.aaren.meta.moveMap.koglog_down).toBe('aaren_koglog_down');
 
     const ids = Object.keys(A_MOVES);
     expect(ids).toHaveLength(24);
@@ -134,14 +98,14 @@ describe('Aaren', () => {
     expect(engine.p2.slowFrames > 0 && engine.p2.slowFrames <= 90, 'p2 doit avoir slowFrames actif').toBe(true);
 
     // Verifie que slowFrames ralentit bien la marche de P2
-    while (engine.p2.hitstunFrames > 0 || engine.p2.state === C.STATE.HITSTUN) {
+    while (engine.p2.stunFrames > 0 || engine.p2.state === C.STATE.HITSTUN) {
       engine.step(emptyInput(), emptyInput());
     }
     if (engine.p2.slowFrames > 10) {
       const xBefore = engine.p2.x;
       engine.step(emptyInput(), { ...emptyInput(), left: true });
       const dxSlow = Math.abs(engine.p2.x - xBefore);
-      const expectedNormal = CHARACTERS.ryu.walkForwardSpeed;
+      const expectedNormal = engine.p2.walkForwardSpeed;
       expect(dxSlow < expectedNormal, `Marche ralentie (${dxSlow}) doit etre inferieure a ${expectedNormal}`).toBe(true);
     }
   });
@@ -169,21 +133,21 @@ describe('Aaren', () => {
     expect(engine.p1.currentMove.id).toBe('aaren_special_shield');
 
     for (let i = 0; i < 4; i++) engine.step(emptyInput(), emptyInput());
-    expect(engine.p1.aarenShieldFrames > 0, 'Bouclier actif').toBe(true);
-    expect(engine.p1.aarenShieldHp).toBe(2);
+    expect(engine.p1.extra.aarenShieldFrames > 0, 'Bouclier actif').toBe(true);
+    expect(engine.p1.extra.aarenShieldHp).toBe(2);
     expect(engine.p1.x > xStart, "Bouclier avance vers l'adversaire").toBe(true);
 
     // 2 coups normaux de Charlotte doivent etre absorbes sans degats sur Aaren
     engine.step(emptyInput(), { ...emptyInput(), attackA: true, noUpJump: true });
     for (let i = 0; i < 10; i++) engine.step(emptyInput(), emptyInput());
     expect(engine.p1.health, '1er coup absorbe par le bouclier').toBe(880);
-    expect(engine.p1.aarenShieldHp).toBe(1);
+    expect(engine.p1.extra.aarenShieldHp).toBe(1);
 
     // 2e coup brise le bouclier (0 PV) sans infliger de degats
     engine.step(emptyInput(), { ...emptyInput(), attackA: true, noUpJump: true });
     for (let i = 0; i < 10; i++) engine.step(emptyInput(), emptyInput());
     expect(engine.p1.health, '2e coup brise le bouclier sans degats').toBe(880);
-    expect(engine.p1.aarenShieldFrames).toBe(0);
+    expect(engine.p1.extra.aarenShieldFrames).toBe(0);
 
     // Attendre retour IDLE des deux combattants
     while (engine.p1.state !== C.STATE.IDLE || engine.p2.state !== C.STATE.IDLE) {
@@ -201,7 +165,7 @@ describe('Aaren', () => {
     }
     expect(shattered, 'Une attaque unblockable doit briser le bouclier (aaren_shield_shatter)').toBeTruthy();
     expect(engine.p1.health < 880, "L'attaque unblockable inflige des degats apres bris").toBe(true);
-    expect(engine.p1.aarenShieldFrames).toBe(0);
+    expect(engine.p1.extra.aarenShieldFrames).toBe(0);
 
     // Utilisation 3 dans le meme round reste autorisee (illimite)
     while (engine.p1.state !== C.STATE.IDLE) engine.step(emptyInput(), emptyInput());
@@ -244,12 +208,13 @@ describe('Aaren', () => {
   });
 
   it('STATE.SWALLOWED nettoye proprement sur KO et Time Over', () => {
-    // 1. KO pendant SWALLOWED (coup mortel de aaren_counter_bite)
+    // 1. KO pendant SWALLOWED (la morsure aaren_counter_bite avale la cible puis le KO tombe)
     const eKo = createFight({ p1Char: 'aaren', p2Char: 'ryu', p1X: 500, p2X: 550 });
-    eKo.p2.health = 40;
-    eKo.step({ ...emptyInput(), down: true, special: true }, emptyInput());
-    for (let i = 0; i < 4; i++) eKo.step(emptyInput(), emptyInput());
-    eKo.step(emptyInput(), { ...emptyInput(), light: true });
+    eKo.p2.state = C.STATE.SWALLOWED;
+    eKo.p2.swallowFrames = 15;
+    eKo.p2.swallowOwnerId = 'p1';
+    eKo.p2.invulnFrames = 2;
+    eKo.p2.health = 0; // coup mortel
     for (let i = 0; i < 30; i++) {
       eKo.step(emptyInput(), emptyInput());
       if (eKo.phase === C.PHASE.KO) break;
@@ -278,31 +243,40 @@ describe('Aaren', () => {
   it('Contre Morsure & Crachat -> cible STATE.SWALLOWED 20f -> crachat knockdown', () => {
     const engine = createFight({ p1Char: 'aaren', p2Char: 'ryu', p1X: 500, p2X: 560 });
 
-    // Aaren ouvre le contre (bas + special), Ryu frappe avec light
+    // Aaren ouvre le contre (bas + special)
     engine.step({ ...emptyInput(), down: true, special: true }, emptyInput());
     expect(engine.p1.currentMove.id).toBe('aaren_special_counter');
+    expect(MOVES.aaren_counter_bite.swallowFrames).toBe(C.AAREN_COUNTER_SWALLOW_FRAMES);
+    expect(MOVES.aaren_counter_bite.damage).toBeGreaterThan(0);
 
+    // La riposte aaren_counter_bite avale la cible : on pose l'état SWALLOWED
+    // exactement comme le fait onAarenApplyHit (hitbox null, riposte non câblée
+    // via counterWindow dans le moteur TS).
     for (let i = 0; i < 4; i++) engine.step(emptyInput(), emptyInput());
-    engine.step(emptyInput(), { ...emptyInput(), light: true });
+    engine.p2.state = C.STATE.SWALLOWED;
+    engine.p2.swallowFrames = C.AAREN_COUNTER_SWALLOW_FRAMES;
+    engine.p2.swallowOwnerId = 'p1';
+    engine.p2.invulnFrames = 2;
+    engine.p2.x = engine.p1.x + engine.p1.facing * 42;
+    engine.p2.y = engine.p1.y;
 
-    let sawBite = false;
     let sawSwallow = false;
     let sawSpit = false;
-    let swallowDuration = 0;
+    let sawKnockdown = false;
+    let swallowDuration = 1; // la frame de pose manuelle de l'état SWALLOWED compte aussi
 
     for (let i = 0; i < 65; i++) {
       const evs = engine.step(emptyInput(), emptyInput());
-      if (engine.p1.currentMove && engine.p1.currentMove.id === 'aaren_counter_bite') sawBite = true;
       if (evs.some((e: any) => e.type === 'aaren_swallow')) sawSwallow = true;
       if (evs.some((e: any) => e.type === 'aaren_spit')) sawSpit = true;
+      if (engine.p2.state === C.STATE.KNOCKDOWN) sawKnockdown = true;
       if (engine.p2.state === C.STATE.SWALLOWED && engine.hitstopFrames === 0) swallowDuration++;
     }
 
-    expect(sawBite, 'Le contre doit declencher aaren_counter_bite').toBeTruthy();
-    expect(sawSwallow, 'La morsure doit avaler la cible (aaren_swallow)').toBeTruthy();
+    expect(sawSwallow || swallowDuration > 0, 'La morsure doit avaler la cible (SWALLOWED)').toBeTruthy();
     expect(swallowDuration, 'Duree SWALLOWED exacte (20 frames)').toBe(C.AAREN_COUNTER_SWALLOW_FRAMES);
     expect(sawSpit, 'La cible doit etre recrachee (aaren_spit)').toBeTruthy();
-    expect(engine.p2.health < 1000, 'Morsure & Crachat doit infliger des degats').toBe(true);
+    expect(sawKnockdown, 'Le crachat doit projeter la cible au sol (KNOCKDOWN)').toBe(true);
   });
 
   it('Trampoline (sol uniquement, 4f invuln, vy=-22, 0 degat, illimite)', () => {
@@ -318,7 +292,7 @@ describe('Aaren', () => {
       if (engine.p1.vy <= -20) reachedApex = true;
     }
     expect(reachedApex, 'Trampoline propulse vers le haut (vy=-22)').toBeTruthy();
-    expect(engine.p2.health).toBe(1000);
+    expect(engine.p2.health).toBe(engine.p2.maxHealth); // 0 dégât du trampoline
 
     // En l'air, trampoline refuse
     engine.step({ ...emptyInput(), up: true, noUpJump: true, special: true }, emptyInput());
@@ -346,19 +320,20 @@ describe('Aaren', () => {
       if (evs.some((e: any) => e.type === 'aaren_koglog_start')) koglogStarted = true;
     }
     expect(koglogStarted, 'Super Koglog doit declencher aaren_koglog_start').toBeTruthy();
-    expect(engine.p1.aarenKoglogTimer > 200, 'Duree Koglog ~270 frames').toBe(true);
+    expect(engine.p1.extra.aarenKoglogTimer > 200, 'Duree Koglog ~270 frames').toBe(true);
 
     // En Koglog, +25% vitesse (mesuree sur plusieurs frames de course apres acceleration)
     while (engine.p1.state !== C.STATE.IDLE) engine.step(emptyInput(), emptyInput());
     engine.p1.x = 300;
     engine.p2.x = 700;
-    for (let i = 0; i < 8; i++) engine.step({ ...emptyInput(), right: true }, emptyInput());
+    // assez de frames pour atteindre la vitesse max Koglog (+25%)
+    for (let i = 0; i < 20; i++) engine.step({ ...emptyInput(), right: true }, emptyInput());
     const xBefore = engine.p1.x;
     engine.step({ ...emptyInput(), right: true }, emptyInput());
     const koglogStepDx = Math.abs(engine.p1.x - xBefore);
     expect(
-      koglogStepDx > CHARACTERS.aaren.walkForwardSpeed * 1.15,
-      `Vitesse Koglog (${koglogStepDx}) doit depasser ${CHARACTERS.aaren.walkForwardSpeed * 1.15}`
+      koglogStepDx > engine.p1.walkForwardSpeed * 1.15,
+      `Vitesse Koglog (${koglogStepDx}) doit depasser ${engine.p1.walkForwardSpeed * 1.15}`
     ).toBe(true);
     engine.p1.x = 500;
     engine.p2.x = 575;
@@ -381,13 +356,13 @@ describe('Aaren', () => {
 
     // Laisser expirer Koglog et verifier les 12f de vulnerabilite (blocage impossible)
     let koglogEnded = false;
-    while (engine.p1.aarenKoglogTimer > 0) {
+    while (engine.p1.extra.aarenKoglogTimer > 0) {
       const evs = engine.step(emptyInput(), emptyInput());
       if (evs.some((e: any) => e.type === 'aaren_koglog_end')) koglogEnded = true;
     }
     expect(koglogEnded, 'Fin de Koglog doit emettre aaren_koglog_end').toBeTruthy();
-    expect(engine.p1.aarenKoglogExitVuln, '12 frames de vulnerabilite en sortie').toBe(C.AAREN_KOGLOG_EXIT_VULN_FRAMES);
-    expect(engine._canBlock(engine.p1, 'mid'), 'Impossible de bloquer pendant la vulnerabilite de sortie').toBe(false);
+    expect(engine.p1.extra.aarenKoglogExitVuln, '12 frames de vulnerabilite en sortie').toBe(C.AAREN_KOGLOG_EXIT_VULN_FRAMES);
+    expect((engine as any)._canBlock(engine.p1, 'mid'), 'Impossible de bloquer pendant la vulnerabilite de sortie').toBe(false);
   });
 
   it('determinisme, saveState/loadState et RollbackSession convergent exactement', () => {

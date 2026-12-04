@@ -19,8 +19,9 @@ function parseArgs(argv) {
     mode: 'final',
     screenshots: null,
     filter: null,
-    timeout: 35000,
+    timeout: 90000,
     report: null,
+    shard: null,
   };
 
   for (const arg of argv) {
@@ -30,10 +31,12 @@ function parseArgs(argv) {
     else if (arg.startsWith('--filter=')) opts.filter = arg.slice('--filter='.length).toLowerCase();
     else if (arg.startsWith('--timeout=')) opts.timeout = Math.max(2000, Number(arg.slice('--timeout='.length)) || 35000);
     else if (arg.startsWith('--report=')) opts.report = path.resolve(arg.slice('--report='.length));
+    else if (arg.startsWith('--shard=')) opts.shard = arg.slice('--shard='.length);
     else if (arg === '--help' || arg === '-h') {
       console.log(
-        'Usage: node tests/e2e/run_e2e.mjs [--tier=1|2|3|4|all] [--mode=final|m1] [--screenshots=<dir>] [--filter=<substr>] [--timeout=<ms>] [--report=<jsonPath>]'
+        'Usage: node tests/e2e/run_e2e.mjs [--tier=1|2|3|4|all] [--mode=final|m1] [--screenshots=<dir>] [--filter=<substr>] [--timeout=<ms>] [--report=<jsonPath>] [--shard=<i/N>]'
       );
+      console.log('  --shard=i/N ne garde que les tests d\'index i-1 modulo N (round-robin) — utilisé par run_parallel.mjs');
       process.exit(0);
     } else {
       throw new Error(`Unknown CLI argument: ${arg}`);
@@ -45,6 +48,14 @@ function parseArgs(argv) {
   }
   if (!['final', 'm1'].includes(opts.mode)) {
     throw new Error(`Invalid --mode="${opts.mode}" (expected final|m1)`);
+  }
+  if (opts.shard !== null) {
+    const m = /^([1-9]\d*)\/([1-9]\d*)$/.exec(opts.shard);
+    if (!m || Number(m[1]) > Number(m[2])) {
+      throw new Error(`Invalid --shard="${opts.shard}" (expected i/N with 1 <= i <= N)`);
+    }
+    opts.shardIndex = Number(m[1]);
+    opts.shardCount = Number(m[2]);
   }
   return opts;
 }
@@ -96,13 +107,43 @@ async function main() {
     );
   }
 
+  if (opts.shard !== null) {
+    // Round-robin : répartition équilibrée des tiers entre shards (les tests d'un même
+    // feature restent contigus, on les étale plutôt que de couper en tranches contiguës).
+    const { shardIndex, shardCount } = opts;
+    selected = selected.filter((_, idx) => idx % shardCount === shardIndex - 1);
+    if (selected.length === 0) {
+      // Un shard peut être vide (ex: moins de tests que de workers) : ce n'est pas un échec.
+      console.log(
+        `[E2E] Shard ${shardIndex}/${shardCount}: no tests matched (tier=${opts.tier}, filter=${opts.filter || 'none'}) — nothing to do`
+      );
+      if (opts.report) {
+        fs.mkdirSync(path.dirname(opts.report), { recursive: true });
+        fs.writeFileSync(
+          opts.report,
+          JSON.stringify(
+            {
+              summary: { mode: opts.mode, tier: opts.tier, shard: opts.shard, totalSelected: 0, passed: 0, failed: 0, skipped: 0, byTier: [] },
+              results: [],
+            },
+            null,
+            2
+          ),
+          'utf8'
+        );
+      }
+      process.exit(0);
+    }
+  }
+
   if (selected.length === 0) {
     console.error(`No E2E tests matched (tier=${opts.tier}, filter=${opts.filter || 'none'})`);
     process.exit(1);
   }
 
+  const shardLabel = opts.shard !== null ? ` | shard=${opts.shard}` : '';
   console.log(
-    `[E2E] Starting suite: ${selected.length} test(s) selected | tier=${opts.tier} | mode=${opts.mode} | dist=${DIST_DIR}`
+    `[E2E] Starting suite: ${selected.length} test(s) selected | tier=${opts.tier} | mode=${opts.mode}${shardLabel} | dist=${DIST_DIR}`
   );
 
   const server = await startStaticServer(DIST_DIR);
@@ -118,6 +159,14 @@ async function main() {
     const getBrowserOff = async () => {
       if (!browserOff) browserOff = await launchChromium({ webgl2: false });
       return browserOff;
+    };
+    // Chrome limite le nombre de contextes WebGL actifs (~16) : au-dela, le navigateur crash.
+    // On recycle les instances browser tous les 12 tests pour rester sous la limite.
+    let testsSinceRecycle = 0;
+    const recycleBrowsers = async () => {
+      if (browserOn) { await browserOn.close().catch(() => {}); browserOn = null; }
+      if (browserOff) { await browserOff.close().catch(() => {}); browserOff = null; }
+      testsSinceRecycle = 0;
     };
 
     const ctx = {
@@ -136,6 +185,9 @@ async function main() {
     };
 
     for (const test of selected) {
+      testsSinceRecycle++;
+      if (testsSinceRecycle > 12) await recycleBrowsers();
+
       if (opts.mode === 'm1' && test.requires === 'final') {
         console.log(`SKIP  ${test.id} [T${test.tier}/${test.feature}] ${test.title} — SKIPPED (requires M3+M4)`);
         results.push({ id: test.id, tier: test.tier, feature: test.feature, status: 'SKIPPED', reason: 'requires M3+M4', durationMs: 0 });

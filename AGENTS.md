@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Jeu de combat 3D dans le navigateur (« SF-PROTO 3D — Love Song ») : 4 personnages jouables
+Jeu de combat 3D dans le navigateur (« SF-PROTO 3D ») : 4 personnages jouables
 (Sonya/Aphrodite, Charlotte/Apollon, Yù/Artémis, Aaren X Bimi/Koglog), 3 arènes 3D Blender, modes
 PvE / 2 joueurs local / Entraînement / PvP en ligne (WebRTC rollback, désactivé en démo).
 Interface et commentaires en français. Rendu **WebGL2 obligatoire** (pas de repli 2D).
@@ -12,7 +12,16 @@ Interface et commentaires en français. Rendu **WebGL2 obligatoire** (pas de rep
 - `npm run dev` → serveur Vite sur http://localhost:5173.
 - `npm run build` → `tsc --noEmit && vite build` → `dist/` prêt pour itch.io / Cloudflare Pages.
 - `npm run preview` → sert le build `dist/` localement.
-- `npm test` → Vitest (`vitest run`), 219 tests / 15 fichiers `.test.ts`. Aucune CI.
+- `npm test` → Vitest (`vitest run`), 221 tests / 15 fichiers `.test.ts`. Aucune CI.
+- E2E headless (Playwright, sert `dist/`) : `E2E_GPU=1 node tests/e2e/run_e2e.mjs --tier=all`
+  (`--filter=<id>`, `--timeout=<ms>`). `E2E_GPU=1` rend via le vrai GPU (D3D11) au lieu de
+  SwiftShader — indispensable, ~49 fps en combat contre 0,3 fps en SwiftShader.
+  Hook de debug exposé par l'app : `window.__sfGame` (orchestrateur, `fightEngine`, `debugStep(n)`).
+- E2E parallèle (recommandé, ~2-2,5× plus rapide) : `E2E_GPU=1 npm run e2e:parallel -- --workers=3`
+  (`--report=<json>`, `--deadline-min=<m>`). `tests/e2e/run_parallel.mjs` lance N shards round-robin
+  de `run_e2e.mjs` (`--shard=i/N`), chacun avec son serveur éphémère + Chromium ; logs préfixés
+  `[W<i>]`, rapports fusionnés par le driver, exit != 0 dès qu'un test échoue. Un shard vide
+  n'est pas un échec. 3 workers = compromis optimal sur GPU intégré (rendu D3D11 partagé).
 - `npm start` / `npm run signal` → serveur statique + signaling WebRTC zéro dépendance
   (`tools/signaling_server.js`, port 8080/8787).
 - `npm run optimize-assets` → `tools/optimize_assets.mjs` : recompression Meshopt + WebP des

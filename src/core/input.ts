@@ -435,7 +435,12 @@ export class KeyboardController {
     if (!e.repeat && this.onHotkey) {
       if (e.code === 'KeyH') this.onHotkey('toggle_debug');
       if (e.code === 'KeyR') this.onHotkey('restart');
-      if (e.code === 'KeyP' || e.code === 'Escape') this.onHotkey('pause');
+      if (e.code === 'KeyP' || e.code === 'Escape') {
+        // preventDefault : sinon le keydown Escape Ferme aussitot la <dialog> pause
+        // ouverte par le hotkey (comportement natif 'cancel' des dialogues modaux).
+        e.preventDefault();
+        this.onHotkey('pause');
+      }
       if (e.code === 'KeyM') this.onHotkey('mute');
     }
 

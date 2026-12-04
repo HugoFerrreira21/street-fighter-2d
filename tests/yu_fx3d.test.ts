@@ -10,7 +10,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
-import { YuFX3DManager, MASK_KEYS, maskOfProjectile } from '../src/yu_fx3d.mjs';
+import { CONSTANTS } from '../src/core/constants';
+import { FightEngine, emptyInput } from '../src/core/engine';
+import { YuFX3DManager, MASK_KEYS, maskOfProjectile } from '../src/characters/yu/fx3d';
 
 await MeshoptDecoder.ready;
 
@@ -19,25 +21,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 // Constantes minimales esperaes par le manager (les tests integration utilisent REAL_C).
 const C = { STAGE_WIDTH: 960, GROUND_Y: 460 };
 
-// ---------------------------------------------------------------------------
-// Modules UMD legacy : evaluation avec `module`/`require` indefinis -> branche
-// globalThis.SF (identique au navigateur, une seule instance par module).
-// ---------------------------------------------------------------------------
-function loadUmd(rel: string): void {
-  const code = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-  new Function(code)();
-}
-
-loadUmd('src/moves_yu.js');
-loadUmd('src/moves_aaren.js');
-loadUmd('src/constants.js');
-loadUmd('src/moves.js');
-loadUmd('src/characters.js');
-loadUmd('src/engine.js');
-
-const SF = (globalThis as any).SF;
-const REAL_C = SF.CONSTANTS;
-const { FightEngine, emptyInput } = SF.Engine;
+const REAL_C = CONSTANTS;
 
 function readGlb(relPath: string): ArrayBuffer {
   const buf = fs.readFileSync(path.join(ROOT, relPath));
@@ -390,10 +374,10 @@ describe('YuFX3DManager (moteur FX 3D de Yu)', () => {
     expect(mgr._foxEntities, '4 anneaux pre-alloues (leurre + double par joueur)').toHaveLength(4);
 
     // Plus AUCUN bonhomme en capsules/spheres/torus dans la section Renard :
-    // les corps des 3 entites sont de vrais clones VRM dans vrm_stage.mjs.
-    const fxSrc = fs.readFileSync(path.join(ROOT, 'src', 'yu_fx3d.mjs'), 'utf8');
-    const foxStart = fxSrc.indexOf('Entites du masque Renard');
-    const foxEnd = fxSrc.indexOf('_initEagleMarks() {');
+    // les corps des 3 entites sont de vrais clones VRM dans render/vrm_stage.ts.
+    const fxSrc = fs.readFileSync(path.join(ROOT, 'src', 'characters', 'yu', 'fx3d.ts'), 'utf8');
+    const foxStart = fxSrc.indexOf('private _initFoxEntities');
+    const foxEnd = fxSrc.indexOf('private _initEagleMarks');
 
     const foxSection = foxStart > 0 && foxEnd > foxStart ? fxSrc.slice(foxStart, foxEnd) : '';
     expect(foxSection.length > 0, 'section des entites Renard isolee').toBe(true);
@@ -444,7 +428,7 @@ describe('YuFX3DManager (moteur FX 3D de Yu)', () => {
     ).toBe(true);
 
     // Le clone de la feinte n'a plus de rendu ici : son corps est un vrai VRM
-    // (vrm_stage.mjs) — aucun anneau ne lui est dedie dans ce moteur.
+    // (render/vrm_stage.ts) — aucun anneau ne lui est dedie dans ce moteur.
 
     // Miroir : le second joueur n'a aucune entite, ses anneaux restent caches
     expect(mgr._foxEntities[2].group.visible).toBe(false);
@@ -791,7 +775,8 @@ describe('YuFX3DManager (moteur FX 3D de Yu)', () => {
     // On vise le Loup puis on tire : une fleche 3D nait et suit le projectile
     engine.step({ right: true }, emptyInput());
     for (let i = 0; i < 8; i++) tick();
-    expect(engine.p1.yuMask, 'masque Loup equipe via la roue').toBe(1);
+    // Moteur TS : le masque choisi via la roue est stocke dans fighter.extra.yuMask.
+    expect((engine.p1 as any).extra.yuMask, 'masque Loup equipe via la roue').toBe(1);
     expect(mgr._maskWheels[0].group.visible, 'roue 3D refermee').toBe(false);
 
     engine.p1.x = 260;

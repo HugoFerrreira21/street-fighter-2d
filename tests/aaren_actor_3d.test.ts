@@ -6,36 +6,22 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
+import { CONSTANTS } from '../src/core/constants';
+import { ALL_MOVES } from '../src/characters/registry';
+import { FightEngine } from '../src/core/engine';
+import { AarenFX3DManager } from '../src/characters/aaren/fx3d';
+
 await MeshoptDecoder.ready;
 
-// vrm_stage.mjs touche `window` au niveau module (expose SF.VRMStage) : stub avant import.
+// vrm_stage.ts touche `window` au niveau module (expose window.SF.VRMStage) : stub avant import.
 (globalThis as any).window = (globalThis as any).window || {};
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
-// ---------------------------------------------------------------------------
-// Modules UMD legacy : evaluation avec `module`/`require` indefinis -> branche
-// globalThis.SF (identique au navigateur, une seule instance par module).
-// ---------------------------------------------------------------------------
-function loadUmd(rel: string): void {
-  const code = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-  new Function(code)();
-}
+const C = CONSTANTS;
+const MOVES = ALL_MOVES;
 
-loadUmd('src/moves_aaren.js');
-loadUmd('src/constants.js');
-loadUmd('src/moves.js');
-loadUmd('src/characters.js');
-loadUmd('src/engine.js');
-
-const SF = (globalThis as any).SF;
-const C = SF.CONSTANTS;
-const MOVES = SF.MOVES;
-const { FightEngine } = SF.Engine;
-
-const stage = await import('../src/vrm_stage.mjs');
-const { AarenFX3DManager } = await import('../src/aaren_fx3d.mjs');
-
+const stage = await import('../src/render/vrm_stage');
 const { VRMFighterActor, UAL_TO_VRM_BONES, SUPPORTED_VRM_CHARS } = stage as any;
 
 const VRM_TO_UAL: Record<string, string> = Object.create(null);

@@ -9,6 +9,11 @@ export interface StageLighting3D {
   rimIntensity: number;
 }
 
+export interface StageFog {
+  color: string;
+  density: number;
+}
+
 export interface StageMetadata {
   id: StageId;
   name: string;
@@ -20,6 +25,7 @@ export interface StageMetadata {
   previewColors: [string, string, string];
   lighting3d: StageLighting3D;
   floorExtColor: string;
+  fog3d: StageFog;
 }
 
 export const STAGES: readonly StageMetadata[] = [
@@ -41,6 +47,7 @@ export const STAGES: readonly StageMetadata[] = [
       rimIntensity: 0.22,
     },
     floorExtColor: '#090616',
+    fog3d: { color: '#2a1845', density: 0.022 },
   },
   {
     id: 'artemis_glade',
@@ -60,6 +67,7 @@ export const STAGES: readonly StageMetadata[] = [
       rimIntensity: 0.28,
     },
     floorExtColor: '#041216',
+    fog3d: { color: '#0a3d2e', density: 0.028 },
   },
   {
     id: 'apollo_studio',
@@ -79,6 +87,7 @@ export const STAGES: readonly StageMetadata[] = [
       rimIntensity: 0.26,
     },
     floorExtColor: '#160d0a',
+    fog3d: { color: '#7c2d12', density: 0.025 },
   },
 ] as const;
 

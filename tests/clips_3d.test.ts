@@ -1,12 +1,13 @@
 /**
- * Garde-fous runtime des trois jeux d'animations personnages (port Vitest).
+ * Garde-fous runtime des jeux d'animations 3D des personnages (port Vitest,
+ * 100% sur imports TypeScript : src/core/*, src/characters/*, src/render/vrm_stage).
  *
- * Pour Sonya, Charlotte et Yù on instancie le VRAI VRMFighterActor sur un
+ * Pour Sonya, Charlotte, Yù et Aaren on instancie le VRAI VRMFighterActor sur un
  * squelette UAL (ual_combat.glb) avec un faux humanoid VRM 1.0, puis on joue
  * TOUS leurs coups frame par frame. Objectifs :
  *   - chaque coup possede son propre clip, construit sans erreur ;
  *   - aucun clip de combat n'est partage entre deux personnages ;
- *   - les props (micro, lames, arc) restent solidaires des mains.
+ *   - les props (micro, lames, arc, Bimi) restent solidaires des mains.
  */
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
@@ -16,43 +17,32 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
+import { CONSTANTS } from '../src/core/constants';
+import { ALL_MOVES, CHARACTER_PLUGINS } from '../src/characters/registry';
+import { FightEngine } from '../src/core/engine';
+import { CharlotteFX3DManager } from '../src/characters/charlotte/fx3d';
+import { YuFX3DManager } from '../src/characters/yu/fx3d';
+import { AarenFX3DManager } from '../src/characters/aaren/fx3d';
+import { MOVE_CLIP_MAP as SONYA_CLIP_MAP } from '../src/characters/sonya/clips';
+import { MOVE_CLIP_MAP as CHARLOTTE_CLIP_MAP } from '../src/characters/charlotte/clips';
+import { MOVE_CLIP_MAP as YU_CLIP_MAP, RECIPES as YU_RECIPES } from '../src/characters/yu/clips';
+import {
+  MOVE_CLIP_MAP as AAREN_CLIP_MAP,
+  AAREN_STANCE,
+  RECIPES as AAREN_RECIPES,
+} from '../src/characters/aaren/clips';
+
 await MeshoptDecoder.ready;
 
-// vrm_stage.mjs touche `window` au niveau module (expose SF.VRMStage) : stub avant import.
+// vrm_stage.ts touche `window` au niveau module (expose window.SF.VRMStage) : stub avant import.
 (globalThis as any).window = (globalThis as any).window || {};
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
-// ---------------------------------------------------------------------------
-// Modules UMD legacy : evaluation avec `module`/`require` indefinis -> branche
-// globalThis.SF (identique au navigateur, une seule instance par module).
-// ---------------------------------------------------------------------------
-function loadUmd(rel: string): void {
-  const code = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-  new Function(code)();
-}
+const C = CONSTANTS;
+const MOVES = ALL_MOVES;
 
-loadUmd('src/moves_yu.js');
-loadUmd('src/moves_aaren.js');
-loadUmd('src/constants.js');
-loadUmd('src/moves.js');
-loadUmd('src/characters.js');
-loadUmd('src/engine.js');
-
-const SF = (globalThis as any).SF;
-const C = SF.CONSTANTS;
-const MOVES = SF.MOVES;
-const { FightEngine } = SF.Engine;
-
-const stage = await import('../src/vrm_stage.mjs');
-const { CharlotteFX3DManager } = await import('../src/charlotte_fx3d.mjs');
-const { YuFX3DManager } = await import('../src/yu_fx3d.mjs');
-const { AarenFX3DManager } = await import('../src/aaren_fx3d.mjs');
-const sonyaClips = await import('../src/clips_sonya.mjs');
-const charlotteClips = await import('../src/clips_charlotte.mjs');
-const yuClips = await import('../src/clips_yu.mjs');
-const aarenClips = await import('../src/clips_aaren.mjs');
-
+const stage = await import('../src/render/vrm_stage');
 const { VRMFighterActor, MOVE_MOCAP_MAP, UAL_TO_VRM_BONES } = stage as any;
 
 const VRM_TO_UAL: Record<string, string> = Object.create(null);
@@ -111,15 +101,27 @@ function startFight(p1Char: string): any {
 
 const fx = { scaleX: 1, scaleY: 1 };
 
-const CHARS: Array<{ id: string; module: any; count: number; prop: string }> = [
-  { id: 'sonya', module: sonyaClips, count: 19, prop: 'micGroup' },
-  { id: 'charlotte', module: charlotteClips, count: 20, prop: 'bladeCombined' },
-  { id: 'yu', module: yuClips, count: 33, prop: 'bowProp' },
-  { id: 'aaren', module: aarenClips, count: 24, prop: 'bimiProp' },
+const CHARS: Array<{ id: string; clips: Record<string, any>; count: number; prop: string }> = [
+  { id: 'sonya', clips: SONYA_CLIP_MAP as Record<string, any>, count: 19, prop: 'micGroup' },
+  { id: 'charlotte', clips: CHARLOTTE_CLIP_MAP as Record<string, any>, count: 20, prop: 'bladeCombined' },
+  { id: 'yu', clips: YU_CLIP_MAP as Record<string, any>, count: 33, prop: 'bowProp' },
+  { id: 'aaren', clips: AAREN_CLIP_MAP as Record<string, any>, count: 24, prop: 'bimiProp' },
 ];
 
 describe('clips 3D des personnages', () => {
-  for (const { id, module: clipsModule, count, prop } of CHARS) {
+  it('Roster : metadonnees et coups de chaque personnage via CHARACTER_PLUGINS / ALL_MOVES', () => {
+    for (const { id, count } of CHARS) {
+      const meta = (CHARACTER_PLUGINS as Record<string, any>)[id].meta;
+      expect(meta.id, `${id} : meta.id`).toBe(id);
+      expect(meta.maxHp, `${id} : maxHp positif`).toBeGreaterThan(0);
+      expect(meta.moveMap, `${id} : moveMap present`).toBeTruthy();
+      expect(typeof meta.moveMap.super, `${id} : super declare`).toBe('string');
+      const moveIds = Object.keys(MOVES).filter((moveId: string) => moveId.startsWith(`${id}_`));
+      expect(moveIds, `${id} compte ${count} coups dans ALL_MOVES`).toHaveLength(count);
+    }
+  });
+
+  for (const { id, clips: clipsMap, count, prop } of CHARS) {
     describe(`${id}`, () => {
       it(`${count} clips de combat dedies, un par coup`, () => {
         const moveIds = Object.keys(MOVES).filter((moveId: string) => moveId.startsWith(`${id}_`));
@@ -133,9 +135,13 @@ describe('clips 3D des personnages', () => {
           ).toBe(false);
         }
         // La table du module personnage est bien celle agregee par vrm_stage
-        const moduleClips = new Set(Object.values(clipsModule.MOVE_CLIP_MAP).map((cfg: any) => cfg.clip));
+        const moduleClips = new Set(Object.values(clipsMap).map((cfg: any) => cfg.clip));
         for (const clip of clips) {
           expect(moduleClips.has(clip), `${clip} doit venir du module ${id}`).toBe(true);
+        }
+        // Agregation par reference : MOVE_MOCAP_MAP reutilise les specs du module TS
+        for (const moveId of moveIds) {
+          expect(MOVE_MOCAP_MAP[moveId], `${moveId} : spec mocap`).toBe(clipsMap[moveId]);
         }
       });
 
@@ -169,7 +175,7 @@ describe('clips 3D des personnages', () => {
   }
 
   it('Yu : recettes conformes au moveset officiel (estoc, tirs verses, gestes du Renard)', () => {
-    const map = (yuClips as any).MOVE_CLIP_MAP;
+    const map = YU_CLIP_MAP as Record<string, any>;
 
     // yu_side_2 (Coup de fleche en main) : estoc/taille, plus de balayage d'arc
     expect(map.yu_side_2.recipe, 'yu_side_2 = estoc de fleche en main').toBe('arrowSlash');
@@ -209,15 +215,15 @@ describe('clips 3D des personnages', () => {
     expect(map.yu_fox_up.params.flavor, 'yu_fox_up : signature Renard').toBe('fox');
 
     // La recette hors-spec "piege de corde" a disparu du module, avec son flag
-    expect('trap' in (yuClips as any).RECIPES, 'recette trap supprimee de RECIPES').toBe(false);
-    const yuSrc = fs.readFileSync(path.join(ROOT, 'src', 'clips_yu.mjs'), 'utf8');
-    expect(/trap/i.test(yuSrc), 'aucune reference a trap/trapSet dans clips_yu.mjs').toBe(false);
+    expect('trap' in YU_RECIPES, 'recette trap supprimee de RECIPES').toBe(false);
+    const yuSrc = fs.readFileSync(path.join(ROOT, 'src', 'characters', 'yu', 'clips.ts'), 'utf8');
+    expect(/trap/i.test(yuSrc), 'aucune reference a trap/trapSet dans characters/yu/clips.ts').toBe(false);
   });
 
-  it('Les trois sets de clips sont disjoints et non vides', () => {
-    const sets = CHARS.map(({ id, module: clipsModule }) => [
+  it('Les sets de clips des personnages sont disjoints et non vides', () => {
+    const sets = CHARS.map(({ id, clips: clipsMap }) => [
       id,
-      new Set(Object.values(clipsModule.MOVE_CLIP_MAP).map((cfg: any) => cfg.clip)),
+      new Set(Object.values(clipsMap).map((cfg: any) => cfg.clip)),
     ]) as Array<[string, Set<string>]>;
     for (const [id, set] of sets) expect(set.size > 0, `${id} : set vide`).toBe(true);
     for (let i = 0; i < sets.length; i++) {
@@ -254,13 +260,10 @@ describe('clips 3D des personnages', () => {
     }
   });
 
-  it('Chaque clip de combat est un vrai AnimationClip avec des pistes', () => {
-    const clips = [
-      ...Object.values((sonyaClips as any).MOVE_CLIP_MAP),
-      ...Object.values((charlotteClips as any).MOVE_CLIP_MAP),
-      ...Object.values((yuClips as any).MOVE_CLIP_MAP),
-      ...Object.values((aarenClips as any).MOVE_CLIP_MAP),
-    ].map((cfg: any) => cfg.clip);
+  it('Chaque clip de combat est un vrai nom de clip unique avec une fenetre d impact valide', () => {
+    const clips = CHARS.flatMap(({ clips: clipsMap }) =>
+      Object.values(clipsMap).map((cfg: any) => cfg.clip)
+    );
     expect(new Set(clips).size, 'noms de clips uniques dans tout le roster').toBe(clips.length);
     // Les fenetres d'impact restent des intervalles valides pour le time warping du moteur
     for (const [moveId, cfg] of Object.entries(MOVE_MOCAP_MAP) as Array<[string, any]>) {
@@ -274,18 +277,18 @@ describe('clips 3D des personnages', () => {
   });
 
   it('Aaren : signes Z des bras abaisses sur AAREN_STANCE et tous ses coups (zero bras leves au ciel)', () => {
-    const { AAREN_STANCE, MOVE_CLIP_MAP: aarenMap, RECIPES } = aarenClips as any;
+    const aarenMap = AAREN_CLIP_MAP as Record<string, any>;
     expect(
-      AAREN_STANCE.leftUpperArm[2] <= -0.5,
-      `AAREN_STANCE leftUpperArm.rz <= -0.5 (recu ${AAREN_STANCE.leftUpperArm[2]})`
+      (AAREN_STANCE as Record<string, any>).leftUpperArm[2] <= -0.5,
+      `AAREN_STANCE leftUpperArm.rz <= -0.5 (recu ${(AAREN_STANCE as Record<string, any>).leftUpperArm[2]})`
     ).toBe(true);
     expect(
-      AAREN_STANCE.rightUpperArm[2] >= 0.5,
-      `AAREN_STANCE rightUpperArm.rz >= 0.5 (recu ${AAREN_STANCE.rightUpperArm[2]})`
+      (AAREN_STANCE as Record<string, any>).rightUpperArm[2] >= 0.5,
+      `AAREN_STANCE rightUpperArm.rz >= 0.5 (recu ${(AAREN_STANCE as Record<string, any>).rightUpperArm[2]})`
     ).toBe(true);
 
     for (const [moveId, cfg] of Object.entries(aarenMap) as Array<[string, any]>) {
-      const poses = RECIPES[cfg.recipe](cfg.params || {});
+      const poses = (AAREN_RECIPES as Record<string, any>)[cfg.recipe](cfg.params || {});
       expect(poses, `${moveId} : 7 poses`).toHaveLength(7);
       for (let i = 0; i < poses.length; i++) {
         const b = poses[i].b;

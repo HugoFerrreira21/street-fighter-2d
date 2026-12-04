@@ -6,6 +6,8 @@ import type { CharacterFXManager, CharacterFXUpdateContext } from '../types';
 
 export { PIXELS_PER_METER };
 
+export const CHARLOTTE_WEAPON_SCALE = 0.8;
+
 export const TEMPLATE_NAMES = [
   'FX_BladeHalfA',
   'FX_BladeHalfB',
@@ -266,7 +268,7 @@ export class CharlotteFX3DManager implements CharacterFXManager {
       const grp = new THREE.Group();
       const bladeHolder = new THREE.Group();
       const bladeTilt = new THREE.Group();
-      const blade = this._clone('FX_BladeHalfB');
+      const blade = this._clone('FX_BladeHalfB', true);
       blade.position.set(0.08, 0, -0.36);
       bladeTilt.add(blade);
       bladeTilt.rotation.set(Math.PI * 0.5, 0, 0);
@@ -522,20 +524,20 @@ export class CharlotteFX3DManager implements CharacterFXManager {
     return grp;
   }
 
-  private _clone(name: string): THREE.Object3D {
+  private _clone(name: string, preserveTemplateScale = false): THREE.Object3D {
     const tpl = this.templates[name];
     if (!tpl) return createProceduralFallback(name);
     const cloned = tpl.clone(true);
     cloned.position.set(0, 0, 0);
     cloned.rotation.set(0, 0, 0);
-    cloned.scale.set(1, 1, 1);
+    if (!preserveTemplateScale) cloned.scale.set(1, 1, 1);
     return cloned;
   }
 
   createCombinedBladeProp(): THREE.Group {
     const holder = new THREE.Group();
     holder.name = 'CharlotteBladeCombinedProp';
-    const blade = this._clone('FX_BladeCombined');
+    const blade = this._clone('FX_BladeCombined', true);
     holder.add(blade);
     holder.position.set(-0.062, -0.024, 0.014);
     holder.rotation.set(0.06, -0.08, 0.0);
@@ -548,7 +550,7 @@ export class CharlotteFX3DManager implements CharacterFXManager {
     const holder = new THREE.Group();
     const tplName = which === 'B' ? 'FX_BladeHalfB' : 'FX_BladeHalfA';
     holder.name = `CharlotteBladeHalf${which}_${hand}`;
-    const blade = this._clone(tplName);
+    const blade = this._clone(tplName, true);
     holder.add(blade);
 
     if (hand === 'left') {
@@ -1270,7 +1272,7 @@ export class CharlotteFX3DManager implements CharacterFXManager {
         isLock ? 0.06 : 0.12 * Math.cos(spin * 0.5),
         spin
       );
-      slot.bladeHolder.scale.setScalar(1.22 * scaleMult);
+      slot.bladeHolder.scale.setScalar(CHARLOTTE_WEAPON_SCALE * scaleMult);
 
       slot.bladeEdgeTrail.visible = !isLock;
       slot.bladeEdgeTrail.scale.setScalar(isDive || p.duoBoosted ? 1.14 : 1.0);

@@ -314,23 +314,23 @@ export class SonyaFX3DManager implements CharacterFXManager {
     }
   }
 
-  private _clone(name: string): THREE.Object3D {
+  private _clone(name: string, preserveTemplateScale = false): THREE.Object3D {
     const tpl = this.templates[name];
     if (!tpl) return createSonyaProceduralFallback(name);
     const cloned = tpl.clone(true);
     cloned.position.set(0, 0, 0);
     cloned.rotation.set(0, 0, 0);
-    cloned.scale.set(1, 1, 1);
+    if (!preserveTemplateScale) cloned.scale.set(1, 1, 1);
     return cloned;
   }
 
   createHandMicProp(): THREE.Group {
     const holder = new THREE.Group();
-    const mic = this._clone('FX_Mic3D');
+    const mic = this._clone('FX_Mic3D', true);
     holder.add(mic);
     holder.position.set(-0.062, -0.026, 0.012);
     holder.rotation.set(0.06, -0.1, 0.0);
-    holder.scale.setScalar(1.06);
+    holder.scale.setScalar(0.8);
     this._ownedProps.push(holder);
     return holder;
   }
@@ -350,7 +350,8 @@ export class SonyaFX3DManager implements CharacterFXManager {
     spikedHeart.visible = false;
     g.add(spikedHeart);
 
-    const thrownMic = this._clone('FX_Mic3D');
+    const thrownMic = new THREE.Group();
+    thrownMic.add(this._clone('FX_Mic3D', true));
     thrownMic.visible = false;
     g.add(thrownMic);
 
@@ -819,7 +820,7 @@ export class SonyaFX3DManager implements CharacterFXManager {
           if (isThrow) {
             rig.thrownMic.visible = true;
             rig.thrownMic.position.copy(this._tmpEnd);
-            rig.thrownMic.scale.setScalar(1.38);
+            rig.thrownMic.scale.setScalar(0.8);
             rig.thrownMic.rotation.set(t * 18, dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5, t * 22);
           } else {
             rig.spikedHeart.visible = true;

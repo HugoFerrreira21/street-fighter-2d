@@ -12,7 +12,7 @@ Interface et commentaires en français. Rendu **WebGL2 obligatoire** (pas de rep
 - `npm run dev` → serveur Vite sur http://localhost:5173.
 - `npm run build` → `tsc --noEmit && vite build` → `dist/` prêt pour itch.io / Cloudflare Pages.
 - `npm run preview` → sert le build `dist/` localement.
-- `npm test` → Vitest (`vitest run`), 221 tests / 15 fichiers `.test.ts`. Aucune CI.
+- `npm test` → Vitest (`vitest run`), 15 fichiers `.test.ts`. Aucune CI.
 - E2E headless (Playwright, sert `dist/`) : `E2E_GPU=1 node tests/e2e/run_e2e.mjs --tier=all`
   (`--filter=<id>`, `--timeout=<ms>`). `E2E_GPU=1` rend via le vrai GPU (D3D11) au lieu de
   SwiftShader — indispensable, ~49 fps en combat contre 0,3 fps en SwiftShader.
@@ -58,7 +58,10 @@ src/
 │   ├── camera_director.ts  → camera 2.5D (FOV 18°, PIXELS_PER_METER=114) + cinématique Super
 │   ├── post_fx.ts          → EffectComposer + UnrealBloomPass (threshold 0.88) + OutputPass
 │   ├── stage3d_manager.ts  → chargement GLB arène (cache, ombres, FogExp2, spots)
-│   ├── vrm_stage.ts        → scène multi-VRM (MultiVRMStage, VRMFighterActor, mocap UAL)
+│   ├── vrm_stage.ts        → chargement des assets et gestion de la scène MultiVRMStage
+│   ├── vrm_stage_actors.ts → combattants VRM, compagnon de Charlotte et clones de Yù
+│   ├── vrm_stage_animation.ts → cartes mocap, retargeting UAL et accessoires procéduraux
+│   ├── vrm_stage_types.ts  → types partagés entre les acteurs et la scène
 │   ├── hud_overlay.ts      → HUD 2D sur canvas overlay (barres, roue masques Yù, debug)
 │   └── index.ts
 └── stages/
@@ -70,7 +73,7 @@ tools/
 ├── optimize_assets.mjs     → pipeline gltf-transform (meshopt + WebP, préserve VRMC_*)
 ├── stages/                 → scripts Blender 5.3 de génération des 3 arènes
 └── *.py                    → scripts Blender FX/personnages/sprites
-tests/                      → 15 fichiers .test.ts (Vitest, 219 tests) + e2e/ (Playwright)
+tests/                      → 15 fichiers .test.ts (Vitest) + e2e/ (Playwright)
 ```
 
 ## Invariants à ne pas casser

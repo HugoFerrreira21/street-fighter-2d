@@ -515,39 +515,39 @@ function pierceRecipe(): PoseDef[] {
   ];
 }
 
-/** Garde du Contre : demi-lames croisees devant la poitrine, poids bas. */
+/** Garde du Contre : posture droite et compacte, demi-lames devant la poitrine. */
 function counterGuardRecipe(): PoseDef[] {
   const guard = m(CHARLOTTE_STANCE, {
-    hips: [0.08, 0.1, 0.03],
-    spine: [0.12, 0.12, -0.02],
-    chest: [0.1, 0.16, -0.03],
-    neck: [0.04, -0.06, 0],
-    head: [0.08, -0.08, 0],
-    rightUpperArm: [-1.15, 0.45, 0.3],
-    rightLowerArm: [-1.75, 0, 0],
-    rightHand: [0, 0.3, 0],
-    leftUpperArm: [-1.15, 0, -0.3],
-    leftLowerArm: [-1.75, 0, 0],
+    hips: [0.02, -0.08, 0.03],
+    spine: [0.04, -0.06, -0.02],
+    chest: [0.03, -0.06, -0.03],
+    neck: [0.02, 0.08, 0],
+    head: [0.02, 0.1, 0.02],
+    rightUpperArm: [-0.82, 0.28, 0.38],
+    rightLowerArm: [-1.45, 0, 0],
+    rightHand: [0, 0.22, 0],
+    leftUpperArm: [-0.48, 0, -0.52],
+    leftLowerArm: [-1.12, 0, 0],
     leftHand: [0, 0, 0],
-    leftUpperLeg: [-0.3, 0, 0.09],
-    leftLowerLeg: [0.45, 0, 0],
-    rightUpperLeg: [0.22, 0, -0.09],
-    rightLowerLeg: [0.4, 0, 0],
+    leftUpperLeg: [-0.18, 0, 0.07],
+    leftLowerLeg: [0.22, 0, 0],
+    rightUpperLeg: [0.14, 0, -0.07],
+    rightLowerLeg: [0.22, 0, 0],
   });
   const breathe = m(guard, {
-    hips: [0.1, 0.14, 0.03],
-    spine: [0.14, 0.16, -0.02],
-    chest: [0.12, 0.2, -0.03],
-    rightUpperArm: [-1.22, 0.5, 0.32],
-    leftUpperArm: [-1.22, 0, -0.32],
+    hips: [0.04, -0.02, 0.03],
+    spine: [0.06, 0, -0.02],
+    chest: [0.04, 0.02, -0.03],
+    rightUpperArm: [-0.88, 0.32, 0.4],
+    leftUpperArm: [-0.54, 0, -0.55],
   });
   return [
     P(CHARLOTTE_STANCE, 0),
-    P(guard, -0.07, -0.02),
-    P(guard, -0.08, -0.03),
-    P(breathe, -0.07, -0.02),
-    P(guard, -0.06, -0.01),
-    P(blend(guard, CHARLOTTE_STANCE, 0.4), -0.03, 0),
+    P(guard, -0.015, -0.01),
+    P(guard, -0.02, -0.015),
+    P(breathe, -0.015, -0.01),
+    P(guard, -0.01, 0),
+    P(blend(guard, CHARLOTTE_STANCE, 0.4), -0.005, 0),
     P(CHARLOTTE_STANCE, 0),
   ];
 }
@@ -818,7 +818,7 @@ export const MOVE_CLIP_MAP: Record<string, MoveClipSpec> = {
     params: {},
     impactStart: 0.15,
     impactEnd: 0.8,
-    crouchDrop: 0.06,
+    crouchDrop: 0,
     counterPose: true,
   },
   charlotte_counter_riposte: {

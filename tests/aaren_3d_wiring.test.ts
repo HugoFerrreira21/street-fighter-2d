@@ -87,8 +87,9 @@ describe('Cablage 3D Aaren', () => {
     expect(typeof createAarenClips, 'createAarenClips exporte').toBe('function');
   });
 
-  it('Cablage 3D Aaren dans src/render/vrm_stage.ts (moteurs, modeles, etats)', () => {
+  it('Cablage 3D Aaren dans les modules VRM (moteurs, modeles, etats)', () => {
     const vrmStage = read('src/render/vrm_stage.ts');
+    const vrmAnimation = read('src/render/vrm_stage_animation.ts');
     // Le moteur FX 3D d'Aaren est importe depuis le module TS du personnage.
     expect(vrmStage).toMatch(/import \{ AarenFX3DManager \} from '\.\.\/characters\/aaren\/fx3d'/);
     expect(vrmStage).toMatch(/new AarenFX3DManager\(/);
@@ -98,7 +99,7 @@ describe('Cablage 3D Aaren', () => {
     // Aaren enregistre dans les persos VRM supportes.
     expect(vrmStage).toMatch(/const SUPPORTED_VRM_CHARS = new Set<string>\(\[[^\]]*'aaren'[^\]]*\]\)/);
     // Ses clips sont fusionnes dans la table mocap globale.
-    expect(vrmStage).toMatch(/Object\.assign\(MOVE_MOCAP_MAP,\s*AAREN_MOVE_MAP\)/);
+    expect(vrmAnimation).toMatch(/Object\.assign\(MOVE_MOCAP_MAP,\s*AAREN_MOVE_MAP\)/);
     // Garde "FX prets" et boucle de rendu du moteur FX.
     expect(vrmStage).toMatch(/if \(charId === 'aaren'\) return Boolean\(this\.aarenFxReady\)/);
     expect(vrmStage).toMatch(/this\.aarenFx3d\.update\(/);
